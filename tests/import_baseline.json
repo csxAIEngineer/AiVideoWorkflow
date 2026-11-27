@@ -1,0 +1,217 @@
+{
+  "edges": [
+    [
+      "AI",
+      "Agents.text"
+    ],
+    [
+      "AI",
+      "Agents.workers.asset_skeleton"
+    ],
+    [
+      "AI",
+      "Agents.workers.skeleton_fold"
+    ],
+    [
+      "Agents",
+      "AI.api"
+    ],
+    [
+      "Agents",
+      "AI.qwen_api.client"
+    ],
+    [
+      "Agents",
+      "AI.qwen_api.graph"
+    ],
+    [
+      "Agents",
+      "AI.qwen_api.jobs"
+    ],
+    [
+      "Agents",
+      "AI.skills.registry"
+    ],
+    [
+      "Agents",
+      "end.db"
+    ],
+    [
+      "Agents",
+      "end.locks"
+    ],
+    [
+      "Agents",
+      "end.product_names"
+    ],
+    [
+      "Agents",
+      "end.script_review"
+    ],
+    [
+      "Agents",
+      "end.seam_ledger"
+    ],
+    [
+      "Agents",
+      "end.storyboard_contract"
+    ],
+    [
+      "end",
+      "AI.agent.layout"
+    ],
+    [
+      "end",
+      "AI.qwen_api.repair_story_graph"
+    ],
+    [
+      "end",
+      "AI.qwen_api.revise_graph"
+    ],
+    [
+      "end",
+      "AI.qwen_api.script_repair_graph"
+    ],
+    [
+      "end",
+      "AI.qwen_api.video_catalog"
+    ],
+    [
+      "end",
+      "Agents.workers.asset_skeleton"
+    ],
+    [
+      "end",
+      "Agents.workers.feed"
+    ],
+    [
+      "end",
+      "Agents.workers.feed.wan_format"
+    ],
+    [
+      "end",
+      "Agents.workers.script"
+    ],
+    [
+      "end",
+      "Agents.workers.script_skeleton"
+    ],
+    [
+      "end",
+      "Agents.workers.seam"
+    ],
+    [
+      "end",
+      "Agents.workers.storyboard"
+    ],
+    [
+      "end",
+      "Agents.workers.storyboard_skeleton"
+    ]
+  ],
+  "files": {
+    "AI -> Agents.text": [
+      "AI/api.py"
+    ],
+    "AI -> Agents.workers.asset_skeleton": [
+      "AI/qwen_api/suite_graph.py"
+    ],
+    "AI -> Agents.workers.skeleton_fold": [
+      "AI/qwen_api/suite_graph.py"
+    ],
+    "Agents -> AI.api": [
+      "Agents/api.py"
+    ],
+    "Agents -> AI.qwen_api.client": [
+      "Agents/server.py"
+    ],
+    "Agents -> AI.qwen_api.graph": [
+      "Agents/text.py"
+    ],
+    "Agents -> AI.qwen_api.jobs": [
+      "Agents/api.py",
+      "Agents/text.py"
+    ],
+    "Agents -> AI.skills.registry": [
+      "Agents/api.py",
+      "Agents/worker.py",
+      "Agents/workers/feed/debug.py",
+      "Agents/workers/generator.py"
+    ],
+    "Agents -> end.db": [
+      "Agents/workers/feed/debug.py"
+    ],
+    "Agents -> end.locks": [
+      "Agents/workers/feed/common.py",
+      "Agents/workers/feed/skeleton.py",
+      "Agents/workers/script_skeleton.py",
+      "Agents/workers/storyboard_skeleton.py"
+    ],
+    "Agents -> end.product_names": [
+      "Agents/workers/feed/common.py",
+      "Agents/workers/feed/debug.py",
+      "Agents/workers/feed/extract.py",
+      "Agents/workers/feed/loop.py",
+      "Agents/workers/feed/plan.py",
+      "Agents/workers/feed/repair.py",
+      "Agents/workers/feed/skeleton.py",
+      "Agents/workers/feed/style.py"
+    ],
+    "Agents -> end.script_review": [
+      "Agents/workers/script.py"
+    ],
+    "Agents -> end.seam_ledger": [
+      "Agents/workers/feed/plan.py",
+      "Agents/workers/seam.py",
+      "Agents/workers/storyboard_skeleton.py"
+    ],
+    "Agents -> end.storyboard_contract": [
+      "Agents/workers/feed/plan.py",
+      "Agents/workers/storyboard_skeleton.py"
+    ],
+    "end -> AI.agent.layout": [
+      "end/revise.py"
+    ],
+    "end -> AI.qwen_api.repair_story_graph": [
+      "end/script_repair.py"
+    ],
+    "end -> AI.qwen_api.revise_graph": [
+      "end/revise.py"
+    ],
+    "end -> AI.qwen_api.script_repair_graph": [
+      "end/script_repair.py"
+    ],
+    "end -> AI.qwen_api.video_catalog": [
+      "end/render_loop.py"
+    ],
+    "end -> Agents.workers.asset_skeleton": [
+      "end/repair_units.py",
+      "end/stage_runner.py"
+    ],
+    "end -> Agents.workers.feed": [
+      "end/stage_runner.py"
+    ],
+    "end -> Agents.workers.feed.wan_format": [
+      "end/board_shots.py",
+      "end/gates.py",
+      "end/render_loop.py",
+      "end/shot_contract.py"
+    ],
+    "end -> Agents.workers.script": [
+      "end/stage_runner.py"
+    ],
+    "end -> Agents.workers.script_skeleton": [
+      "end/script_opinion.py",
+      "end/stage_runner.py"
+    ],
+    "end -> Agents.workers.seam": [
+      "end/stage_runner.py"
+    ],
+    "end -> Agents.workers.storyboard": [
+      "end/stage_runner.py"
+    ],
+    "end -> Agents.workers.storyboard_skeleton": [
+      "end/stage_runner.py"
+    ]
+  }
+}

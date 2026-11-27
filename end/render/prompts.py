@@ -1,0 +1,700 @@
+"""提示词构造（AR-04 R2，自 end/render_loop.py 纯移动）。
+
+image_prompt / delivery_prompt、对白归属、H3 媒体角色与 Wan 负向清单。
+无状态纯工艺；状态与尾帧承接仍留在 end/render_loop.py。旧模块保留
+re-export 门面，tests 的 patch("end.render_loop.X") 目标不变。
+"""
+
+import base64
+import math
+import re
+import struct
+import subprocess
+from pathlib import Path
+
+from end.soundtrack import soundtrack_enabled
+from end.render.ffmpeg import _ffmpeg_bin
+
+ASPECT_RATIOS = ("16:9", "9:16", "1:1", "4:3", "3:4", "21:9")
+
+FACE_LOCK = "参考图是同一身份的定妆，必须锁定同一张脸和外形，不要换脸。\n"
+
+H3_MAX_REFERENCE_IMAGES = 9
+
+
+
+def data_url(path):
+    file_path = Path(path)
+    mime = {
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".webp": "image/webp",
+    }.get(file_path.suffix.lower(), "image/png")
+    encoded = base64.b64encode(file_path.read_bytes()).decode("ascii")
+    return "data:%s;base64,%s" % (mime, encoded)
+
+
+def compact_data_url(path):
+    """JPEG at the video frame size. Full PNGs time out while uploading to CR."""
+    ffmpeg = _ffmpeg_bin()
+    source = Path(path)
+    if ffmpeg and source.is_file():
+        proc = subprocess.run(
+            [
+                ffmpeg,
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-i",
+                str(source),
+                "-vf",
+                "scale=768:1344:force_original_aspect_ratio=decrease",
+                "-q:v",
+                "4",
+                "-frames:v",
+                "1",
+                "-f",
+                "image2pipe",
+                "-vcodec",
+                "mjpeg",
+                "pipe:1",
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        if proc.returncode == 0 and proc.stdout:
+            encoded = base64.b64encode(proc.stdout).decode("ascii")
+            return "data:image/jpeg;base64," + encoded
+    return data_url(source)
+
+
+def image_prompt(asset, reference=False, template=None):
+    from end.ai_client import template_render
+
+    prompt = (asset.get("prompt") or "").strip()
+    suffix = template_render(template)["image"]
+    if suffix and suffix not in prompt:
+        prompt = prompt + "\n" + suffix
+    if reference:
+        prompt = FACE_LOCK + prompt
+    return prompt
+
+
+_DIALOGUE_MARK = re.compile(
+    r"==\s*([^：:\n＝]{1,16}?)(?:（[^）]{0,24}）)?[：:]\s*([^＝\n]+?)\s*=="
+)
+
+
+def spoken_lines(script):
+    lines = []
+    for match in _DIALOGUE_MARK.finditer(script or ""):
+        speaker = match.group(1).strip()
+        line = match.group(2).strip()
+        if speaker in ("场景", "人物外形锁定", "车辆锁定", "司机锁定", "路面", "配比", "镜头机位", "风格"):
+            continue
+        if "岁" in line or len(line) > 40:
+            continue
+        lines.append({"speaker": speaker, "line": line})
+    return lines
+
+
+def _norm_line(text):
+    return re.sub(r"[。！？!?…\s]+$", "", (text or "").strip())
+
+
+def _contains_line(blob, line):
+    text = blob or ""
+    if line and line in text:
+        return True
+    bare = _norm_line(line)
+    if bare and len(bare) >= 4 and bare in text:
+        return True
+    for quote in re.findall(r"[「“\"]([^」”\"]{1,40})[」”\"]", text):
+        if bare and _norm_line(quote) == bare:
+            return True
+    return False
+
+
+def _numbered_blocks(text):
+    blocks = []
+    current = []
+    for line in (text or "").splitlines():
+        if re.match(r"\d+\.\s", line):
+            if current:
+                blocks.append("\n".join(current))
+            current = [line]
+        elif current:
+            current.append(line)
+    if current:
+        blocks.append("\n".join(current))
+    return blocks
+
+
+def _explicit_lines(text):
+    items = []
+    for raw in (text or "").splitlines():
+        raw = raw.strip()
+        if not raw:
+            continue
+        match = re.match(r"^([^：:]{1,16})(?:（[^）]{0,24}）)?[：:](.+)$", raw)
+        if match:
+            items.append({"speaker": match.group(1).strip(), "line": match.group(2).strip()})
+        else:
+            items.append({"speaker": "角色", "line": raw})
+    return items
+
+
+def assign_dialogues(spec, shots):
+    """Pair each shot with the spoken lines the script already wrote."""
+    lines = spoken_lines((spec or {}).get("script") or "")
+    blocks = _numbered_blocks((spec or {}).get("storyboard") or "")
+    beats = _numbered_blocks((spec or {}).get("script") or "")
+    used = set()
+    assigned = [[] for _ in shots]
+    for index, shot in enumerate(shots):
+        explicit = _explicit_lines(shot.get("dialogue") or "")
+        if explicit:
+            assigned[index] = explicit
+            for item in explicit:
+                used.add(item["line"])
+            continue
+        blob = shot.get("prompt") or ""
+        if index < len(blocks):
+            blob += "\n" + blocks[index]
+        found = [item for item in lines if item["line"] not in used and _contains_line(blob, item["line"])]
+        assigned[index] = found
+        for item in found:
+            used.add(item["line"])
+    for beat_index, beat in enumerate(beats):
+        if beat_index >= len(assigned):
+            break
+        extra = [item for item in lines if item["line"] not in used and _contains_line(beat, item["line"])]
+        assigned[beat_index].extend(extra)
+        for item in extra:
+            used.add(item["line"])
+    order = {item["line"]: index for index, item in enumerate(lines)}
+    for group in assigned:
+        group.sort(key=lambda item: order.get(item["line"], 10**6))
+    return assigned
+
+
+VIDEO_MODES = ("text", "first_frame", "first_last_frame", "reference")
+VIDEO_MODEL = "MiniMax/MiniMax-H3"
+VIDEO_MODE_MODELS = {mode: VIDEO_MODEL for mode in VIDEO_MODES}
+FRAME_OPENING = "从这张首帧的可见内容开始，主体、材质和构图保持一致，只做本镜写的光影和轻微运镜。"
+# Official Wan 3.0 负向清单. The three phrases are written once.
+# Spoken lines stay; this lock does not drop dialogue.
+NO_ONSCREEN_CAPTION = "负向清单：不要字幕，不要水印，不要复杂文字。"
+WAN_REFERENCE_SHEET_GUIDE = (
+    "参考图只用于人物外形、道具与场景的空间、光影和陈设。"
+    "若参考图是母版、九宫格或故事板，使用故事板作为分镜指导，禁止将故事板作为单张图像生成视频，"
+    "不要把图上的标题、印章、边框、图注或任何可读文字生成进画面。"
+)
+# Six-section H3 copy is English. This sentence stays as an extra reminder.
+# Wan submits still get the official Chinese 负向清单 after it.
+H3_NO_ONSCREEN_CAPTION = (
+    "The frame shows the scene and the performers. "
+    "No readable on-screen subtitles, captions, or overlaid dialogue text. "
+    "Spoken lines are audio only and must not be painted into the frame "
+    "as Chinese caption glyphs, bottom white text, or any other burned-in dialogue."
+)
+_SPOKEN_D_TAG = re.compile(r"(?is)<d\b[^>]*>(.*?)</d>")
+_CHINESE_LANG_TAG = re.compile(r"\[Chinese\][ \t]*")
+_MINIMAX_MODEL_NAMES = frozenset(("minimax-h3", "MiniMax/MiniMax-H3"))
+
+
+def image_size(path):
+    """Width and height from a PNG or JPEG. Unreadable files return None."""
+    if not path:
+        return None
+    try:
+        with Path(path).open("rb") as handle:
+            header = handle.read(32)
+            if header.startswith(b"\x89PNG\r\n\x1a\n") and len(header) >= 24 and header[12:16] == b"IHDR":
+                width, height = struct.unpack(">II", header[16:24])
+                if width and height:
+                    return width, height
+            if header[:2] == b"\xff\xd8":
+                found = _jpeg_size(header + handle.read())
+                if found:
+                    return found
+    except OSError:
+        return None
+    return None
+
+
+def _jpeg_size(data):
+    if len(data) < 4 or data[:2] != b"\xff\xd8":
+        return None
+    sof = {0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF}
+    index = 2
+    while index + 1 < len(data):
+        if data[index] != 0xFF:
+            return None
+        marker = data[index + 1]
+        index += 2
+        while marker == 0xFF and index < len(data):
+            marker = data[index]
+            index += 1
+        if marker in (0xD8, 0xD9):
+            continue
+        if marker == 0x01 or 0xD0 <= marker <= 0xD7:
+            continue
+        if index + 2 > len(data):
+            return None
+        length = struct.unpack(">H", data[index : index + 2])[0]
+        if length < 2 or index + length > len(data):
+            return None
+        if marker in sof and length >= 7:
+            height, width = struct.unpack(">HH", data[index + 3 : index + 7])
+            if width and height:
+                return width, height
+        index += length
+    return None
+
+
+def nearest_aspect_ratio(width, height):
+    """Legal H3 ratio closest to width/height. 2160×2880 is 3:4."""
+    if not width or not height:
+        return "9:16"
+    ratio = float(width) / float(height)
+    best = "9:16"
+    best_gap = None
+    for label in ASPECT_RATIOS:
+        wide, tall = label.split(":")
+        target = float(wide) / float(tall)
+        gap = abs(math.log(ratio) - math.log(target))
+        if best_gap is None or gap < best_gap:
+            best = label
+            best_gap = gap
+    return best
+
+
+def aspect_for_image(path):
+    size = image_size(path)
+    if not size:
+        return "9:16"
+    return nearest_aspect_ratio(size[0], size[1])
+
+
+def choose_video_mode(shot, user_image_ids=(), continues=False):
+    """Return the mode End will submit.
+
+    A written video_mode is the mode. A previous clip does not choose it.
+    Shots the seam stage never wrote still pick a mode from their own stills:
+    one replaced still is a first frame, a still plus end_image is both
+    frames, other stills are reference, and a pictureless shot is text.
+    An extracted tail id such as ``S03_tail`` is the finished clip's last
+    frame, so it does not select ``first_last_frame``.
+    ``continues`` is ignored so a finished neighbour cannot change the mode.
+    """
+    del continues
+    explicit = str((shot or {}).get("video_mode") or "").strip()
+    if explicit:
+        if explicit not in VIDEO_MODES:
+            raise RuntimeError("未知的 video_mode：%s" % explicit)
+        return explicit
+    source = str((shot or {}).get("first_frame_source") or "").strip()
+    if source and source != "none":
+        raise RuntimeError("镜头 %s 写了首帧来源，但没有 video_mode" % ((shot or {}).get("id") or ""))
+    images = list((shot or {}).get("images") or [])
+    end_image = str((shot or {}).get("end_image") or "").strip()
+    # A finished clip's extracted tail lives on end_image. It is not a
+    # designed end frame, so it must not flip this shot to first_last_frame.
+    # 尾帧承接簇留在 render_loop（R5）；经旧模块命名空间解析，避免环。
+    from end import render_loop
+    if render_loop.is_extracted_tail_id(end_image):
+        end_image = ""
+    user_ids = {str(item) for item in user_image_ids}
+    if len(images) == 1 and images[0] in user_ids and not end_image:
+        return "first_frame"
+    if images and end_image:
+        return "first_last_frame"
+    if images:
+        return "reference"
+    return "text"
+
+
+def _resolve_first_frame(shot, url_for, tail_url):
+    """First frame from the written source. Reference stills are not sent along."""
+    shot_id = (shot or {}).get("id") or ""
+    source = str((shot or {}).get("first_frame_source") or "").strip()
+    if source == "previous_tail":
+        if not tail_url:
+            raise RuntimeError("镜头 %s 的首帧要等上一段真实尾帧" % shot_id)
+        return tail_url, None
+    if source and source != "none":
+        url, path = url_for(source)
+        if not url:
+            raise RuntimeError("镜头 %s 缺少首帧 %s" % (shot_id, source))
+        return url, path
+    images = list((shot or {}).get("images") or [])
+    if not images:
+        raise RuntimeError("首帧模式需要一张起始图")
+    url, path = url_for(images[0])
+    if not url:
+        raise RuntimeError("镜头 %s 缺少参考图 %s" % (shot_id, images[0]))
+    return url, path
+
+
+def assemble_shot_media(shot, mode, url_for, tail_url=None):
+    """Roles and aspect for one H3 request. The previous clip's mp4 is never sent.
+
+    Reference mode sends only this shot's stills. The previous clip's tail is
+    a first_frame, and only when the seam ledger said previous_tail.
+    """
+    images = list((shot or {}).get("images") or [])
+    shot_id = (shot or {}).get("id") or ""
+    if mode == "text":
+        return "", []
+    if mode in ("first_frame", "first_last_frame"):
+        start_url, start_path = _resolve_first_frame(shot, url_for, tail_url)
+        media = [{"role": "first_frame", "url": start_url}]
+        aspect = aspect_for_image(start_path) if start_path else ""
+        if mode == "first_frame":
+            return aspect, media
+        end_id = str((shot or {}).get("end_image") or "").strip()
+        if not end_id:
+            raise RuntimeError("首尾帧模式需要结束帧")
+        end_url, _end_path = url_for(end_id)
+        if not end_url:
+            raise RuntimeError("镜头 %s 缺少结束帧 %s" % (shot_id, end_id))
+        media.append({"role": "last_frame", "url": end_url})
+        return aspect, media
+    if mode != "reference":
+        raise RuntimeError("未知的 video_mode：%s" % mode)
+    images = images[:H3_MAX_REFERENCE_IMAGES]
+    media = []
+    for asset_id in images:
+        url, _path = url_for(asset_id)
+        if not url:
+            raise RuntimeError("镜头 %s 缺少参考图 %s" % (shot_id, asset_id))
+        media.append({"role": "reference_image", "url": url})
+    if not media:
+        raise RuntimeError("参考模式没有可用的参考图")
+    return "", media
+
+
+def _h3_shaped(text):
+    """Packed unit body: both H3 section names are present."""
+    raw = str(text or "")
+    return "subject_definitions" in raw and "detailed_description" in raw
+
+
+def _clearly_minimax_h3_only():
+    """True when preview and generate both name MiniMax-H3 and neither is Wan.
+
+    The official Chinese 负向清单 is required on Wan. An H3-shaped body may
+    keep only the English reminder when every current submit route is MiniMax.
+    A catalog that cannot be read is treated as Wan, which is the shipped route.
+    """
+    try:
+        from AI.qwen_api.video_catalog import describe_profile, resolve_model_id
+    except Exception:
+        return False
+    rows = []
+    try:
+        for profile in ("preview", "generate"):
+            _name, _params, route = describe_profile(profile)
+            token = str((route or {}).get("model") or "").strip()
+            try:
+                model_id = str(resolve_model_id(token) or "").strip()
+            except Exception:
+                model_id = token
+            rows.append((token, model_id))
+    except Exception:
+        return False
+    if not rows:
+        return False
+
+    def is_wan(token, model_id):
+        blob = "%s %s" % (token, model_id)
+        return "wan3" in blob.lower()
+
+    def is_minimax(token, model_id):
+        return token in _MINIMAX_MODEL_NAMES or model_id in _MINIMAX_MODEL_NAMES
+
+    if any(is_wan(token, model_id) for token, model_id in rows):
+        return False
+    return all(is_minimax(token, model_id) for token, model_id in rows)
+
+
+def _unwrap_spoken_d_tags(text):
+    """Keep spoken line text and drop ``<d>`` wrappers and ``[Chinese]`` markers.
+
+    Wan 3.0 paints garbled on-screen captions when those tags are in the
+    submit. The words inside the tag still drive spoken audio. ``[Chinese]``
+    is a MiniMax H3 language marker and is not used by Wan.
+    """
+    body = _SPOKEN_D_TAG.sub(lambda match: match.group(1), str(text or ""))
+    return _CHINESE_LANG_TAG.sub("", body)
+
+
+_WAN_DIALOGUE_FIELD = re.compile(r"^对白（([^）]+)）：(.*)$")
+_WAN_NAMED_FIELD = re.compile(r"^([^：]{1,30})：(.*)$")
+_WAN_SAYS = re.compile(r"^(.+?)说[道]?：[「\"\u201c](.*?)[」\"\u201d]$")
+_WAN_HAS_SPEECH = re.compile(
+    r"台词：(?!无台词)|"
+    r"\bsays(?:\s+at[^:]*)?[:：]?\s*\S|"
+    r"说[道]?[：:「\"\u201c]"
+)
+_WAN_SLOT_LABELS = {
+    "情绪": "mood",
+    "风格/情绪": "mood",
+    "风格情绪": "mood",
+    "风格": "mood",
+    "情节": "plot",
+    "台词": "line_raw",
+    "旁白": "vo",
+}
+_WAN_META_SPEAKERS = frozenset((
+    "资产", "时长", "镜号", "画面", "景别", "运镜", "出场", "道具", "地点",
+    "场景", "备注", "负向清单", "音效", "BGM", "对白",
+    "总体描述", "参考素材引用", "分镜", "风格 / 情绪", "风格/情绪",
+    "音效 / BGM", "音效/BGM",
+))
+
+
+def _reshape_wan_delivery(text):
+    """Move leftover 情绪/情节/对白/「无」 into official Wan 3.0 slots.
+
+    The content is kept. Mood goes to 风格/情绪, plot stays in the description,
+    and spoken lines become ``角色说："原文"``. A bare 「无」 is not a line.
+    """
+    moods, plots, spoken = [], [], []
+    kept = []
+    saw_wu = False
+    for raw in str(text or "").splitlines():
+        stripped = raw.strip()
+        fields = _wan_dump_fields(stripped)
+        if fields is None:
+            kept.append(raw)
+            continue
+        if stripped == "无":
+            saw_wu = True
+        for kind, speaker, value in fields:
+            value = (value or "").strip()
+            if kind == "mood" and value:
+                moods.append(value)
+            elif kind == "plot" and value:
+                plots.append(value)
+            elif kind == "vo":
+                if value and value != "无":
+                    spoken.append(("画外音", value))
+            elif kind in ("line", "line_raw"):
+                if not value or value in ("无", "无台词", "No dialogue.", "No dialogue"):
+                    continue
+                if kind == "line_raw":
+                    spoken.extend(_wan_official_lines(value, speaker))
+                else:
+                    spoken.append((speaker, value))
+    body = "\n".join(kept).strip()
+    extras = []
+    seen_plot = set()
+    for plot in plots:
+        if plot and plot not in body and plot not in seen_plot:
+            extras.append("情节：%s" % plot)
+            seen_plot.add(plot)
+    seen_line = set()
+    for speaker, line in spoken:
+        line = (line or "").strip()
+        if not line or line == "无":
+            continue
+        key = (speaker, line)
+        if key in seen_line:
+            continue
+        seen_line.add(key)
+        if speaker == "画外音":
+            extras.append('台词：画外音："%s"' % line)
+        elif speaker:
+            extras.append('台词：%s说："%s"' % (speaker, line))
+        else:
+            extras.append('台词："%s"' % line)
+    blob = body + "\n" + "\n".join(extras)
+    has_line = any(
+        (item[1] or "").strip() not in ("", "无", "无台词", "No dialogue.", "No dialogue")
+        for item in spoken
+    )
+    if "台词：无台词" not in blob and not has_line and not _WAN_HAS_SPEECH.search(blob):
+        if saw_wu or _h3_shaped(body):
+            extras.append("台词：无台词")
+    seen_mood = set()
+    for mood in moods:
+        if mood and mood not in seen_mood:
+            extras.append("风格/情绪：%s" % mood)
+            seen_mood.add(mood)
+    if not extras:
+        return body
+    if not body:
+        return "\n".join(extras)
+    return body + "\n" + "\n".join(extras)
+
+
+def _wan_dump_fields(line):
+    """Parse a leftover packing dump line, or return None if it should stay."""
+    if not line:
+        return None
+    if line == "无":
+        return []
+    from Agents.workers.feed.wan_format import is_wan_shell_line
+    if is_wan_shell_line(line):
+        return None
+    if "：" not in line:
+        return None
+    fields = []
+    for part in re.split(r"\s*/\s*", line):
+        part = part.strip()
+        if not part:
+            continue
+        parsed = _wan_dump_part(part)
+        if parsed is None:
+            return None
+        fields.append(parsed)
+    return fields or None
+
+
+def _wan_dump_part(part):
+    match = _WAN_DIALOGUE_FIELD.match(part)
+    if match:
+        return ("line", match.group(1).strip(), match.group(2).strip())
+    match = _WAN_NAMED_FIELD.match(part)
+    if not match:
+        return None
+    label, value = match.group(1).strip(), match.group(2).strip()
+    if label in _WAN_SLOT_LABELS:
+        return (_WAN_SLOT_LABELS[label], "", value)
+    if label in _WAN_META_SPEAKERS:
+        return None
+    return ("line", label, value)
+
+
+def _wan_official_lines(value, speaker=""):
+    match = _WAN_SAYS.match(value)
+    if match:
+        return [(match.group(1).strip(), match.group(2).strip())]
+    match = re.match(r"^画外音：[「\"\u201c](.*?)[」\"\u201d]$", value)
+    if match:
+        return [("画外音", match.group(1).strip())]
+    if speaker:
+        return [(speaker, value)]
+    return [("", value)]
+
+
+def _append_lock(body, lock):
+    """Append ``lock`` once. An exact copy already in the text is left alone."""
+    text = str(body or "").strip()
+    if not lock or lock in text:
+        return text
+    if not text:
+        return lock
+    return text + "\n" + lock
+
+
+def _with_reference_sheet_guide(text, shot=None):
+    """Tell Wan not to treat 母版/九宫格/故事板 reference images as the frame."""
+    if not (shot or {}).get("images"):
+        return str(text or "").strip()
+    body = str(text or "").strip()
+    if WAN_REFERENCE_SHEET_GUIDE in body:
+        return body
+    suffix = []
+    if body.endswith(NO_ONSCREEN_CAPTION):
+        body = body[: -len(NO_ONSCREEN_CAPTION)].rstrip()
+        suffix.append(NO_ONSCREEN_CAPTION)
+    if body.endswith(H3_NO_ONSCREEN_CAPTION):
+        body = body[: -len(H3_NO_ONSCREEN_CAPTION)].rstrip()
+        suffix.insert(0, H3_NO_ONSCREEN_CAPTION)
+    parts = [body, WAN_REFERENCE_SHEET_GUIDE] if body else [WAN_REFERENCE_SHEET_GUIDE]
+    return "\n".join(parts + suffix)
+
+
+def _with_caption_lock(text, shot=None):
+    """Put caption locks at the end of a full H3 or Seedance unit.
+
+    Wan-bound H3 bodies keep the English reminder, then the official Chinese
+    负向清单 once. On Wan, ``<d>`` wrappers and ``[Chinese]`` markers are stripped,
+    leftover 情绪/情节/对白 are placed in official slots, and the spoken line stays.
+    A MiniMax-H3-only route keeps the official ``<d>`` tags.
+    """
+    body = str(text or "").strip()
+    h3 = _h3_shaped(body)
+    need_chinese = (not h3) or not _clearly_minimax_h3_only()
+    if not _clearly_minimax_h3_only():
+        body = _unwrap_spoken_d_tags(body)
+        body = _reshape_wan_delivery(body)
+        body = _with_reference_sheet_guide(body, shot)
+    if h3 and H3_NO_ONSCREEN_CAPTION not in body:
+        if need_chinese and body.endswith(NO_ONSCREEN_CAPTION):
+            head = body[: -len(NO_ONSCREEN_CAPTION)].rstrip()
+            english = H3_NO_ONSCREEN_CAPTION
+            if head:
+                body = head + "\n" + english + "\n" + NO_ONSCREEN_CAPTION
+            else:
+                body = english + "\n" + NO_ONSCREEN_CAPTION
+        else:
+            body = _append_lock(body, H3_NO_ONSCREEN_CAPTION)
+    if need_chinese:
+        body = _append_lock(body, NO_ONSCREEN_CAPTION)
+    return body
+
+
+def delivery_prompt(shot, spoken, index, has_tail, mode="reference", soundtrack="off", template=None):
+    """Prompt sent with the clip. Vehicle lines come only from the active template's skills.
+
+    Music or narration is mixed after the join, so those shots keep only room tone.
+    A full H3 or Seedance unit is sent as written, except a Wan submit unwraps
+    ``<d>`` and ``[Chinese]``, keeps the spoken line, and places leftover 情绪/情节/对白
+    in official slots. Reference images get a 母版/故事板 guidance line. The official
+    Chinese 负向清单 is last, once. Burned 字幕.ass is a later ffmpeg step and still
+    reads only shot dialogue and narration.
+    """
+    from end.ai_client import template_render
+    from end.prompt_gate import is_full_delivery
+
+    base = (shot.get("prompt") or "").strip()
+    wan = not _clearly_minimax_h3_only()
+    had_dialogue = "<d>" in base
+    if wan:
+        base = _unwrap_spoken_d_tags(base)
+    if is_full_delivery(base):
+        return _with_caption_lock(base, shot)
+    render = template_render(template)
+    if mode in ("first_frame", "first_last_frame"):
+        parts = [base, FRAME_OPENING]
+    else:
+        parts = [base]
+        if render["video_lock"]:
+            parts.append(render["video_lock"])
+        if index > 0 and render["video_next"]:
+            parts.append(render["video_next"])
+        if has_tail and render["video_tail"]:
+            parts.append(render["video_tail"])
+    post = soundtrack_enabled(soundtrack)
+    narration = str(shot.get("narration") or "").strip()
+    if narration and narration not in base and not post:
+        if wan:
+            parts.append("画外旁白，人物不要对口型，嘴保持自然闭合：[Chinese] %s" % narration)
+        else:
+            parts.append("画外旁白，人物不要对口型，嘴保持自然闭合：<d>[Chinese] %s</d>" % narration)
+    elif not had_dialogue:
+        if spoken and not post:
+            for item in spoken:
+                if wan:
+                    parts.append(
+                        "%s在画内开口，口型只跟这一句，其他人嘴唇保持闭合，不要额外人声，不要外语开场：[Chinese] %s"
+                        % (item["speaker"], item["line"])
+                    )
+                else:
+                    parts.append(
+                        "%s在画内开口，口型只跟这一句，其他人嘴唇保持闭合，不要额外人声，不要外语开场：<d>[Chinese] %s</d>"
+                        % (item["speaker"], item["line"])
+                    )
+        else:
+            parts.append("本镜无对白。保留环境声和音效，不要凭空说话。")
+    if "non_diegetic_music" not in base:
+        parts.append("non_diegetic_music: N/A")
+    text = "\n".join(parts)
+    if wan:
+        text = _with_reference_sheet_guide(text, shot)
+    return _append_lock(text, NO_ONSCREEN_CAPTION)
