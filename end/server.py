@@ -4074,14 +4074,23 @@ def _current_session(audience="user"):
     return _session_from_request(_REQUEST_CTX.get(), audience)
 
 
-def _check_owner(project_id, user):
-    """Owner enforcement. Legacy ownerless rows are admin-only (design D3)."""
+def _owner_mismatch(project_id, user):
+    """Single owner predicate shared by the RPC gate and the /media/ guard.
+
+    Legacy ownerless rows are admin-only (design D3): no user session matches
+    them. Inactive auth or a missing user session never mismatches here; each
+    caller decides what that means (RPC pass-through vs media admin bypass).
+    """
     if user is None or not _auth_active():
-        return
+        return False
     from end import pg_store
 
-    owner = pg_store.project_owner(project_id)
-    if owner != user["id"]:
+    return pg_store.project_owner(project_id) != user["id"]
+
+
+def _check_owner(project_id, user):
+    """Owner enforcement. Legacy ownerless rows are admin-only (design D3)."""
+    if _owner_mismatch(project_id, user):
         raise RpcError(404, "没有这个项目")
 
 
@@ -4205,11 +4214,87 @@ def _build_request_ctx(handler):
     }
 
 
+# AR-05: declarative RPC registry. rpc_call dispatches the project/config
+# surface by table lookup, and the ownership/admin gates derive from the
+# entries instead of method-name prefixes. front/methods.js is generated
+# from this table (scripts/gen_rpc_manifest.py); tests/test_rpc_contract.py
+# pins the front-end, the table, and the manifest together.
+#
+# Fields per entry:
+#   handler      callable(params). Lambdas resolve module globals at call
+#                time so patch("end.server.rpc_*") keeps working in tests.
+#   audience     auth surface: "user" = user product surface (in require
+#                mode an admin session alone is rejected, design §4);
+#                "any" = any session passes (config.get); "admin" = admin
+#                BFF surface. auth.* entries list the surface they serve.
+#   owner_param  params key carrying the project id for the central
+#                ownership gate; None = no id-based gate.
+#   admin_only   require mode additionally demands an admin session (D8).
+#   track        AL-4 in-flight counting so projects.delete can drain long
+#                uploads. create mints a fresh id; delete is the drainer
+#                itself — neither tracks.
+#
+# auth./admin. names are registered for the manifest but dispatched by their
+# family routers (_auth_rpc/_admin_rpc): those keep the 503/401/AuthError
+# semantics even for unknown family names.
+METHODS = {
+    "config.get": {"handler": lambda p: rpc_config(p), "audience": "any", "owner_param": None, "admin_only": False, "track": False},
+    "projects.list": {"handler": lambda p: rpc_list_projects(p), "audience": "user", "owner_param": None, "admin_only": False, "track": True},
+    "projects.get": {"handler": lambda p: rpc_get_project(p), "audience": "user", "owner_param": "id", "admin_only": False, "track": True},
+    "projects.tick": {"handler": lambda p: rpc_tick_project(p), "audience": "user", "owner_param": "id", "admin_only": False, "track": True},
+    "projects.media_urls": {"handler": lambda p: rpc_media_urls(p), "audience": "user", "owner_param": "id", "admin_only": False, "track": True},
+    "projects.create": {"handler": lambda p: rpc_create_project(p), "audience": "user", "owner_param": None, "admin_only": False, "track": False},
+    "projects.delete": {"handler": lambda p: rpc_delete_project(p), "audience": "user", "owner_param": "id", "admin_only": False, "track": False},
+    "projects.send_message": {"handler": lambda p: rpc_send_message(p), "audience": "user", "owner_param": "id", "admin_only": False, "track": True},
+    "projects.render": {"handler": lambda p: rpc_render(p), "audience": "user", "owner_param": "id", "admin_only": False, "track": True},
+    "projects.pause": {"handler": lambda p: rpc_control("pause", p), "audience": "user", "owner_param": "id", "admin_only": False, "track": True},
+    "projects.resume": {"handler": lambda p: rpc_control("resume", p), "audience": "user", "owner_param": "id", "admin_only": False, "track": True},
+    "projects.reset": {"handler": lambda p: rpc_control("reset", p), "audience": "user", "owner_param": "id", "admin_only": False, "track": True},
+    "projects.save_content": {"handler": lambda p: rpc_save_content(p), "audience": "user", "owner_param": "id", "admin_only": False, "track": True},
+    "projects.script_revision.get": {"handler": lambda p: rpc_script_revision_get(p), "audience": "user", "owner_param": "id", "admin_only": False, "track": True},
+    "projects.script_revision.save": {"handler": lambda p: rpc_script_revision_save(p), "audience": "user", "owner_param": "id", "admin_only": False, "track": True},
+    "projects.script_revision.retry_review": {"handler": lambda p: rpc_script_revision_retry(p), "audience": "user", "owner_param": "id", "admin_only": False, "track": True},
+    "projects.script_revision.opinion": {"handler": lambda p: rpc_script_opinion(p), "audience": "user", "owner_param": "id", "admin_only": False, "track": True},
+    "projects.script_revision.opinion_retry": {"handler": lambda p: rpc_script_opinion_retry(p), "audience": "user", "owner_param": "id", "admin_only": False, "track": True},
+    "projects.script_revision.accept_as_is": {"handler": lambda p: rpc_script_accept(p), "audience": "user", "owner_param": "id", "admin_only": False, "track": True},
+    "projects.script_revision.accept_retry": {"handler": lambda p: rpc_script_accept_retry(p), "audience": "user", "owner_param": "id", "admin_only": False, "track": True},
+    "projects.retouch": {"handler": lambda p: rpc_retouch(p), "audience": "user", "owner_param": "id", "admin_only": False, "track": True},
+    "projects.rerun": {"handler": lambda p: rpc_rerun(p), "audience": "user", "owner_param": "id", "admin_only": False, "track": True},
+    "projects.set_asset_image": {"handler": lambda p: rpc_set_asset_image(p), "audience": "user", "owner_param": "id", "admin_only": False, "track": True},
+    "projects.logs": {"handler": lambda p: rpc_logs(p), "audience": "user", "owner_param": "id", "admin_only": True, "track": True},
+    "projects.replay": {"handler": lambda p: rpc_replay(p), "audience": "user", "owner_param": "id", "admin_only": True, "track": True},
+    "auth.me": {"handler": lambda p: _auth_rpc("auth.me", p), "audience": "user", "owner_param": None, "admin_only": False, "track": False},
+    "auth.admin_me": {"handler": lambda p: _auth_rpc("auth.admin_me", p), "audience": "admin", "owner_param": None, "admin_only": False, "track": False},
+    "auth.login": {"handler": lambda p: _auth_rpc("auth.login", p), "audience": "user", "owner_param": None, "admin_only": False, "track": False},
+    "auth.admin_login": {"handler": lambda p: _auth_rpc("auth.admin_login", p), "audience": "admin", "owner_param": None, "admin_only": False, "track": False},
+    "auth.logout": {"handler": lambda p: _auth_rpc("auth.logout", p), "audience": "user", "owner_param": None, "admin_only": False, "track": False},
+    "auth.admin_logout": {"handler": lambda p: _auth_rpc("auth.admin_logout", p), "audience": "admin", "owner_param": None, "admin_only": False, "track": False},
+    "auth.change_password": {"handler": lambda p: _auth_rpc("auth.change_password", p), "audience": "user", "owner_param": None, "admin_only": False, "track": False},
+    "auth.admin_change_password": {"handler": lambda p: _auth_rpc("auth.admin_change_password", p), "audience": "admin", "owner_param": None, "admin_only": True, "track": False},
+    "admin.users.list": {"handler": lambda p: _admin_rpc("admin.users.list", p), "audience": "admin", "owner_param": None, "admin_only": True, "track": False},
+    "admin.users.create": {"handler": lambda p: _admin_rpc("admin.users.create", p), "audience": "admin", "owner_param": None, "admin_only": True, "track": False},
+    "admin.users.disable": {"handler": lambda p: _admin_rpc("admin.users.disable", p), "audience": "admin", "owner_param": None, "admin_only": True, "track": False},
+    "admin.users.enable": {"handler": lambda p: _admin_rpc("admin.users.enable", p), "audience": "admin", "owner_param": None, "admin_only": True, "track": False},
+    "admin.users.reset_password": {"handler": lambda p: _admin_rpc("admin.users.reset_password", p), "audience": "admin", "owner_param": None, "admin_only": True, "track": False},
+    "admin.projects.list": {"handler": lambda p: _admin_rpc("admin.projects.list", p), "audience": "admin", "owner_param": None, "admin_only": True, "track": False},
+}
+
+# Fail-closed gate spec for unregistered projects.* names: they must pass the
+# same ownership gate before -32601, so a missing table row can never become
+# an ownership bypass (legacy prefix behavior, kept deliberately).
+_UNKNOWN_PROJECT_ENTRY = {"handler": None, "audience": "user", "owner_param": "id", "admin_only": False, "track": True}
+
+
 def rpc_call(method, params):
+    # Session families keep their own routers (and their 503/401 semantics
+    # for unknown family names); every other method is table-dispatched.
     if method.startswith("auth."):
         return _auth_rpc(method, params)
     if method.startswith("admin."):
         return _admin_rpc(method, params)
+    entry = METHODS.get(method)
+    if entry is None and method.startswith("projects."):
+        entry = _UNKNOWN_PROJECT_ENTRY
     if _auth_active():
         user = _current_session("user")
         if user is None and auth_mode() == "require":
@@ -4218,84 +4303,32 @@ def rpc_call(method, params):
                 raise RpcError(401, "需要登录")
             # Admin sessions use admin.* for cross-user reads; the user
             # project surface stays user-only (design §4).
-            if method.startswith("projects."):
+            if entry is not None and entry["audience"] == "user":
                 raise RpcError(401, "用户接口需要用户登录")
         # Debug/process surfaces are admin-only (design D8).
-        if method in ("projects.logs", "projects.replay") and auth_mode() == "require":
+        if entry is not None and entry["admin_only"] and auth_mode() == "require":
             if _current_session("admin") is None:
                 raise RpcError(403, "仅运营可用")
         # Central ownership gate for every id-based project method.
-        if method.startswith("projects.") and method not in ("projects.create", "projects.list"):
-            project_id = str((params or {}).get("id") or "")
+        if entry is not None and entry["owner_param"]:
+            project_id = str((params or {}).get(entry["owner_param"]) or "")
             if valid_id(project_id):
                 _check_owner(project_id, user)
-    if method == "config.get":
-        return rpc_config(params)
-    if method.startswith("projects."):
+    if entry is None:
+        raise RpcError(-32601, "没有这个接口")
+    handler = entry["handler"]
+    if entry["track"]:
         # AL-4: count every in-flight id-based project RPC so projects.delete
         # can wait for long uploads (read_upload) before removing files.
         # create mints a fresh id; delete is the drainer itself — neither tracks.
-        project_id = str((params or {}).get("id") or "")
-        tracked = (
-            project_id
-            if valid_id(project_id) and method not in ("projects.create", "projects.delete")
-            else ""
-        )
-        with track_project_rpc(tracked):
-            return _dispatch_project_method(method, params)
-    raise RpcError(-32601, "没有这个接口")
-
-
-def _dispatch_project_method(method, params):
-    if method == "projects.list":
-        return rpc_list_projects(params)
-    if method == "projects.get":
-        return rpc_get_project(params)
-    if method == "projects.tick":
-        return rpc_tick_project(params)
-    if method == "projects.media_urls":
-        return rpc_media_urls(params)
-    if method == "projects.create":
-        return rpc_create_project(params)
-    if method == "projects.delete":
-        return rpc_delete_project(params)
-    if method == "projects.send_message":
-        return rpc_send_message(params)
-    if method == "projects.render":
-        return rpc_render(params)
-    if method == "projects.pause":
-        return rpc_control("pause", params)
-    if method == "projects.resume":
-        return rpc_control("resume", params)
-    if method == "projects.reset":
-        return rpc_control("reset", params)
-    if method == "projects.save_content":
-        return rpc_save_content(params)
-    if method == "projects.script_revision.get":
-        return rpc_script_revision_get(params)
-    if method == "projects.script_revision.save":
-        return rpc_script_revision_save(params)
-    if method == "projects.script_revision.retry_review":
-        return rpc_script_revision_retry(params)
-    if method == "projects.script_revision.opinion":
-        return rpc_script_opinion(params)
-    if method == "projects.script_revision.opinion_retry":
-        return rpc_script_opinion_retry(params)
-    if method == "projects.script_revision.accept_as_is":
-        return rpc_script_accept(params)
-    if method == "projects.script_revision.accept_retry":
-        return rpc_script_accept_retry(params)
-    if method == "projects.retouch":
-        return rpc_retouch(params)
-    if method == "projects.rerun":
-        return rpc_rerun(params)
-    if method == "projects.set_asset_image":
-        return rpc_set_asset_image(params)
-    if method == "projects.logs":
-        return rpc_logs(params)
-    if method == "projects.replay":
-        return rpc_replay(params)
-    raise RpcError(-32601, "没有这个接口")
+        project_id = str((params or {}).get(entry["owner_param"] or "id") or "")
+        with track_project_rpc(project_id if valid_id(project_id) else ""):
+            if handler is None:
+                raise RpcError(-32601, "没有这个接口")
+            return handler(params)
+    if handler is None:
+        raise RpcError(-32601, "没有这个接口")
+    return handler(params)
 
 
 
@@ -4817,9 +4850,7 @@ class Handler(BaseHTTPRequestHandler):
         if "/debug/" in path:
             self._send(403, {"error": "仅运营可用"})
             return False
-        from end import pg_store
-
-        if pg_store.project_owner(project_id) != user["id"]:
+        if _owner_mismatch(project_id, user):
             self._send(404, {"error": "没有这个项目"})
             return False
         return True
