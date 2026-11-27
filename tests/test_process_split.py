@@ -41,7 +41,8 @@ class ProcessSplitTest(unittest.TestCase):
     # directly in the single-process deployment (pre-existing architecture).
     # Adding a new end→AI import requires deliberately updating this list.
     ORCHESTRATION_EDGES = {
-        ("end/render_loop.py", "AI.qwen_api.video_catalog"),
+        # AR-04 batch 4: the prompts cluster moved render_loop -> render/prompts.
+        ("end/render/prompts.py", "AI.qwen_api.video_catalog"),
         ("end/revise.py", "AI.agent.layout"),
         ("end/revise.py", "AI.qwen_api.revise_graph"),
         ("end/script_repair.py", "AI.qwen_api.script_repair_graph"),
