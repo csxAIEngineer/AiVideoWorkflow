@@ -657,13 +657,49 @@ def patch_asset_phrases(text, model=None, classify=None):
     )
 
 
+_ASSET_SUBJECT_SUFFIX = re.compile(r"[（(]([^（）()]+)[)）]\s*$")
+_ASSET_SUFFIX_KIND = {"角色": "character", "道具": "prop", "母版": "location", "九宫格": "location"}
+
+
+def _asset_subject_key(title, kind):
+    """(base name, kind, kind marker) of a spec asset title/subject."""
+    text = str(title or "").strip()
+    match = _ASSET_SUBJECT_SUFFIX.search(text)
+    suffix = match.group(1).strip() if match else ""
+    base = text[:match.start()].strip() if match else text
+    marker = suffix if suffix in _ASSET_SUFFIX_KIND else ""
+    if marker:
+        kind = _ASSET_SUFFIX_KIND[marker]
+    return re.sub(r"\s+", "", base), str(kind or ""), marker
+
+
+def _same_asset_subject(old, title, kind):
+    """References follow the subject (name + kind), not the 图 number."""
+    base, new_kind, marker = _asset_subject_key(title, kind)
+    old_base, old_kind, old_marker = _asset_subject_key(
+        old.get("subject") or old.get("title"), old.get("subject_kind"),
+    )
+    if not base or not old_base:
+        return False
+    if not (base == old_base or base.startswith(old_base) or old_base.startswith(base)):
+        return False
+    if marker and old_marker and marker != old_marker:
+        return False
+    return not new_kind or not old_kind or new_kind == old_kind
+
+
 def assets_from_markdown(text, previous):
-    """Keep one spec asset per 图 block, and keep references already stored for that id."""
-    previous_by_id = {}
+    """Keep one spec asset per 图 block. References/subject inherit by identity.
+
+    An id whose subject changed does not inherit the old subject's references;
+    a subject that moved to another 图 carries its references along.
+    """
+    previous_items = []
     if isinstance(previous, list):
         for item in previous:
             if isinstance(item, dict) and item.get("id"):
-                previous_by_id[str(item.get("id"))] = item
+                previous_items.append(item)
+    previous_by_id = {str(item.get("id")): item for item in previous_items}
     items = []
     for number, body in _asset_pieces(text):
         heading = body.splitlines()[0] if body else ""
@@ -675,7 +711,15 @@ def assets_from_markdown(text, previous):
             kind = "character"
         else:
             kind = "location"
-        old = previous_by_id.get(asset_id) or {}
+        old = previous_by_id.get(asset_id)
+        if old is not None and not _same_asset_subject(old, title, kind):
+            old = None
+        if old is None:
+            for candidate in previous_items:
+                if str(candidate.get("id")) != asset_id and _same_asset_subject(candidate, title, kind):
+                    old = candidate
+                    break
+        old = old or {}
         references = old.get("references") if isinstance(old.get("references"), list) else []
         depends = old.get("depends_on") if isinstance(old.get("depends_on"), str) else ""
         items.append(

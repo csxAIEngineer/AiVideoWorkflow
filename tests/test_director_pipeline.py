@@ -1312,7 +1312,7 @@ class MachineAndMountTest(unittest.TestCase):
         self.assertIn("fifth panel", voiced.lower())
         rebuilt = assets_from_markdown(
             "#### 图1 · 胶囊道具设定图\n甲\n\n#### 图2 · 客厅场景母版\n乙\n",
-            [{"id": "图1", "references": ["U1"], "title": "旧"}],
+            [{"id": "图1", "references": ["U1"], "title": "胶囊道具设定图"}],
         )
         self.assertEqual([item["id"] for item in rebuilt], ["图1", "图2"])
         self.assertEqual(rebuilt[0]["references"], ["U1"])
