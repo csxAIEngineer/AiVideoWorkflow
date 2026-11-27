@@ -337,12 +337,15 @@ def _chosen_text(folder, project, official, row, source, text_hash, opinion_id, 
         return draft, True, None
     if source == "opinion":
         intent = confirmation_intent(folder, project, revision_token(project["id"], official, row), official, row, opinion_id, opinion_revision)
-        from end.script_opinion import _load
+        from end.script_opinion import _load, opinion_candidate_errors
 
         item = (_load(folder).get("items") or {}).get(str(opinion_id))
         body = str((item or {}).get("candidate_text") or "").strip()
         if not body or content_hash(body) != text_hash:
             _fail(409, "所选意见候选和给出的摘要不一致，编辑区不会被改写", "text_mismatch", False)
+        errors = opinion_candidate_errors(folder, body)
+        if errors:
+            _fail(409, "意见候选没有通过剧本机检，不能按这一稿继续：%s" % "；".join(errors), "machine_check_failed", False)
         return body, True, intent
     body = "" if text is None else str(text).strip()
     if not body:

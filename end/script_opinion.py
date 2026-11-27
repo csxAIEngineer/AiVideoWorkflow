@@ -416,12 +416,15 @@ def run_opinion_task(project_id, opinion_id, generation):
             {"role": "user", "content": "底稿：\n%s\n\n意见：\n%s" % (base_text, item.get("opinion") or "")},
         ]
     try:
-        text = _complete(messages)
+        produced = _complete(messages)
     except Exception as error:
-        text = ""
+        produced = ""
         failure = "意见改稿没有完成：%s" % error
     else:
         failure = ""
+    text = produced.get("text") if isinstance(produced, dict) else produced
+    if not failure and _was_truncated(produced):
+        failure = "意见改稿被截断，候选不完整，没有入库。次数还有剩余时，用新的保存编号再提交同一条意见。"
     with project_lock(project_id):
         data = _load(folder)
         item = (data.get("items") or {}).get(str(opinion_id or ""))
@@ -431,10 +434,15 @@ def run_opinion_task(project_id, opinion_id, generation):
             item["state"] = "failed"
             item["error"] = failure or "意见改稿没有产出正文"
         else:
-            item["state"] = "ready"
-            item["candidate_text"] = str(text).strip()
-            item["opinion_revision"] = int(item.get("opinion_revision") or 0) + 1
-            item["error"] = ""
+            body, errors = prepare_opinion_candidate(folder, str(text).strip())
+            if errors:
+                item["state"] = "failed"
+                item["error"] = "意见候选没有通过剧本机检，没有入库：%s" % "；".join(errors)
+            else:
+                item["state"] = "ready"
+                item["candidate_text"] = body
+                item["opinion_revision"] = int(item.get("opinion_revision") or 0) + 1
+                item["error"] = ""
         data["items"][item["opinion_id"]] = item
         if data.get("active_id") == item["opinion_id"]:
             pipeline = dict((project.get("progress") or {}).get("pipeline") or {})
@@ -447,9 +455,49 @@ def run_opinion_task(project_id, opinion_id, generation):
         _store(folder, data)
 
 
+def _was_truncated(produced):
+    """Stop metadata says the body was cut for length. Plain text carries no meta."""
+    if not isinstance(produced, dict):
+        return False
+    if str(produced.get("finish_reason") or "") == "length":
+        return True
+    return str(produced.get("incomplete_reason") or "") == "max_output_tokens"
+
+
+def opinion_skeleton(folder):
+    """Same skeleton basis as the script format gate: user locks, no invented scenes."""
+    from Agents.workers.script_skeleton import script_skeleton
+    from end.locks import read_locks
+
+    return script_skeleton({"locks": read_locks(folder), "draft": ""})
+
+
+def prepare_opinion_candidate(folder, text):
+    """Restore program-owned locks, then machine-check. Returns (body, errors).
+
+    Same order as the script worker: locks are program-owned and written
+    back first; whatever the skeleton still rejects fails the candidate.
+    """
+    from Agents.workers.script_skeleton import restore_script_locks, script_skeleton_failures
+
+    skeleton = opinion_skeleton(folder)
+    body = restore_script_locks(str(text or "").strip(), skeleton)
+    return body, script_skeleton_failures(body, skeleton)
+
+
+def opinion_candidate_errors(folder, text):
+    """Machine-check a stored candidate as-is, before an accept writes it."""
+    from Agents.workers.script_skeleton import script_skeleton_failures
+
+    return script_skeleton_failures(str(text or ""), opinion_skeleton(folder))
+
+
 def _complete(messages):
     if _MODEL is not None:
         return _MODEL(messages)
-    from end.ai_client import ask_text
+    from end.ai_client import complete_node
 
-    return ask_text(messages, timeout=90, max_output_tokens=2500)
+    # A full-script rewrite needs the generator budget (16000 tokens), not
+    # the 2500-token short-ask cap, and the stop metadata to judge truncation.
+    # text.ask drops that metadata; text.complete keeps it.
+    return complete_node("generator", messages, return_meta=True)

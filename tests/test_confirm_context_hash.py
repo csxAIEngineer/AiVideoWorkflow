@@ -141,6 +141,57 @@ class ConfirmContextHashTest(unittest.TestCase):
         ok, reason = confirm_script(self.folder, brief=BRIEF)
         self.assertTrue(ok, reason)
 
+    def test_prepared_snapshot_survives_chain_overwrite(self):
+        """SF-02: the worker hashed 05 while it held the specialist partial.
+
+        End stores the report after 05 became the merged draft. A matching
+        script_hash means the prepared context snapshot is trusted, not
+        recomputed; the base hash stays the current story-context basis.
+        """
+        chain = self.folder / "_内部_" / "剧本链"
+        chain.mkdir(parents=True)
+        partial = "专员稿：她留在镇上教书。"
+        (chain / "05-正式剧本.md").write_text(partial + "\n", encoding="utf-8")
+        worker_context = script_review_context(self.folder, BRIEF, SCRIPT)
+        snapshot_hash = content_hash(worker_context)
+        (chain / "05-正式剧本.md").write_text(SCRIPT + "\n", encoding="utf-8")
+        base = self._base()
+        self.assertNotEqual(snapshot_hash, content_hash(script_review_context(self.folder, BRIEF, SCRIPT)))
+        prepared = {
+            "status": "passed",
+            "reason": "",
+            "issues": [],
+            "script_hash": content_hash(SCRIPT),
+            "context_hash": snapshot_hash,
+        }
+        row = store_prepared_script_review(self.folder, None, BRIEF, prepared)
+        self.assertIsNotNone(row)
+        self.assertEqual(row["context_hash"], snapshot_hash)
+        self.assertEqual(row["base_context_hash"], base)
+        self.assertEqual(self.calls, [])
+        ok, reason = confirm_script(self.folder, brief=BRIEF)
+        self.assertTrue(ok, reason)
+        allowed, why = downstream_allowed(self.folder, brief=BRIEF)
+        self.assertTrue(allowed, why)
+        semantic = public_semantic(self.folder, None, BRIEF)
+        self.assertTrue(semantic["confirmed"])
+        self.assertEqual(semantic["script_status"], "passed")
+
+    def test_prepared_script_hash_mismatch_is_still_rejected(self):
+        from end.script_review import _row_for_gate
+
+        prepared = {
+            "status": "passed",
+            "reason": "",
+            "issues": [],
+            "script_hash": content_hash("另一份完全不同的剧本。"),
+            "context_hash": self._base(),
+        }
+        self.assertIsNone(store_prepared_script_review(self.folder, None, BRIEF, prepared))
+        row = _row_for_gate(self.folder, None, BRIEF, prepared, False, None)
+        self.assertEqual(row["status"], "passed")
+        self.assertEqual(len(self.calls), 1)
+
     def test_settled_skip_row_still_confirms_with_intent_attached(self):
         base = self._base()
         save_reviews(self.folder, {

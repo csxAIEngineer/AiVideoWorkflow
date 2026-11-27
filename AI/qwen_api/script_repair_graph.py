@@ -30,16 +30,9 @@ class RepairState(TypedDict, total=False):
 
 
 def _object(raw):
-    text = str(raw or "").strip()
-    if text.startswith("```"):
-        text = text.split("\n", 1)[-1]
-        if text.endswith("```"):
-            text = text[: text.rfind("```")]
-    try:
-        data = json.loads(text)
-    except json.JSONDecodeError:
-        return None
-    return data if isinstance(data, dict) else None
+    from json_object import parse_json_object
+
+    return parse_json_object(raw, strict=True, repair_controls=True)
 
 
 def _quote_in_source(quote, requirements, script):

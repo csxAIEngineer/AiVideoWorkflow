@@ -644,5 +644,86 @@ class GateContractTest(unittest.TestCase):
         self.assertNotIn("接受可疑项并继续", resume)
 
 
+class ParseIssuesTest(unittest.TestCase):
+    """SF-05: one bad entry is dropped and counted, not a burned review."""
+
+    def _issue(self, **extra):
+        row = _issue("causal", "block", "script", "甲在车站等车")
+        row.update(extra)
+        return row
+
+    def test_mixed_report_keeps_good_entries_and_counts_dropped(self):
+        from end.script_review import parse_issues
+
+        good = self._issue()
+        bad = self._issue(category="nope")
+        stats = {}
+        issues = parse_issues(json.dumps({"issues": [good, bad, "不是对象"]}, ensure_ascii=False), stats)
+        self.assertEqual(len(issues), 1)
+        self.assertEqual(issues[0]["evidence"], "甲在车站等车")
+        self.assertEqual(stats["dropped"], 2)
+        self.assertEqual(stats["total"], 3)
+
+    def test_all_bad_entries_are_still_untrusted(self):
+        from end.script_review import parse_issues
+
+        stats = {}
+        raw = json.dumps({"issues": [self._issue(category="nope"), self._issue(owner="camera")]}, ensure_ascii=False)
+        self.assertIsNone(parse_issues(raw, stats))
+        self.assertEqual(stats["dropped"], 2)
+
+    def test_empty_issue_list_still_passes(self):
+        from end.script_review import parse_issues
+
+        self.assertEqual(parse_issues('{"issues":[]}'), [])
+
+    def test_save_keys_and_non_object_bodies_are_rejected(self):
+        from end.script_review import parse_issues
+
+        self.assertIsNone(parse_issues('{"issues":[],"script":"改写成另一部"}'))
+        self.assertIsNone(parse_issues("不是json"))
+        self.assertIsNone(parse_issues("[1,2]"))
+        self.assertIsNone(parse_issues(""))
+
+    def test_fenced_and_control_repaired_reports_parse(self):
+        from end.script_review import parse_issues
+
+        good = self._issue()
+        fenced = "```json\n" + json.dumps({"issues": [good]}, ensure_ascii=False) + "\n```"
+        self.assertEqual(len(parse_issues(fenced)), 1)
+        raw = '{"issues":[{"location":"场","evidence":"甲说\n好","category":"causal","severity":"block","reason":"断","owner":"script","revision":"补"}]}'
+        issues = parse_issues(raw)
+        self.assertEqual(len(issues), 1)
+        self.assertEqual(issues[0]["evidence"], "甲说\n好")
+
+    def test_review_row_records_the_dropped_count(self):
+        import tempfile
+
+        folder = Path(tempfile.mkdtemp())
+        try:
+            (folder / "_内部_").mkdir()
+            script = "甲在车站等车。"
+            (folder / "_内部_" / "剧本.md").write_text(script + "\n", encoding="utf-8")
+            calls = []
+
+            def reviewer(messages):
+                calls.append(messages)
+                return json.dumps({"issues": [self._issue(), self._issue(category="nope")]}, ensure_ascii=False)
+
+            set_reviewer(reviewer)
+            try:
+                row = review_script(folder, {"script": script}, brief="")
+            finally:
+                set_reviewer(None)
+            self.assertEqual(row["status"], "blocked")
+            self.assertEqual(len(row["issues"]), 1)
+            self.assertEqual(row["dropped_issues"], 1)
+            self.assertEqual(len(calls), 1)
+        finally:
+            import shutil
+
+            shutil.rmtree(folder, ignore_errors=True)
+
+
 if __name__ == "__main__":
     unittest.main()
