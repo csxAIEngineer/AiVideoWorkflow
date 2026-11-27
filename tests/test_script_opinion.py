@@ -334,5 +334,50 @@ class OpinionRpcTest(unittest.TestCase):
         self.assertIn("让她离开小镇", review)
 
 
+    def test_opinion_save_then_passed_review_can_be_confirmed(self):
+        """SF-01 regression: the intent-inclusive review hash must not block confirm."""
+        folder = self._project()
+        token = self._get()["base_token"]
+        self._opinion(token, "save-then-confirm")
+        self.assertTrue(agent_queue().wait_until_idle(5))
+        view = self._get()
+        edited = "她离开小镇去看海。"
+        saved = rpc_call("projects.script_revision.save", {
+            "id": "a1b2c3d4e511",
+            "text": edited,
+            "base_token": token,
+            "idempotency_key": "save-continue",
+            "source": "human_edit",
+            "opinion_id": view["opinion_id"],
+            "opinion_revision": view["opinion_revision"],
+        })
+        self.assertTrue(saved["saved"])
+        self.assertTrue(agent_queue().wait_until_idle(5))
+        self.assertEqual(official_script(folder), edited)
+        self.assertIn("让她离开小镇", self.reviews[-1])
+        from end.script_review import (
+            confirm_script,
+            content_hash,
+            downstream_allowed,
+            load_reviews,
+            public_semantic,
+            story_context,
+        )
+
+        brief = "原来她留在镇上。"
+        row = load_reviews(folder)["script"]
+        base = content_hash(story_context(folder, brief))
+        self.assertEqual(row["status"], "passed")
+        self.assertNotEqual(row["context_hash"], base)
+        self.assertEqual(row["base_context_hash"], base)
+        ok, reason = confirm_script(folder, brief=brief)
+        self.assertTrue(ok, reason)
+        allowed, why = downstream_allowed(folder, brief=brief)
+        self.assertTrue(allowed, why)
+        semantic = public_semantic(folder, None, brief)
+        self.assertTrue(semantic["confirmed"])
+        self.assertEqual(semantic["script_status"], "passed")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -132,7 +132,11 @@ class AssetSkeletonRestoreTest(unittest.TestCase):
         restored = restore_asset_locks(TAMPERED_ASSETS, skeleton)
         self.assertIn("#### 图1 · 女主（角色）", restored)
         self.assertNotIn("#### 图1 · 林浅", restored)
-        self.assertIn("手绘描述不要丢。", restored)
+        # AL-1: 林浅 is a different subject than the locked 女主; her fill must
+        # not silently bind to 女主. The block drops back to 【填写】.
+        block1 = restored.split("#### 图2")[0]
+        self.assertNotIn("手绘描述不要丢。", block1)
+        self.assertIn("格1：【填写】", block1)
         for number in range(2, 9):
             self.assertIn("#### 图%s" % number, restored)
         self.assertIn("#### 图2 · 湿疹小怪兽群（角色）", restored)
@@ -192,7 +196,8 @@ class AssetOfficialPathTest(unittest.TestCase):
         self.assertIn("#### 图1 · 女主（角色）", text)
         self.assertNotIn("#### 图1 · 林浅", text)
         self.assertIn("#### 图2 · 湿疹小怪兽群（角色）", text)
-        self.assertIn("手绘描述不要丢。", text)
+        # AL-1: 林浅's fill must not bind to the locked subject 女主.
+        self.assertNotIn("手绘描述不要丢。", text)
 
 
 CAST_GUN_SCRIPT = """# 第001集｜皮肤卫士
@@ -408,7 +413,8 @@ class AssetSkeletonContractTest(unittest.TestCase):
         restored = restore_asset_locks(tampered, skeleton)
         self.assertIn("#### 图1 · 女主角（角色）", restored)
         self.assertNotIn("#### 图1 · 林浅", restored)
-        self.assertIn("手绘描述不要丢。", restored)
+        # AL-1: a different subject's fill drops back to 【填写】.
+        self.assertNotIn("手绘描述不要丢。", restored)
         self.assertIn("#### 图2 · 卧室（母版）", restored)
         self.assertIn("场景名称：卧室（资产图编号：图2）", restored)
         self.assertNotIn("场景名称：客厅（资产图编号：图9）", restored)

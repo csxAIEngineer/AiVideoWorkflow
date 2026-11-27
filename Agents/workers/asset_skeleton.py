@@ -209,17 +209,70 @@ def _is_identifier_line(line):
     return False
 
 
+_KIND_BY_SUFFIX = {suffix: kind for kind, suffix in _KIND_SUFFIX.items()}
+_SUBJECT_SUFFIX = re.compile(r"^(.*?)（([^（）]+)）\s*$")
+
+
+def _heading_identity(heading):
+    """(title, kind) parsed from a 图N heading. kind is "" without a known suffix."""
+    match = _ASSET_HEAD.match(str(heading or "").strip())
+    if not match:
+        return "", ""
+    rest = match.group(3).strip().strip("*").strip()
+    parsed = _SUBJECT_SUFFIX.match(rest)
+    if parsed:
+        return parsed.group(1).strip(), _KIND_BY_SUFFIX.get(parsed.group(2).strip(), "")
+    return rest, ""
+
+
+def _same_subject(title_a, kind_a, title_b, kind_b):
+    """Subject identity: name plus kind, tolerating a missing suffix or decorative tail."""
+    a = re.sub(r"\s+", "", str(title_a or ""))
+    b = re.sub(r"\s+", "", str(title_b or ""))
+    if not a or not b:
+        return False
+    if not (a == b or a.startswith(b) or b.startswith(a)):
+        return False
+    return not kind_a or not kind_b or kind_a == kind_b
+
+
 def restore_asset_locks(text, skeleton):
-    """Put locked 图N headings and program-owned lines back. Keep existing fill."""
+    """Put locked 图N headings and program-owned lines back. Keep existing fill.
+
+    Fill belongs to a subject (name + kind), not to a 图 number. When the script
+    changed and a 图 number now locks a different subject, the old fill is dropped
+    back to 【填写】 — unless that subject's own old block exists at another 图,
+    in which case the fill travels with the subject.
+    """
     assets = list((skeleton or {}).get("assets") or [])
     pieces = _asset_pieces(text)
     by_id = {asset_id: body for asset_id, body in pieces}
+    identities = []
+    for asset_id, body in pieces:
+        lines = body.splitlines()
+        title, kind = _heading_identity(lines[0] if lines else "")
+        identities.append((asset_id, title, kind, body))
     blocks = []
     seen = set()
     for item in assets:
         asset_id = item["id"]
         seen.add(asset_id)
-        blocks.append(_restore_block(item, by_id.get(asset_id, "")))
+        body = by_id.get(asset_id, "")
+        lines = body.splitlines()
+        old_title, old_kind = _heading_identity(lines[0] if lines else "")
+        # Scene blocks keep their own identity rule: the program-owned 场景名称
+        # line (checked in _restore_block), not the heading the model may decorate.
+        if (
+            old_title
+            and item.get("kind") not in _SCENE_KINDS
+            and not _same_subject(old_title, old_kind, item["title"], item["kind"])
+        ):
+            body = ""
+            for other_id, other_title, other_kind, other_body in identities:
+                if other_id != asset_id and _same_subject(other_title, other_kind, item["title"], item["kind"]):
+                    body = other_body
+                    break
+        blocks.append(_restore_block(item, body))
     for asset_id, body in pieces:
         if asset_id in seen:
             continue
@@ -250,6 +303,16 @@ def asset_skeleton_failures(text, skeleton):
                     title = "%s（%s）" % (item["title"], _KIND_SUFFIX.get(item["kind"], item["kind"]))
                     if got != title and not got.startswith(item["title"]):
                         errors.append("图号锁被改写：%s 应是 %s" % (asset_id, item["title"]))
+            if item.get("kind") not in _SCENE_KINDS:
+                got_title, got_kind = _heading_identity(heading)
+                if (
+                    got_title and got_kind and item.get("kind")
+                    and got_kind != item["kind"]
+                    and _same_subject(got_title, "", item["title"], "")
+                ):
+                    errors.append("主体种类与锁定不一致：%s 正文是 %s（%s），锁定为 %s（%s）" % (
+                        asset_id, got_title, got_kind, item["title"], item["kind"],
+                    ))
             mismatch = _scene_name_mismatch(body, item)
             if mismatch:
                 errors.append(mismatch)
