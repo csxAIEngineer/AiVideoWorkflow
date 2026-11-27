@@ -23,6 +23,12 @@ class MigrateTest(unittest.TestCase):
         pg_store.reset_pool()
         pg_store._TOMBSTONES.clear()
         pg_store.pool()
+        # IN-01: migrate() refuses a non-empty projects table, so one leaked
+        # row from any earlier run used to redden every later full pytest.
+        # Clear residue up front; AIVIDEO_TEST_PG_DSN must point at a
+        # dedicated test database (never a shared/dev one).
+        with pg_store.pool().connection() as conn:
+            conn.execute("DELETE FROM projects")
         self.pids = []
 
     def tearDown(self):
