@@ -1,0 +1,4096 @@
+[
+  {
+    "task": "asset",
+    "model": "MiniMax H3",
+    "track": "1",
+    "combat": "none",
+    "files": 7,
+    "cohorts": 4,
+    "calls_before": 8,
+    "calls_after": 5,
+    "skill_chars": 88302,
+    "brief_chars": 43,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 183709,
+    "packed_chars": 88517,
+    "top_files": [
+      {
+        "file": "sd-asset-engine/references/character-portrait-templates.md",
+        "chars": 23360
+      },
+      {
+        "file": "short-drama-director/references/asset-spatial-ledger.md",
+        "chars": 16791
+      },
+      {
+        "file": "sd-asset-engine/SKILL.md",
+        "chars": 12869
+      },
+      {
+        "file": "sd-asset-engine/references/three-list-extraction.md",
+        "chars": 12246
+      },
+      {
+        "file": "sd-asset-engine/references/scene-grid-template.md",
+        "chars": 11600
+      },
+      {
+        "file": "short-drama-director/references/asset-delivery-modes.md",
+        "chars": 9071
+      }
+    ]
+  },
+  {
+    "task": "asset",
+    "model": "MiniMax H3",
+    "track": "1",
+    "combat": "R1",
+    "files": 7,
+    "cohorts": 4,
+    "calls_before": 8,
+    "calls_after": 5,
+    "skill_chars": 88302,
+    "brief_chars": 41,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 183693,
+    "packed_chars": 88507,
+    "top_files": [
+      {
+        "file": "sd-asset-engine/references/character-portrait-templates.md",
+        "chars": 23360
+      },
+      {
+        "file": "short-drama-director/references/asset-spatial-ledger.md",
+        "chars": 16791
+      },
+      {
+        "file": "sd-asset-engine/SKILL.md",
+        "chars": 12869
+      },
+      {
+        "file": "sd-asset-engine/references/three-list-extraction.md",
+        "chars": 12246
+      },
+      {
+        "file": "sd-asset-engine/references/scene-grid-template.md",
+        "chars": 11600
+      },
+      {
+        "file": "short-drama-director/references/asset-delivery-modes.md",
+        "chars": 9071
+      }
+    ]
+  },
+  {
+    "task": "asset",
+    "model": "MiniMax H3",
+    "track": "1",
+    "combat": "R2",
+    "files": 7,
+    "cohorts": 4,
+    "calls_before": 8,
+    "calls_after": 5,
+    "skill_chars": 88302,
+    "brief_chars": 41,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 183693,
+    "packed_chars": 88507,
+    "top_files": [
+      {
+        "file": "sd-asset-engine/references/character-portrait-templates.md",
+        "chars": 23360
+      },
+      {
+        "file": "short-drama-director/references/asset-spatial-ledger.md",
+        "chars": 16791
+      },
+      {
+        "file": "sd-asset-engine/SKILL.md",
+        "chars": 12869
+      },
+      {
+        "file": "sd-asset-engine/references/three-list-extraction.md",
+        "chars": 12246
+      },
+      {
+        "file": "sd-asset-engine/references/scene-grid-template.md",
+        "chars": 11600
+      },
+      {
+        "file": "short-drama-director/references/asset-delivery-modes.md",
+        "chars": 9071
+      }
+    ]
+  },
+  {
+    "task": "asset",
+    "model": "MiniMax H3",
+    "track": "1",
+    "combat": "R3",
+    "files": 7,
+    "cohorts": 4,
+    "calls_before": 8,
+    "calls_after": 5,
+    "skill_chars": 88302,
+    "brief_chars": 41,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 183693,
+    "packed_chars": 88507,
+    "top_files": [
+      {
+        "file": "sd-asset-engine/references/character-portrait-templates.md",
+        "chars": 23360
+      },
+      {
+        "file": "short-drama-director/references/asset-spatial-ledger.md",
+        "chars": 16791
+      },
+      {
+        "file": "sd-asset-engine/SKILL.md",
+        "chars": 12869
+      },
+      {
+        "file": "sd-asset-engine/references/three-list-extraction.md",
+        "chars": 12246
+      },
+      {
+        "file": "sd-asset-engine/references/scene-grid-template.md",
+        "chars": 11600
+      },
+      {
+        "file": "short-drama-director/references/asset-delivery-modes.md",
+        "chars": 9071
+      }
+    ]
+  },
+  {
+    "task": "asset",
+    "model": "MiniMax H3",
+    "track": "2",
+    "combat": "none",
+    "files": 7,
+    "cohorts": 4,
+    "calls_before": 8,
+    "calls_after": 5,
+    "skill_chars": 88302,
+    "brief_chars": 43,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 183709,
+    "packed_chars": 88517,
+    "top_files": [
+      {
+        "file": "sd-asset-engine/references/character-portrait-templates.md",
+        "chars": 23360
+      },
+      {
+        "file": "short-drama-director/references/asset-spatial-ledger.md",
+        "chars": 16791
+      },
+      {
+        "file": "sd-asset-engine/SKILL.md",
+        "chars": 12869
+      },
+      {
+        "file": "sd-asset-engine/references/three-list-extraction.md",
+        "chars": 12246
+      },
+      {
+        "file": "sd-asset-engine/references/scene-grid-template.md",
+        "chars": 11600
+      },
+      {
+        "file": "short-drama-director/references/asset-delivery-modes.md",
+        "chars": 9071
+      }
+    ]
+  },
+  {
+    "task": "asset",
+    "model": "MiniMax H3",
+    "track": "2",
+    "combat": "R1",
+    "files": 7,
+    "cohorts": 4,
+    "calls_before": 8,
+    "calls_after": 5,
+    "skill_chars": 88302,
+    "brief_chars": 41,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 183693,
+    "packed_chars": 88507,
+    "top_files": [
+      {
+        "file": "sd-asset-engine/references/character-portrait-templates.md",
+        "chars": 23360
+      },
+      {
+        "file": "short-drama-director/references/asset-spatial-ledger.md",
+        "chars": 16791
+      },
+      {
+        "file": "sd-asset-engine/SKILL.md",
+        "chars": 12869
+      },
+      {
+        "file": "sd-asset-engine/references/three-list-extraction.md",
+        "chars": 12246
+      },
+      {
+        "file": "sd-asset-engine/references/scene-grid-template.md",
+        "chars": 11600
+      },
+      {
+        "file": "short-drama-director/references/asset-delivery-modes.md",
+        "chars": 9071
+      }
+    ]
+  },
+  {
+    "task": "asset",
+    "model": "MiniMax H3",
+    "track": "2",
+    "combat": "R2",
+    "files": 7,
+    "cohorts": 4,
+    "calls_before": 8,
+    "calls_after": 5,
+    "skill_chars": 88302,
+    "brief_chars": 41,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 183693,
+    "packed_chars": 88507,
+    "top_files": [
+      {
+        "file": "sd-asset-engine/references/character-portrait-templates.md",
+        "chars": 23360
+      },
+      {
+        "file": "short-drama-director/references/asset-spatial-ledger.md",
+        "chars": 16791
+      },
+      {
+        "file": "sd-asset-engine/SKILL.md",
+        "chars": 12869
+      },
+      {
+        "file": "sd-asset-engine/references/three-list-extraction.md",
+        "chars": 12246
+      },
+      {
+        "file": "sd-asset-engine/references/scene-grid-template.md",
+        "chars": 11600
+      },
+      {
+        "file": "short-drama-director/references/asset-delivery-modes.md",
+        "chars": 9071
+      }
+    ]
+  },
+  {
+    "task": "asset",
+    "model": "MiniMax H3",
+    "track": "2",
+    "combat": "R3",
+    "files": 7,
+    "cohorts": 4,
+    "calls_before": 8,
+    "calls_after": 5,
+    "skill_chars": 88302,
+    "brief_chars": 41,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 183693,
+    "packed_chars": 88507,
+    "top_files": [
+      {
+        "file": "sd-asset-engine/references/character-portrait-templates.md",
+        "chars": 23360
+      },
+      {
+        "file": "short-drama-director/references/asset-spatial-ledger.md",
+        "chars": 16791
+      },
+      {
+        "file": "sd-asset-engine/SKILL.md",
+        "chars": 12869
+      },
+      {
+        "file": "sd-asset-engine/references/three-list-extraction.md",
+        "chars": 12246
+      },
+      {
+        "file": "sd-asset-engine/references/scene-grid-template.md",
+        "chars": 11600
+      },
+      {
+        "file": "short-drama-director/references/asset-delivery-modes.md",
+        "chars": 9071
+      }
+    ]
+  },
+  {
+    "task": "asset",
+    "model": "MiniMax H3",
+    "track": "3",
+    "combat": "none",
+    "files": 7,
+    "cohorts": 4,
+    "calls_before": 8,
+    "calls_after": 5,
+    "skill_chars": 88302,
+    "brief_chars": 43,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 183709,
+    "packed_chars": 88517,
+    "top_files": [
+      {
+        "file": "sd-asset-engine/references/character-portrait-templates.md",
+        "chars": 23360
+      },
+      {
+        "file": "short-drama-director/references/asset-spatial-ledger.md",
+        "chars": 16791
+      },
+      {
+        "file": "sd-asset-engine/SKILL.md",
+        "chars": 12869
+      },
+      {
+        "file": "sd-asset-engine/references/three-list-extraction.md",
+        "chars": 12246
+      },
+      {
+        "file": "sd-asset-engine/references/scene-grid-template.md",
+        "chars": 11600
+      },
+      {
+        "file": "short-drama-director/references/asset-delivery-modes.md",
+        "chars": 9071
+      }
+    ]
+  },
+  {
+    "task": "asset",
+    "model": "MiniMax H3",
+    "track": "3",
+    "combat": "R1",
+    "files": 7,
+    "cohorts": 4,
+    "calls_before": 8,
+    "calls_after": 5,
+    "skill_chars": 88302,
+    "brief_chars": 41,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 183693,
+    "packed_chars": 88507,
+    "top_files": [
+      {
+        "file": "sd-asset-engine/references/character-portrait-templates.md",
+        "chars": 23360
+      },
+      {
+        "file": "short-drama-director/references/asset-spatial-ledger.md",
+        "chars": 16791
+      },
+      {
+        "file": "sd-asset-engine/SKILL.md",
+        "chars": 12869
+      },
+      {
+        "file": "sd-asset-engine/references/three-list-extraction.md",
+        "chars": 12246
+      },
+      {
+        "file": "sd-asset-engine/references/scene-grid-template.md",
+        "chars": 11600
+      },
+      {
+        "file": "short-drama-director/references/asset-delivery-modes.md",
+        "chars": 9071
+      }
+    ]
+  },
+  {
+    "task": "asset",
+    "model": "MiniMax H3",
+    "track": "3",
+    "combat": "R2",
+    "files": 7,
+    "cohorts": 4,
+    "calls_before": 8,
+    "calls_after": 5,
+    "skill_chars": 88302,
+    "brief_chars": 41,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 183693,
+    "packed_chars": 88507,
+    "top_files": [
+      {
+        "file": "sd-asset-engine/references/character-portrait-templates.md",
+        "chars": 23360
+      },
+      {
+        "file": "short-drama-director/references/asset-spatial-ledger.md",
+        "chars": 16791
+      },
+      {
+        "file": "sd-asset-engine/SKILL.md",
+        "chars": 12869
+      },
+      {
+        "file": "sd-asset-engine/references/three-list-extraction.md",
+        "chars": 12246
+      },
+      {
+        "file": "sd-asset-engine/references/scene-grid-template.md",
+        "chars": 11600
+      },
+      {
+        "file": "short-drama-director/references/asset-delivery-modes.md",
+        "chars": 9071
+      }
+    ]
+  },
+  {
+    "task": "asset",
+    "model": "MiniMax H3",
+    "track": "3",
+    "combat": "R3",
+    "files": 7,
+    "cohorts": 4,
+    "calls_before": 8,
+    "calls_after": 5,
+    "skill_chars": 88302,
+    "brief_chars": 41,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 183693,
+    "packed_chars": 88507,
+    "top_files": [
+      {
+        "file": "sd-asset-engine/references/character-portrait-templates.md",
+        "chars": 23360
+      },
+      {
+        "file": "short-drama-director/references/asset-spatial-ledger.md",
+        "chars": 16791
+      },
+      {
+        "file": "sd-asset-engine/SKILL.md",
+        "chars": 12869
+      },
+      {
+        "file": "sd-asset-engine/references/three-list-extraction.md",
+        "chars": 12246
+      },
+      {
+        "file": "sd-asset-engine/references/scene-grid-template.md",
+        "chars": 11600
+      },
+      {
+        "file": "short-drama-director/references/asset-delivery-modes.md",
+        "chars": 9071
+      }
+    ]
+  },
+  {
+    "task": "asset",
+    "model": "MiniMax H3",
+    "track": "4",
+    "combat": "none",
+    "files": 7,
+    "cohorts": 4,
+    "calls_before": 8,
+    "calls_after": 5,
+    "skill_chars": 88302,
+    "brief_chars": 43,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 183709,
+    "packed_chars": 88517,
+    "top_files": [
+      {
+        "file": "sd-asset-engine/references/character-portrait-templates.md",
+        "chars": 23360
+      },
+      {
+        "file": "short-drama-director/references/asset-spatial-ledger.md",
+        "chars": 16791
+      },
+      {
+        "file": "sd-asset-engine/SKILL.md",
+        "chars": 12869
+      },
+      {
+        "file": "sd-asset-engine/references/three-list-extraction.md",
+        "chars": 12246
+      },
+      {
+        "file": "sd-asset-engine/references/scene-grid-template.md",
+        "chars": 11600
+      },
+      {
+        "file": "short-drama-director/references/asset-delivery-modes.md",
+        "chars": 9071
+      }
+    ]
+  },
+  {
+    "task": "asset",
+    "model": "MiniMax H3",
+    "track": "4",
+    "combat": "R1",
+    "files": 7,
+    "cohorts": 4,
+    "calls_before": 8,
+    "calls_after": 5,
+    "skill_chars": 88302,
+    "brief_chars": 41,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 183693,
+    "packed_chars": 88507,
+    "top_files": [
+      {
+        "file": "sd-asset-engine/references/character-portrait-templates.md",
+        "chars": 23360
+      },
+      {
+        "file": "short-drama-director/references/asset-spatial-ledger.md",
+        "chars": 16791
+      },
+      {
+        "file": "sd-asset-engine/SKILL.md",
+        "chars": 12869
+      },
+      {
+        "file": "sd-asset-engine/references/three-list-extraction.md",
+        "chars": 12246
+      },
+      {
+        "file": "sd-asset-engine/references/scene-grid-template.md",
+        "chars": 11600
+      },
+      {
+        "file": "short-drama-director/references/asset-delivery-modes.md",
+        "chars": 9071
+      }
+    ]
+  },
+  {
+    "task": "asset",
+    "model": "MiniMax H3",
+    "track": "4",
+    "combat": "R2",
+    "files": 7,
+    "cohorts": 4,
+    "calls_before": 8,
+    "calls_after": 5,
+    "skill_chars": 88302,
+    "brief_chars": 41,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 183693,
+    "packed_chars": 88507,
+    "top_files": [
+      {
+        "file": "sd-asset-engine/references/character-portrait-templates.md",
+        "chars": 23360
+      },
+      {
+        "file": "short-drama-director/references/asset-spatial-ledger.md",
+        "chars": 16791
+      },
+      {
+        "file": "sd-asset-engine/SKILL.md",
+        "chars": 12869
+      },
+      {
+        "file": "sd-asset-engine/references/three-list-extraction.md",
+        "chars": 12246
+      },
+      {
+        "file": "sd-asset-engine/references/scene-grid-template.md",
+        "chars": 11600
+      },
+      {
+        "file": "short-drama-director/references/asset-delivery-modes.md",
+        "chars": 9071
+      }
+    ]
+  },
+  {
+    "task": "asset",
+    "model": "MiniMax H3",
+    "track": "4",
+    "combat": "R3",
+    "files": 7,
+    "cohorts": 4,
+    "calls_before": 8,
+    "calls_after": 5,
+    "skill_chars": 88302,
+    "brief_chars": 41,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 183693,
+    "packed_chars": 88507,
+    "top_files": [
+      {
+        "file": "sd-asset-engine/references/character-portrait-templates.md",
+        "chars": 23360
+      },
+      {
+        "file": "short-drama-director/references/asset-spatial-ledger.md",
+        "chars": 16791
+      },
+      {
+        "file": "sd-asset-engine/SKILL.md",
+        "chars": 12869
+      },
+      {
+        "file": "sd-asset-engine/references/three-list-extraction.md",
+        "chars": 12246
+      },
+      {
+        "file": "sd-asset-engine/references/scene-grid-template.md",
+        "chars": 11600
+      },
+      {
+        "file": "short-drama-director/references/asset-delivery-modes.md",
+        "chars": 9071
+      }
+    ]
+  },
+  {
+    "task": "asset",
+    "model": "Seedance 2.5",
+    "track": "1",
+    "combat": "none",
+    "files": 7,
+    "cohorts": 4,
+    "calls_before": 8,
+    "calls_after": 5,
+    "skill_chars": 88302,
+    "brief_chars": 45,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 183725,
+    "packed_chars": 88527,
+    "top_files": [
+      {
+        "file": "sd-asset-engine/references/character-portrait-templates.md",
+        "chars": 23360
+      },
+      {
+        "file": "short-drama-director/references/asset-spatial-ledger.md",
+        "chars": 16791
+      },
+      {
+        "file": "sd-asset-engine/SKILL.md",
+        "chars": 12869
+      },
+      {
+        "file": "sd-asset-engine/references/three-list-extraction.md",
+        "chars": 12246
+      },
+      {
+        "file": "sd-asset-engine/references/scene-grid-template.md",
+        "chars": 11600
+      },
+      {
+        "file": "short-drama-director/references/asset-delivery-modes.md",
+        "chars": 9071
+      }
+    ]
+  },
+  {
+    "task": "asset",
+    "model": "Seedance 2.5",
+    "track": "1",
+    "combat": "R1",
+    "files": 7,
+    "cohorts": 4,
+    "calls_before": 8,
+    "calls_after": 5,
+    "skill_chars": 88302,
+    "brief_chars": 43,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 183709,
+    "packed_chars": 88517,
+    "top_files": [
+      {
+        "file": "sd-asset-engine/references/character-portrait-templates.md",
+        "chars": 23360
+      },
+      {
+        "file": "short-drama-director/references/asset-spatial-ledger.md",
+        "chars": 16791
+      },
+      {
+        "file": "sd-asset-engine/SKILL.md",
+        "chars": 12869
+      },
+      {
+        "file": "sd-asset-engine/references/three-list-extraction.md",
+        "chars": 12246
+      },
+      {
+        "file": "sd-asset-engine/references/scene-grid-template.md",
+        "chars": 11600
+      },
+      {
+        "file": "short-drama-director/references/asset-delivery-modes.md",
+        "chars": 9071
+      }
+    ]
+  },
+  {
+    "task": "asset",
+    "model": "Seedance 2.5",
+    "track": "1",
+    "combat": "R2",
+    "files": 7,
+    "cohorts": 4,
+    "calls_before": 8,
+    "calls_after": 5,
+    "skill_chars": 88302,
+    "brief_chars": 43,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 183709,
+    "packed_chars": 88517,
+    "top_files": [
+      {
+        "file": "sd-asset-engine/references/character-portrait-templates.md",
+        "chars": 23360
+      },
+      {
+        "file": "short-drama-director/references/asset-spatial-ledger.md",
+        "chars": 16791
+      },
+      {
+        "file": "sd-asset-engine/SKILL.md",
+        "chars": 12869
+      },
+      {
+        "file": "sd-asset-engine/references/three-list-extraction.md",
+        "chars": 12246
+      },
+      {
+        "file": "sd-asset-engine/references/scene-grid-template.md",
+        "chars": 11600
+      },
+      {
+        "file": "short-drama-director/references/asset-delivery-modes.md",
+        "chars": 9071
+      }
+    ]
+  },
+  {
+    "task": "asset",
+    "model": "Seedance 2.5",
+    "track": "1",
+    "combat": "R3",
+    "files": 7,
+    "cohorts": 4,
+    "calls_before": 8,
+    "calls_after": 5,
+    "skill_chars": 88302,
+    "brief_chars": 43,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 183709,
+    "packed_chars": 88517,
+    "top_files": [
+      {
+        "file": "sd-asset-engine/references/character-portrait-templates.md",
+        "chars": 23360
+      },
+      {
+        "file": "short-drama-director/references/asset-spatial-ledger.md",
+        "chars": 16791
+      },
+      {
+        "file": "sd-asset-engine/SKILL.md",
+        "chars": 12869
+      },
+      {
+        "file": "sd-asset-engine/references/three-list-extraction.md",
+        "chars": 12246
+      },
+      {
+        "file": "sd-asset-engine/references/scene-grid-template.md",
+        "chars": 11600
+      },
+      {
+        "file": "short-drama-director/references/asset-delivery-modes.md",
+        "chars": 9071
+      }
+    ]
+  },
+  {
+    "task": "asset",
+    "model": "Seedance 2.5",
+    "track": "2",
+    "combat": "none",
+    "files": 7,
+    "cohorts": 4,
+    "calls_before": 8,
+    "calls_after": 5,
+    "skill_chars": 88302,
+    "brief_chars": 45,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 183725,
+    "packed_chars": 88527,
+    "top_files": [
+      {
+        "file": "sd-asset-engine/references/character-portrait-templates.md",
+        "chars": 23360
+      },
+      {
+        "file": "short-drama-director/references/asset-spatial-ledger.md",
+        "chars": 16791
+      },
+      {
+        "file": "sd-asset-engine/SKILL.md",
+        "chars": 12869
+      },
+      {
+        "file": "sd-asset-engine/references/three-list-extraction.md",
+        "chars": 12246
+      },
+      {
+        "file": "sd-asset-engine/references/scene-grid-template.md",
+        "chars": 11600
+      },
+      {
+        "file": "short-drama-director/references/asset-delivery-modes.md",
+        "chars": 9071
+      }
+    ]
+  },
+  {
+    "task": "asset",
+    "model": "Seedance 2.5",
+    "track": "2",
+    "combat": "R1",
+    "files": 7,
+    "cohorts": 4,
+    "calls_before": 8,
+    "calls_after": 5,
+    "skill_chars": 88302,
+    "brief_chars": 43,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 183709,
+    "packed_chars": 88517,
+    "top_files": [
+      {
+        "file": "sd-asset-engine/references/character-portrait-templates.md",
+        "chars": 23360
+      },
+      {
+        "file": "short-drama-director/references/asset-spatial-ledger.md",
+        "chars": 16791
+      },
+      {
+        "file": "sd-asset-engine/SKILL.md",
+        "chars": 12869
+      },
+      {
+        "file": "sd-asset-engine/references/three-list-extraction.md",
+        "chars": 12246
+      },
+      {
+        "file": "sd-asset-engine/references/scene-grid-template.md",
+        "chars": 11600
+      },
+      {
+        "file": "short-drama-director/references/asset-delivery-modes.md",
+        "chars": 9071
+      }
+    ]
+  },
+  {
+    "task": "asset",
+    "model": "Seedance 2.5",
+    "track": "2",
+    "combat": "R2",
+    "files": 7,
+    "cohorts": 4,
+    "calls_before": 8,
+    "calls_after": 5,
+    "skill_chars": 88302,
+    "brief_chars": 43,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 183709,
+    "packed_chars": 88517,
+    "top_files": [
+      {
+        "file": "sd-asset-engine/references/character-portrait-templates.md",
+        "chars": 23360
+      },
+      {
+        "file": "short-drama-director/references/asset-spatial-ledger.md",
+        "chars": 16791
+      },
+      {
+        "file": "sd-asset-engine/SKILL.md",
+        "chars": 12869
+      },
+      {
+        "file": "sd-asset-engine/references/three-list-extraction.md",
+        "chars": 12246
+      },
+      {
+        "file": "sd-asset-engine/references/scene-grid-template.md",
+        "chars": 11600
+      },
+      {
+        "file": "short-drama-director/references/asset-delivery-modes.md",
+        "chars": 9071
+      }
+    ]
+  },
+  {
+    "task": "asset",
+    "model": "Seedance 2.5",
+    "track": "2",
+    "combat": "R3",
+    "files": 7,
+    "cohorts": 4,
+    "calls_before": 8,
+    "calls_after": 5,
+    "skill_chars": 88302,
+    "brief_chars": 43,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 183709,
+    "packed_chars": 88517,
+    "top_files": [
+      {
+        "file": "sd-asset-engine/references/character-portrait-templates.md",
+        "chars": 23360
+      },
+      {
+        "file": "short-drama-director/references/asset-spatial-ledger.md",
+        "chars": 16791
+      },
+      {
+        "file": "sd-asset-engine/SKILL.md",
+        "chars": 12869
+      },
+      {
+        "file": "sd-asset-engine/references/three-list-extraction.md",
+        "chars": 12246
+      },
+      {
+        "file": "sd-asset-engine/references/scene-grid-template.md",
+        "chars": 11600
+      },
+      {
+        "file": "short-drama-director/references/asset-delivery-modes.md",
+        "chars": 9071
+      }
+    ]
+  },
+  {
+    "task": "asset",
+    "model": "Seedance 2.5",
+    "track": "3",
+    "combat": "none",
+    "files": 7,
+    "cohorts": 4,
+    "calls_before": 8,
+    "calls_after": 5,
+    "skill_chars": 88302,
+    "brief_chars": 45,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 183725,
+    "packed_chars": 88527,
+    "top_files": [
+      {
+        "file": "sd-asset-engine/references/character-portrait-templates.md",
+        "chars": 23360
+      },
+      {
+        "file": "short-drama-director/references/asset-spatial-ledger.md",
+        "chars": 16791
+      },
+      {
+        "file": "sd-asset-engine/SKILL.md",
+        "chars": 12869
+      },
+      {
+        "file": "sd-asset-engine/references/three-list-extraction.md",
+        "chars": 12246
+      },
+      {
+        "file": "sd-asset-engine/references/scene-grid-template.md",
+        "chars": 11600
+      },
+      {
+        "file": "short-drama-director/references/asset-delivery-modes.md",
+        "chars": 9071
+      }
+    ]
+  },
+  {
+    "task": "asset",
+    "model": "Seedance 2.5",
+    "track": "3",
+    "combat": "R1",
+    "files": 7,
+    "cohorts": 4,
+    "calls_before": 8,
+    "calls_after": 5,
+    "skill_chars": 88302,
+    "brief_chars": 43,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 183709,
+    "packed_chars": 88517,
+    "top_files": [
+      {
+        "file": "sd-asset-engine/references/character-portrait-templates.md",
+        "chars": 23360
+      },
+      {
+        "file": "short-drama-director/references/asset-spatial-ledger.md",
+        "chars": 16791
+      },
+      {
+        "file": "sd-asset-engine/SKILL.md",
+        "chars": 12869
+      },
+      {
+        "file": "sd-asset-engine/references/three-list-extraction.md",
+        "chars": 12246
+      },
+      {
+        "file": "sd-asset-engine/references/scene-grid-template.md",
+        "chars": 11600
+      },
+      {
+        "file": "short-drama-director/references/asset-delivery-modes.md",
+        "chars": 9071
+      }
+    ]
+  },
+  {
+    "task": "asset",
+    "model": "Seedance 2.5",
+    "track": "3",
+    "combat": "R2",
+    "files": 7,
+    "cohorts": 4,
+    "calls_before": 8,
+    "calls_after": 5,
+    "skill_chars": 88302,
+    "brief_chars": 43,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 183709,
+    "packed_chars": 88517,
+    "top_files": [
+      {
+        "file": "sd-asset-engine/references/character-portrait-templates.md",
+        "chars": 23360
+      },
+      {
+        "file": "short-drama-director/references/asset-spatial-ledger.md",
+        "chars": 16791
+      },
+      {
+        "file": "sd-asset-engine/SKILL.md",
+        "chars": 12869
+      },
+      {
+        "file": "sd-asset-engine/references/three-list-extraction.md",
+        "chars": 12246
+      },
+      {
+        "file": "sd-asset-engine/references/scene-grid-template.md",
+        "chars": 11600
+      },
+      {
+        "file": "short-drama-director/references/asset-delivery-modes.md",
+        "chars": 9071
+      }
+    ]
+  },
+  {
+    "task": "asset",
+    "model": "Seedance 2.5",
+    "track": "3",
+    "combat": "R3",
+    "files": 7,
+    "cohorts": 4,
+    "calls_before": 8,
+    "calls_after": 5,
+    "skill_chars": 88302,
+    "brief_chars": 43,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 183709,
+    "packed_chars": 88517,
+    "top_files": [
+      {
+        "file": "sd-asset-engine/references/character-portrait-templates.md",
+        "chars": 23360
+      },
+      {
+        "file": "short-drama-director/references/asset-spatial-ledger.md",
+        "chars": 16791
+      },
+      {
+        "file": "sd-asset-engine/SKILL.md",
+        "chars": 12869
+      },
+      {
+        "file": "sd-asset-engine/references/three-list-extraction.md",
+        "chars": 12246
+      },
+      {
+        "file": "sd-asset-engine/references/scene-grid-template.md",
+        "chars": 11600
+      },
+      {
+        "file": "short-drama-director/references/asset-delivery-modes.md",
+        "chars": 9071
+      }
+    ]
+  },
+  {
+    "task": "asset",
+    "model": "Seedance 2.5",
+    "track": "4",
+    "combat": "none",
+    "files": 7,
+    "cohorts": 4,
+    "calls_before": 8,
+    "calls_after": 5,
+    "skill_chars": 88302,
+    "brief_chars": 45,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 183725,
+    "packed_chars": 88527,
+    "top_files": [
+      {
+        "file": "sd-asset-engine/references/character-portrait-templates.md",
+        "chars": 23360
+      },
+      {
+        "file": "short-drama-director/references/asset-spatial-ledger.md",
+        "chars": 16791
+      },
+      {
+        "file": "sd-asset-engine/SKILL.md",
+        "chars": 12869
+      },
+      {
+        "file": "sd-asset-engine/references/three-list-extraction.md",
+        "chars": 12246
+      },
+      {
+        "file": "sd-asset-engine/references/scene-grid-template.md",
+        "chars": 11600
+      },
+      {
+        "file": "short-drama-director/references/asset-delivery-modes.md",
+        "chars": 9071
+      }
+    ]
+  },
+  {
+    "task": "asset",
+    "model": "Seedance 2.5",
+    "track": "4",
+    "combat": "R1",
+    "files": 7,
+    "cohorts": 4,
+    "calls_before": 8,
+    "calls_after": 5,
+    "skill_chars": 88302,
+    "brief_chars": 43,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 183709,
+    "packed_chars": 88517,
+    "top_files": [
+      {
+        "file": "sd-asset-engine/references/character-portrait-templates.md",
+        "chars": 23360
+      },
+      {
+        "file": "short-drama-director/references/asset-spatial-ledger.md",
+        "chars": 16791
+      },
+      {
+        "file": "sd-asset-engine/SKILL.md",
+        "chars": 12869
+      },
+      {
+        "file": "sd-asset-engine/references/three-list-extraction.md",
+        "chars": 12246
+      },
+      {
+        "file": "sd-asset-engine/references/scene-grid-template.md",
+        "chars": 11600
+      },
+      {
+        "file": "short-drama-director/references/asset-delivery-modes.md",
+        "chars": 9071
+      }
+    ]
+  },
+  {
+    "task": "asset",
+    "model": "Seedance 2.5",
+    "track": "4",
+    "combat": "R2",
+    "files": 7,
+    "cohorts": 4,
+    "calls_before": 8,
+    "calls_after": 5,
+    "skill_chars": 88302,
+    "brief_chars": 43,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 183709,
+    "packed_chars": 88517,
+    "top_files": [
+      {
+        "file": "sd-asset-engine/references/character-portrait-templates.md",
+        "chars": 23360
+      },
+      {
+        "file": "short-drama-director/references/asset-spatial-ledger.md",
+        "chars": 16791
+      },
+      {
+        "file": "sd-asset-engine/SKILL.md",
+        "chars": 12869
+      },
+      {
+        "file": "sd-asset-engine/references/three-list-extraction.md",
+        "chars": 12246
+      },
+      {
+        "file": "sd-asset-engine/references/scene-grid-template.md",
+        "chars": 11600
+      },
+      {
+        "file": "short-drama-director/references/asset-delivery-modes.md",
+        "chars": 9071
+      }
+    ]
+  },
+  {
+    "task": "asset",
+    "model": "Seedance 2.5",
+    "track": "4",
+    "combat": "R3",
+    "files": 7,
+    "cohorts": 4,
+    "calls_before": 8,
+    "calls_after": 5,
+    "skill_chars": 88302,
+    "brief_chars": 43,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 183709,
+    "packed_chars": 88517,
+    "top_files": [
+      {
+        "file": "sd-asset-engine/references/character-portrait-templates.md",
+        "chars": 23360
+      },
+      {
+        "file": "short-drama-director/references/asset-spatial-ledger.md",
+        "chars": 16791
+      },
+      {
+        "file": "sd-asset-engine/SKILL.md",
+        "chars": 12869
+      },
+      {
+        "file": "sd-asset-engine/references/three-list-extraction.md",
+        "chars": 12246
+      },
+      {
+        "file": "sd-asset-engine/references/scene-grid-template.md",
+        "chars": 11600
+      },
+      {
+        "file": "short-drama-director/references/asset-delivery-modes.md",
+        "chars": 9071
+      }
+    ]
+  },
+  {
+    "task": "storyboard",
+    "model": "MiniMax H3",
+    "track": "1",
+    "combat": "none",
+    "files": 7,
+    "cohorts": 5,
+    "calls_before": 8,
+    "calls_after": 6,
+    "skill_chars": 97157,
+    "brief_chars": 43,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 192564,
+    "packed_chars": 97415,
+    "top_files": [
+      {
+        "file": "sd-storyboard-engine/references/short-drama-camera-system.md",
+        "chars": 24290
+      },
+      {
+        "file": "sd-storyboard-engine/references/shot-economy-and-acting.md",
+        "chars": 17611
+      },
+      {
+        "file": "short-drama-director/references/acting-direction.md",
+        "chars": 16547
+      },
+      {
+        "file": "sd-storyboard-engine/SKILL.md",
+        "chars": 16092
+      },
+      {
+        "file": "sd-storyboard-engine/references/storyboard-sheet-template.md",
+        "chars": 11915
+      },
+      {
+        "file": "short-drama-director/references/blocking-direction.md",
+        "chars": 6317
+      }
+    ]
+  },
+  {
+    "task": "storyboard",
+    "model": "MiniMax H3",
+    "track": "1",
+    "combat": "R1",
+    "files": 14,
+    "cohorts": 6,
+    "calls_before": 15,
+    "calls_after": 7,
+    "skill_chars": 122705,
+    "brief_chars": 41,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 218383,
+    "packed_chars": 122992,
+    "top_files": [
+      {
+        "file": "sd-storyboard-engine/references/short-drama-camera-system.md",
+        "chars": 24290
+      },
+      {
+        "file": "sd-storyboard-engine/references/shot-economy-and-acting.md",
+        "chars": 17611
+      },
+      {
+        "file": "short-drama-director/references/acting-direction.md",
+        "chars": 16547
+      },
+      {
+        "file": "sd-storyboard-engine/SKILL.md",
+        "chars": 16092
+      },
+      {
+        "file": "sd-storyboard-engine/references/storyboard-sheet-template.md",
+        "chars": 11915
+      },
+      {
+        "file": "short-drama-director/references/blocking-direction.md",
+        "chars": 6317
+      }
+    ]
+  },
+  {
+    "task": "storyboard",
+    "model": "MiniMax H3",
+    "track": "1",
+    "combat": "R2",
+    "files": 14,
+    "cohorts": 8,
+    "calls_before": 15,
+    "calls_after": 9,
+    "skill_chars": 155323,
+    "brief_chars": 41,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 251001,
+    "packed_chars": 155692,
+    "top_files": [
+      {
+        "file": "sd-combat-engine/references/combat-iron-laws.md",
+        "chars": 27224
+      },
+      {
+        "file": "sd-storyboard-engine/references/short-drama-camera-system.md",
+        "chars": 24290
+      },
+      {
+        "file": "sd-storyboard-engine/references/shot-economy-and-acting.md",
+        "chars": 17611
+      },
+      {
+        "file": "short-drama-director/references/acting-direction.md",
+        "chars": 16547
+      },
+      {
+        "file": "sd-storyboard-engine/SKILL.md",
+        "chars": 16092
+      },
+      {
+        "file": "sd-storyboard-engine/references/storyboard-sheet-template.md",
+        "chars": 11915
+      }
+    ]
+  },
+  {
+    "task": "storyboard",
+    "model": "MiniMax H3",
+    "track": "1",
+    "combat": "R3",
+    "files": 14,
+    "cohorts": 7,
+    "calls_before": 15,
+    "calls_after": 8,
+    "skill_chars": 133265,
+    "brief_chars": 41,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 228943,
+    "packed_chars": 133593,
+    "top_files": [
+      {
+        "file": "sd-storyboard-engine/references/short-drama-camera-system.md",
+        "chars": 24290
+      },
+      {
+        "file": "sd-storyboard-engine/references/shot-economy-and-acting.md",
+        "chars": 17611
+      },
+      {
+        "file": "short-drama-director/references/acting-direction.md",
+        "chars": 16547
+      },
+      {
+        "file": "sd-storyboard-engine/SKILL.md",
+        "chars": 16092
+      },
+      {
+        "file": "sd-storyboard-engine/references/storyboard-sheet-template.md",
+        "chars": 11915
+      },
+      {
+        "file": "sd-xuanhuan-engine/references/core-combat-laws.md",
+        "chars": 8420
+      }
+    ]
+  },
+  {
+    "task": "storyboard",
+    "model": "MiniMax H3",
+    "track": "2",
+    "combat": "none",
+    "files": 7,
+    "cohorts": 5,
+    "calls_before": 8,
+    "calls_after": 6,
+    "skill_chars": 97157,
+    "brief_chars": 43,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 192564,
+    "packed_chars": 97415,
+    "top_files": [
+      {
+        "file": "sd-storyboard-engine/references/short-drama-camera-system.md",
+        "chars": 24290
+      },
+      {
+        "file": "sd-storyboard-engine/references/shot-economy-and-acting.md",
+        "chars": 17611
+      },
+      {
+        "file": "short-drama-director/references/acting-direction.md",
+        "chars": 16547
+      },
+      {
+        "file": "sd-storyboard-engine/SKILL.md",
+        "chars": 16092
+      },
+      {
+        "file": "sd-storyboard-engine/references/storyboard-sheet-template.md",
+        "chars": 11915
+      },
+      {
+        "file": "short-drama-director/references/blocking-direction.md",
+        "chars": 6317
+      }
+    ]
+  },
+  {
+    "task": "storyboard",
+    "model": "MiniMax H3",
+    "track": "2",
+    "combat": "R1",
+    "files": 14,
+    "cohorts": 6,
+    "calls_before": 15,
+    "calls_after": 7,
+    "skill_chars": 122705,
+    "brief_chars": 41,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 218383,
+    "packed_chars": 122992,
+    "top_files": [
+      {
+        "file": "sd-storyboard-engine/references/short-drama-camera-system.md",
+        "chars": 24290
+      },
+      {
+        "file": "sd-storyboard-engine/references/shot-economy-and-acting.md",
+        "chars": 17611
+      },
+      {
+        "file": "short-drama-director/references/acting-direction.md",
+        "chars": 16547
+      },
+      {
+        "file": "sd-storyboard-engine/SKILL.md",
+        "chars": 16092
+      },
+      {
+        "file": "sd-storyboard-engine/references/storyboard-sheet-template.md",
+        "chars": 11915
+      },
+      {
+        "file": "short-drama-director/references/blocking-direction.md",
+        "chars": 6317
+      }
+    ]
+  },
+  {
+    "task": "storyboard",
+    "model": "MiniMax H3",
+    "track": "2",
+    "combat": "R2",
+    "files": 14,
+    "cohorts": 8,
+    "calls_before": 15,
+    "calls_after": 9,
+    "skill_chars": 155323,
+    "brief_chars": 41,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 251001,
+    "packed_chars": 155692,
+    "top_files": [
+      {
+        "file": "sd-combat-engine/references/combat-iron-laws.md",
+        "chars": 27224
+      },
+      {
+        "file": "sd-storyboard-engine/references/short-drama-camera-system.md",
+        "chars": 24290
+      },
+      {
+        "file": "sd-storyboard-engine/references/shot-economy-and-acting.md",
+        "chars": 17611
+      },
+      {
+        "file": "short-drama-director/references/acting-direction.md",
+        "chars": 16547
+      },
+      {
+        "file": "sd-storyboard-engine/SKILL.md",
+        "chars": 16092
+      },
+      {
+        "file": "sd-storyboard-engine/references/storyboard-sheet-template.md",
+        "chars": 11915
+      }
+    ]
+  },
+  {
+    "task": "storyboard",
+    "model": "MiniMax H3",
+    "track": "2",
+    "combat": "R3",
+    "files": 14,
+    "cohorts": 7,
+    "calls_before": 15,
+    "calls_after": 8,
+    "skill_chars": 133265,
+    "brief_chars": 41,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 228943,
+    "packed_chars": 133593,
+    "top_files": [
+      {
+        "file": "sd-storyboard-engine/references/short-drama-camera-system.md",
+        "chars": 24290
+      },
+      {
+        "file": "sd-storyboard-engine/references/shot-economy-and-acting.md",
+        "chars": 17611
+      },
+      {
+        "file": "short-drama-director/references/acting-direction.md",
+        "chars": 16547
+      },
+      {
+        "file": "sd-storyboard-engine/SKILL.md",
+        "chars": 16092
+      },
+      {
+        "file": "sd-storyboard-engine/references/storyboard-sheet-template.md",
+        "chars": 11915
+      },
+      {
+        "file": "sd-xuanhuan-engine/references/core-combat-laws.md",
+        "chars": 8420
+      }
+    ]
+  },
+  {
+    "task": "storyboard",
+    "model": "MiniMax H3",
+    "track": "3",
+    "combat": "none",
+    "files": 11,
+    "cohorts": 6,
+    "calls_before": 12,
+    "calls_after": 7,
+    "skill_chars": 113199,
+    "brief_chars": 43,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 208778,
+    "packed_chars": 113500,
+    "top_files": [
+      {
+        "file": "sd-storyboard-engine/references/short-drama-camera-system.md",
+        "chars": 24290
+      },
+      {
+        "file": "sd-storyboard-engine/references/shot-economy-and-acting.md",
+        "chars": 17611
+      },
+      {
+        "file": "short-drama-director/references/acting-direction.md",
+        "chars": 16547
+      },
+      {
+        "file": "sd-storyboard-engine/SKILL.md",
+        "chars": 16092
+      },
+      {
+        "file": "sd-storyboard-engine/references/storyboard-sheet-template.md",
+        "chars": 11915
+      },
+      {
+        "file": "sd-jieshuo-engine/SKILL.md",
+        "chars": 7452
+      }
+    ]
+  },
+  {
+    "task": "storyboard",
+    "model": "MiniMax H3",
+    "track": "3",
+    "combat": "R1",
+    "files": 18,
+    "cohorts": 7,
+    "calls_before": 19,
+    "calls_after": 8,
+    "skill_chars": 138747,
+    "brief_chars": 41,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 234589,
+    "packed_chars": 139075,
+    "top_files": [
+      {
+        "file": "sd-storyboard-engine/references/short-drama-camera-system.md",
+        "chars": 24290
+      },
+      {
+        "file": "sd-storyboard-engine/references/shot-economy-and-acting.md",
+        "chars": 17611
+      },
+      {
+        "file": "short-drama-director/references/acting-direction.md",
+        "chars": 16547
+      },
+      {
+        "file": "sd-storyboard-engine/SKILL.md",
+        "chars": 16092
+      },
+      {
+        "file": "sd-storyboard-engine/references/storyboard-sheet-template.md",
+        "chars": 11915
+      },
+      {
+        "file": "sd-jieshuo-engine/SKILL.md",
+        "chars": 7452
+      }
+    ]
+  },
+  {
+    "task": "storyboard",
+    "model": "MiniMax H3",
+    "track": "3",
+    "combat": "R2",
+    "files": 18,
+    "cohorts": 9,
+    "calls_before": 19,
+    "calls_after": 10,
+    "skill_chars": 171365,
+    "brief_chars": 41,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 267207,
+    "packed_chars": 171775,
+    "top_files": [
+      {
+        "file": "sd-combat-engine/references/combat-iron-laws.md",
+        "chars": 27224
+      },
+      {
+        "file": "sd-storyboard-engine/references/short-drama-camera-system.md",
+        "chars": 24290
+      },
+      {
+        "file": "sd-storyboard-engine/references/shot-economy-and-acting.md",
+        "chars": 17611
+      },
+      {
+        "file": "short-drama-director/references/acting-direction.md",
+        "chars": 16547
+      },
+      {
+        "file": "sd-storyboard-engine/SKILL.md",
+        "chars": 16092
+      },
+      {
+        "file": "sd-storyboard-engine/references/storyboard-sheet-template.md",
+        "chars": 11915
+      }
+    ]
+  },
+  {
+    "task": "storyboard",
+    "model": "MiniMax H3",
+    "track": "3",
+    "combat": "R3",
+    "files": 18,
+    "cohorts": 8,
+    "calls_before": 19,
+    "calls_after": 9,
+    "skill_chars": 149307,
+    "brief_chars": 41,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 245149,
+    "packed_chars": 149676,
+    "top_files": [
+      {
+        "file": "sd-storyboard-engine/references/short-drama-camera-system.md",
+        "chars": 24290
+      },
+      {
+        "file": "sd-storyboard-engine/references/shot-economy-and-acting.md",
+        "chars": 17611
+      },
+      {
+        "file": "short-drama-director/references/acting-direction.md",
+        "chars": 16547
+      },
+      {
+        "file": "sd-storyboard-engine/SKILL.md",
+        "chars": 16092
+      },
+      {
+        "file": "sd-storyboard-engine/references/storyboard-sheet-template.md",
+        "chars": 11915
+      },
+      {
+        "file": "sd-xuanhuan-engine/references/core-combat-laws.md",
+        "chars": 8420
+      }
+    ]
+  },
+  {
+    "task": "storyboard",
+    "model": "MiniMax H3",
+    "track": "4",
+    "combat": "none",
+    "files": 7,
+    "cohorts": 5,
+    "calls_before": 8,
+    "calls_after": 6,
+    "skill_chars": 97157,
+    "brief_chars": 43,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 192564,
+    "packed_chars": 97415,
+    "top_files": [
+      {
+        "file": "sd-storyboard-engine/references/short-drama-camera-system.md",
+        "chars": 24290
+      },
+      {
+        "file": "sd-storyboard-engine/references/shot-economy-and-acting.md",
+        "chars": 17611
+      },
+      {
+        "file": "short-drama-director/references/acting-direction.md",
+        "chars": 16547
+      },
+      {
+        "file": "sd-storyboard-engine/SKILL.md",
+        "chars": 16092
+      },
+      {
+        "file": "sd-storyboard-engine/references/storyboard-sheet-template.md",
+        "chars": 11915
+      },
+      {
+        "file": "short-drama-director/references/blocking-direction.md",
+        "chars": 6317
+      }
+    ]
+  },
+  {
+    "task": "storyboard",
+    "model": "MiniMax H3",
+    "track": "4",
+    "combat": "R1",
+    "files": 14,
+    "cohorts": 6,
+    "calls_before": 15,
+    "calls_after": 7,
+    "skill_chars": 122705,
+    "brief_chars": 41,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 218383,
+    "packed_chars": 122992,
+    "top_files": [
+      {
+        "file": "sd-storyboard-engine/references/short-drama-camera-system.md",
+        "chars": 24290
+      },
+      {
+        "file": "sd-storyboard-engine/references/shot-economy-and-acting.md",
+        "chars": 17611
+      },
+      {
+        "file": "short-drama-director/references/acting-direction.md",
+        "chars": 16547
+      },
+      {
+        "file": "sd-storyboard-engine/SKILL.md",
+        "chars": 16092
+      },
+      {
+        "file": "sd-storyboard-engine/references/storyboard-sheet-template.md",
+        "chars": 11915
+      },
+      {
+        "file": "short-drama-director/references/blocking-direction.md",
+        "chars": 6317
+      }
+    ]
+  },
+  {
+    "task": "storyboard",
+    "model": "MiniMax H3",
+    "track": "4",
+    "combat": "R2",
+    "files": 14,
+    "cohorts": 8,
+    "calls_before": 15,
+    "calls_after": 9,
+    "skill_chars": 155323,
+    "brief_chars": 41,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 251001,
+    "packed_chars": 155692,
+    "top_files": [
+      {
+        "file": "sd-combat-engine/references/combat-iron-laws.md",
+        "chars": 27224
+      },
+      {
+        "file": "sd-storyboard-engine/references/short-drama-camera-system.md",
+        "chars": 24290
+      },
+      {
+        "file": "sd-storyboard-engine/references/shot-economy-and-acting.md",
+        "chars": 17611
+      },
+      {
+        "file": "short-drama-director/references/acting-direction.md",
+        "chars": 16547
+      },
+      {
+        "file": "sd-storyboard-engine/SKILL.md",
+        "chars": 16092
+      },
+      {
+        "file": "sd-storyboard-engine/references/storyboard-sheet-template.md",
+        "chars": 11915
+      }
+    ]
+  },
+  {
+    "task": "storyboard",
+    "model": "MiniMax H3",
+    "track": "4",
+    "combat": "R3",
+    "files": 14,
+    "cohorts": 7,
+    "calls_before": 15,
+    "calls_after": 8,
+    "skill_chars": 133265,
+    "brief_chars": 41,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 228943,
+    "packed_chars": 133593,
+    "top_files": [
+      {
+        "file": "sd-storyboard-engine/references/short-drama-camera-system.md",
+        "chars": 24290
+      },
+      {
+        "file": "sd-storyboard-engine/references/shot-economy-and-acting.md",
+        "chars": 17611
+      },
+      {
+        "file": "short-drama-director/references/acting-direction.md",
+        "chars": 16547
+      },
+      {
+        "file": "sd-storyboard-engine/SKILL.md",
+        "chars": 16092
+      },
+      {
+        "file": "sd-storyboard-engine/references/storyboard-sheet-template.md",
+        "chars": 11915
+      },
+      {
+        "file": "sd-xuanhuan-engine/references/core-combat-laws.md",
+        "chars": 8420
+      }
+    ]
+  },
+  {
+    "task": "storyboard",
+    "model": "Seedance 2.5",
+    "track": "1",
+    "combat": "none",
+    "files": 7,
+    "cohorts": 5,
+    "calls_before": 8,
+    "calls_after": 6,
+    "skill_chars": 97157,
+    "brief_chars": 45,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 192580,
+    "packed_chars": 97427,
+    "top_files": [
+      {
+        "file": "sd-storyboard-engine/references/short-drama-camera-system.md",
+        "chars": 24290
+      },
+      {
+        "file": "sd-storyboard-engine/references/shot-economy-and-acting.md",
+        "chars": 17611
+      },
+      {
+        "file": "short-drama-director/references/acting-direction.md",
+        "chars": 16547
+      },
+      {
+        "file": "sd-storyboard-engine/SKILL.md",
+        "chars": 16092
+      },
+      {
+        "file": "sd-storyboard-engine/references/storyboard-sheet-template.md",
+        "chars": 11915
+      },
+      {
+        "file": "short-drama-director/references/blocking-direction.md",
+        "chars": 6317
+      }
+    ]
+  },
+  {
+    "task": "storyboard",
+    "model": "Seedance 2.5",
+    "track": "1",
+    "combat": "R1",
+    "files": 14,
+    "cohorts": 6,
+    "calls_before": 15,
+    "calls_after": 7,
+    "skill_chars": 122705,
+    "brief_chars": 43,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 218413,
+    "packed_chars": 123006,
+    "top_files": [
+      {
+        "file": "sd-storyboard-engine/references/short-drama-camera-system.md",
+        "chars": 24290
+      },
+      {
+        "file": "sd-storyboard-engine/references/shot-economy-and-acting.md",
+        "chars": 17611
+      },
+      {
+        "file": "short-drama-director/references/acting-direction.md",
+        "chars": 16547
+      },
+      {
+        "file": "sd-storyboard-engine/SKILL.md",
+        "chars": 16092
+      },
+      {
+        "file": "sd-storyboard-engine/references/storyboard-sheet-template.md",
+        "chars": 11915
+      },
+      {
+        "file": "short-drama-director/references/blocking-direction.md",
+        "chars": 6317
+      }
+    ]
+  },
+  {
+    "task": "storyboard",
+    "model": "Seedance 2.5",
+    "track": "1",
+    "combat": "R2",
+    "files": 14,
+    "cohorts": 8,
+    "calls_before": 15,
+    "calls_after": 9,
+    "skill_chars": 155323,
+    "brief_chars": 43,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 251031,
+    "packed_chars": 155710,
+    "top_files": [
+      {
+        "file": "sd-combat-engine/references/combat-iron-laws.md",
+        "chars": 27224
+      },
+      {
+        "file": "sd-storyboard-engine/references/short-drama-camera-system.md",
+        "chars": 24290
+      },
+      {
+        "file": "sd-storyboard-engine/references/shot-economy-and-acting.md",
+        "chars": 17611
+      },
+      {
+        "file": "short-drama-director/references/acting-direction.md",
+        "chars": 16547
+      },
+      {
+        "file": "sd-storyboard-engine/SKILL.md",
+        "chars": 16092
+      },
+      {
+        "file": "sd-storyboard-engine/references/storyboard-sheet-template.md",
+        "chars": 11915
+      }
+    ]
+  },
+  {
+    "task": "storyboard",
+    "model": "Seedance 2.5",
+    "track": "1",
+    "combat": "R3",
+    "files": 14,
+    "cohorts": 7,
+    "calls_before": 15,
+    "calls_after": 8,
+    "skill_chars": 133265,
+    "brief_chars": 43,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 228973,
+    "packed_chars": 133609,
+    "top_files": [
+      {
+        "file": "sd-storyboard-engine/references/short-drama-camera-system.md",
+        "chars": 24290
+      },
+      {
+        "file": "sd-storyboard-engine/references/shot-economy-and-acting.md",
+        "chars": 17611
+      },
+      {
+        "file": "short-drama-director/references/acting-direction.md",
+        "chars": 16547
+      },
+      {
+        "file": "sd-storyboard-engine/SKILL.md",
+        "chars": 16092
+      },
+      {
+        "file": "sd-storyboard-engine/references/storyboard-sheet-template.md",
+        "chars": 11915
+      },
+      {
+        "file": "sd-xuanhuan-engine/references/core-combat-laws.md",
+        "chars": 8420
+      }
+    ]
+  },
+  {
+    "task": "storyboard",
+    "model": "Seedance 2.5",
+    "track": "2",
+    "combat": "none",
+    "files": 7,
+    "cohorts": 5,
+    "calls_before": 8,
+    "calls_after": 6,
+    "skill_chars": 97157,
+    "brief_chars": 45,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 192580,
+    "packed_chars": 97427,
+    "top_files": [
+      {
+        "file": "sd-storyboard-engine/references/short-drama-camera-system.md",
+        "chars": 24290
+      },
+      {
+        "file": "sd-storyboard-engine/references/shot-economy-and-acting.md",
+        "chars": 17611
+      },
+      {
+        "file": "short-drama-director/references/acting-direction.md",
+        "chars": 16547
+      },
+      {
+        "file": "sd-storyboard-engine/SKILL.md",
+        "chars": 16092
+      },
+      {
+        "file": "sd-storyboard-engine/references/storyboard-sheet-template.md",
+        "chars": 11915
+      },
+      {
+        "file": "short-drama-director/references/blocking-direction.md",
+        "chars": 6317
+      }
+    ]
+  },
+  {
+    "task": "storyboard",
+    "model": "Seedance 2.5",
+    "track": "2",
+    "combat": "R1",
+    "files": 14,
+    "cohorts": 6,
+    "calls_before": 15,
+    "calls_after": 7,
+    "skill_chars": 122705,
+    "brief_chars": 43,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 218413,
+    "packed_chars": 123006,
+    "top_files": [
+      {
+        "file": "sd-storyboard-engine/references/short-drama-camera-system.md",
+        "chars": 24290
+      },
+      {
+        "file": "sd-storyboard-engine/references/shot-economy-and-acting.md",
+        "chars": 17611
+      },
+      {
+        "file": "short-drama-director/references/acting-direction.md",
+        "chars": 16547
+      },
+      {
+        "file": "sd-storyboard-engine/SKILL.md",
+        "chars": 16092
+      },
+      {
+        "file": "sd-storyboard-engine/references/storyboard-sheet-template.md",
+        "chars": 11915
+      },
+      {
+        "file": "short-drama-director/references/blocking-direction.md",
+        "chars": 6317
+      }
+    ]
+  },
+  {
+    "task": "storyboard",
+    "model": "Seedance 2.5",
+    "track": "2",
+    "combat": "R2",
+    "files": 14,
+    "cohorts": 8,
+    "calls_before": 15,
+    "calls_after": 9,
+    "skill_chars": 155323,
+    "brief_chars": 43,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 251031,
+    "packed_chars": 155710,
+    "top_files": [
+      {
+        "file": "sd-combat-engine/references/combat-iron-laws.md",
+        "chars": 27224
+      },
+      {
+        "file": "sd-storyboard-engine/references/short-drama-camera-system.md",
+        "chars": 24290
+      },
+      {
+        "file": "sd-storyboard-engine/references/shot-economy-and-acting.md",
+        "chars": 17611
+      },
+      {
+        "file": "short-drama-director/references/acting-direction.md",
+        "chars": 16547
+      },
+      {
+        "file": "sd-storyboard-engine/SKILL.md",
+        "chars": 16092
+      },
+      {
+        "file": "sd-storyboard-engine/references/storyboard-sheet-template.md",
+        "chars": 11915
+      }
+    ]
+  },
+  {
+    "task": "storyboard",
+    "model": "Seedance 2.5",
+    "track": "2",
+    "combat": "R3",
+    "files": 14,
+    "cohorts": 7,
+    "calls_before": 15,
+    "calls_after": 8,
+    "skill_chars": 133265,
+    "brief_chars": 43,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 228973,
+    "packed_chars": 133609,
+    "top_files": [
+      {
+        "file": "sd-storyboard-engine/references/short-drama-camera-system.md",
+        "chars": 24290
+      },
+      {
+        "file": "sd-storyboard-engine/references/shot-economy-and-acting.md",
+        "chars": 17611
+      },
+      {
+        "file": "short-drama-director/references/acting-direction.md",
+        "chars": 16547
+      },
+      {
+        "file": "sd-storyboard-engine/SKILL.md",
+        "chars": 16092
+      },
+      {
+        "file": "sd-storyboard-engine/references/storyboard-sheet-template.md",
+        "chars": 11915
+      },
+      {
+        "file": "sd-xuanhuan-engine/references/core-combat-laws.md",
+        "chars": 8420
+      }
+    ]
+  },
+  {
+    "task": "storyboard",
+    "model": "Seedance 2.5",
+    "track": "3",
+    "combat": "none",
+    "files": 11,
+    "cohorts": 6,
+    "calls_before": 12,
+    "calls_after": 7,
+    "skill_chars": 113199,
+    "brief_chars": 45,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 208802,
+    "packed_chars": 113514,
+    "top_files": [
+      {
+        "file": "sd-storyboard-engine/references/short-drama-camera-system.md",
+        "chars": 24290
+      },
+      {
+        "file": "sd-storyboard-engine/references/shot-economy-and-acting.md",
+        "chars": 17611
+      },
+      {
+        "file": "short-drama-director/references/acting-direction.md",
+        "chars": 16547
+      },
+      {
+        "file": "sd-storyboard-engine/SKILL.md",
+        "chars": 16092
+      },
+      {
+        "file": "sd-storyboard-engine/references/storyboard-sheet-template.md",
+        "chars": 11915
+      },
+      {
+        "file": "sd-jieshuo-engine/SKILL.md",
+        "chars": 7452
+      }
+    ]
+  },
+  {
+    "task": "storyboard",
+    "model": "Seedance 2.5",
+    "track": "3",
+    "combat": "R1",
+    "files": 18,
+    "cohorts": 7,
+    "calls_before": 19,
+    "calls_after": 8,
+    "skill_chars": 138747,
+    "brief_chars": 43,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 234627,
+    "packed_chars": 139091,
+    "top_files": [
+      {
+        "file": "sd-storyboard-engine/references/short-drama-camera-system.md",
+        "chars": 24290
+      },
+      {
+        "file": "sd-storyboard-engine/references/shot-economy-and-acting.md",
+        "chars": 17611
+      },
+      {
+        "file": "short-drama-director/references/acting-direction.md",
+        "chars": 16547
+      },
+      {
+        "file": "sd-storyboard-engine/SKILL.md",
+        "chars": 16092
+      },
+      {
+        "file": "sd-storyboard-engine/references/storyboard-sheet-template.md",
+        "chars": 11915
+      },
+      {
+        "file": "sd-jieshuo-engine/SKILL.md",
+        "chars": 7452
+      }
+    ]
+  },
+  {
+    "task": "storyboard",
+    "model": "Seedance 2.5",
+    "track": "3",
+    "combat": "R2",
+    "files": 18,
+    "cohorts": 9,
+    "calls_before": 19,
+    "calls_after": 10,
+    "skill_chars": 171365,
+    "brief_chars": 43,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 267245,
+    "packed_chars": 171795,
+    "top_files": [
+      {
+        "file": "sd-combat-engine/references/combat-iron-laws.md",
+        "chars": 27224
+      },
+      {
+        "file": "sd-storyboard-engine/references/short-drama-camera-system.md",
+        "chars": 24290
+      },
+      {
+        "file": "sd-storyboard-engine/references/shot-economy-and-acting.md",
+        "chars": 17611
+      },
+      {
+        "file": "short-drama-director/references/acting-direction.md",
+        "chars": 16547
+      },
+      {
+        "file": "sd-storyboard-engine/SKILL.md",
+        "chars": 16092
+      },
+      {
+        "file": "sd-storyboard-engine/references/storyboard-sheet-template.md",
+        "chars": 11915
+      }
+    ]
+  },
+  {
+    "task": "storyboard",
+    "model": "Seedance 2.5",
+    "track": "3",
+    "combat": "R3",
+    "files": 18,
+    "cohorts": 8,
+    "calls_before": 19,
+    "calls_after": 9,
+    "skill_chars": 149307,
+    "brief_chars": 43,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 245187,
+    "packed_chars": 149694,
+    "top_files": [
+      {
+        "file": "sd-storyboard-engine/references/short-drama-camera-system.md",
+        "chars": 24290
+      },
+      {
+        "file": "sd-storyboard-engine/references/shot-economy-and-acting.md",
+        "chars": 17611
+      },
+      {
+        "file": "short-drama-director/references/acting-direction.md",
+        "chars": 16547
+      },
+      {
+        "file": "sd-storyboard-engine/SKILL.md",
+        "chars": 16092
+      },
+      {
+        "file": "sd-storyboard-engine/references/storyboard-sheet-template.md",
+        "chars": 11915
+      },
+      {
+        "file": "sd-xuanhuan-engine/references/core-combat-laws.md",
+        "chars": 8420
+      }
+    ]
+  },
+  {
+    "task": "storyboard",
+    "model": "Seedance 2.5",
+    "track": "4",
+    "combat": "none",
+    "files": 7,
+    "cohorts": 5,
+    "calls_before": 8,
+    "calls_after": 6,
+    "skill_chars": 97157,
+    "brief_chars": 45,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 192580,
+    "packed_chars": 97427,
+    "top_files": [
+      {
+        "file": "sd-storyboard-engine/references/short-drama-camera-system.md",
+        "chars": 24290
+      },
+      {
+        "file": "sd-storyboard-engine/references/shot-economy-and-acting.md",
+        "chars": 17611
+      },
+      {
+        "file": "short-drama-director/references/acting-direction.md",
+        "chars": 16547
+      },
+      {
+        "file": "sd-storyboard-engine/SKILL.md",
+        "chars": 16092
+      },
+      {
+        "file": "sd-storyboard-engine/references/storyboard-sheet-template.md",
+        "chars": 11915
+      },
+      {
+        "file": "short-drama-director/references/blocking-direction.md",
+        "chars": 6317
+      }
+    ]
+  },
+  {
+    "task": "storyboard",
+    "model": "Seedance 2.5",
+    "track": "4",
+    "combat": "R1",
+    "files": 14,
+    "cohorts": 6,
+    "calls_before": 15,
+    "calls_after": 7,
+    "skill_chars": 122705,
+    "brief_chars": 43,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 218413,
+    "packed_chars": 123006,
+    "top_files": [
+      {
+        "file": "sd-storyboard-engine/references/short-drama-camera-system.md",
+        "chars": 24290
+      },
+      {
+        "file": "sd-storyboard-engine/references/shot-economy-and-acting.md",
+        "chars": 17611
+      },
+      {
+        "file": "short-drama-director/references/acting-direction.md",
+        "chars": 16547
+      },
+      {
+        "file": "sd-storyboard-engine/SKILL.md",
+        "chars": 16092
+      },
+      {
+        "file": "sd-storyboard-engine/references/storyboard-sheet-template.md",
+        "chars": 11915
+      },
+      {
+        "file": "short-drama-director/references/blocking-direction.md",
+        "chars": 6317
+      }
+    ]
+  },
+  {
+    "task": "storyboard",
+    "model": "Seedance 2.5",
+    "track": "4",
+    "combat": "R2",
+    "files": 14,
+    "cohorts": 8,
+    "calls_before": 15,
+    "calls_after": 9,
+    "skill_chars": 155323,
+    "brief_chars": 43,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 251031,
+    "packed_chars": 155710,
+    "top_files": [
+      {
+        "file": "sd-combat-engine/references/combat-iron-laws.md",
+        "chars": 27224
+      },
+      {
+        "file": "sd-storyboard-engine/references/short-drama-camera-system.md",
+        "chars": 24290
+      },
+      {
+        "file": "sd-storyboard-engine/references/shot-economy-and-acting.md",
+        "chars": 17611
+      },
+      {
+        "file": "short-drama-director/references/acting-direction.md",
+        "chars": 16547
+      },
+      {
+        "file": "sd-storyboard-engine/SKILL.md",
+        "chars": 16092
+      },
+      {
+        "file": "sd-storyboard-engine/references/storyboard-sheet-template.md",
+        "chars": 11915
+      }
+    ]
+  },
+  {
+    "task": "storyboard",
+    "model": "Seedance 2.5",
+    "track": "4",
+    "combat": "R3",
+    "files": 14,
+    "cohorts": 7,
+    "calls_before": 15,
+    "calls_after": 8,
+    "skill_chars": 133265,
+    "brief_chars": 43,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 228973,
+    "packed_chars": 133609,
+    "top_files": [
+      {
+        "file": "sd-storyboard-engine/references/short-drama-camera-system.md",
+        "chars": 24290
+      },
+      {
+        "file": "sd-storyboard-engine/references/shot-economy-and-acting.md",
+        "chars": 17611
+      },
+      {
+        "file": "short-drama-director/references/acting-direction.md",
+        "chars": 16547
+      },
+      {
+        "file": "sd-storyboard-engine/SKILL.md",
+        "chars": 16092
+      },
+      {
+        "file": "sd-storyboard-engine/references/storyboard-sheet-template.md",
+        "chars": 11915
+      },
+      {
+        "file": "sd-xuanhuan-engine/references/core-combat-laws.md",
+        "chars": 8420
+      }
+    ]
+  },
+  {
+    "task": "feed",
+    "model": "MiniMax H3",
+    "track": "1",
+    "combat": "none",
+    "files": 2,
+    "cohorts": 2,
+    "calls_before": 3,
+    "calls_after": 3,
+    "skill_chars": 11407,
+    "brief_chars": 43,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 106599,
+    "packed_chars": 11536,
+    "top_files": [
+      {
+        "file": "sd-feed-engine/SKILL.md",
+        "chars": 8963
+      },
+      {
+        "file": "short-drama-director/references/wan-adapter.md",
+        "chars": 2444
+      }
+    ]
+  },
+  {
+    "task": "feed",
+    "model": "MiniMax H3",
+    "track": "1",
+    "combat": "R1",
+    "files": 9,
+    "cohorts": 3,
+    "calls_before": 10,
+    "calls_after": 4,
+    "skill_chars": 36955,
+    "brief_chars": 41,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 132428,
+    "packed_chars": 37119,
+    "top_files": [
+      {
+        "file": "sd-feed-engine/SKILL.md",
+        "chars": 8963
+      },
+      {
+        "file": "sd-real-engine/references/render-adapters.md",
+        "chars": 5913
+      },
+      {
+        "file": "sd-real-engine/SKILL.md",
+        "chars": 5901
+      },
+      {
+        "file": "sd-real-engine/references/r1-combat-core.md",
+        "chars": 4436
+      },
+      {
+        "file": "sd-real-engine/references/camera-action-specs.md",
+        "chars": 3281
+      },
+      {
+        "file": "sd-real-engine/references/impact-physics.md",
+        "chars": 2566
+      }
+    ]
+  },
+  {
+    "task": "feed",
+    "model": "MiniMax H3",
+    "track": "1",
+    "combat": "R2",
+    "files": 9,
+    "cohorts": 5,
+    "calls_before": 10,
+    "calls_after": 6,
+    "skill_chars": 69573,
+    "brief_chars": 41,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 165046,
+    "packed_chars": 69819,
+    "top_files": [
+      {
+        "file": "sd-combat-engine/references/combat-iron-laws.md",
+        "chars": 27224
+      },
+      {
+        "file": "sd-feed-engine/SKILL.md",
+        "chars": 8963
+      },
+      {
+        "file": "sd-combat-engine/references/combat-rhythm-and-load-guardrails.md",
+        "chars": 7821
+      },
+      {
+        "file": "sd-combat-engine/references/tier-and-finisher-system.md",
+        "chars": 6469
+      },
+      {
+        "file": "sd-combat-engine/references/combat-intensity-guardrails.md",
+        "chars": 6056
+      },
+      {
+        "file": "sd-combat-engine/SKILL.md",
+        "chars": 5295
+      }
+    ]
+  },
+  {
+    "task": "feed",
+    "model": "MiniMax H3",
+    "track": "1",
+    "combat": "R3",
+    "files": 9,
+    "cohorts": 4,
+    "calls_before": 10,
+    "calls_after": 5,
+    "skill_chars": 47515,
+    "brief_chars": 41,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 142988,
+    "packed_chars": 47720,
+    "top_files": [
+      {
+        "file": "sd-feed-engine/SKILL.md",
+        "chars": 8963
+      },
+      {
+        "file": "sd-xuanhuan-engine/references/core-combat-laws.md",
+        "chars": 8420
+      },
+      {
+        "file": "sd-combat-engine/references/combat-rhythm-and-load-guardrails.md",
+        "chars": 7821
+      },
+      {
+        "file": "sd-combat-engine/references/combat-intensity-guardrails.md",
+        "chars": 6056
+      },
+      {
+        "file": "sd-xuanhuan-engine/SKILL.md",
+        "chars": 5579
+      },
+      {
+        "file": "sd-xuanhuan-engine/references/camera-specs-15modes.md",
+        "chars": 3410
+      }
+    ]
+  },
+  {
+    "task": "feed",
+    "model": "MiniMax H3",
+    "track": "2",
+    "combat": "none",
+    "files": 5,
+    "cohorts": 3,
+    "calls_before": 6,
+    "calls_after": 4,
+    "skill_chars": 23844,
+    "brief_chars": 43,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 119165,
+    "packed_chars": 24016,
+    "top_files": [
+      {
+        "file": "sd-feed-engine/SKILL.md",
+        "chars": 8963
+      },
+      {
+        "file": "sd-overseas-engine/SKILL.md",
+        "chars": 6092
+      },
+      {
+        "file": "sd-overseas-engine/references/north-american-english.md",
+        "chars": 3208
+      },
+      {
+        "file": "sd-overseas-engine/references/language-contract.md",
+        "chars": 3137
+      },
+      {
+        "file": "short-drama-director/references/wan-adapter.md",
+        "chars": 2444
+      }
+    ]
+  },
+  {
+    "task": "feed",
+    "model": "MiniMax H3",
+    "track": "2",
+    "combat": "R1",
+    "files": 12,
+    "cohorts": 4,
+    "calls_before": 13,
+    "calls_after": 5,
+    "skill_chars": 49392,
+    "brief_chars": 41,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 144988,
+    "packed_chars": 49597,
+    "top_files": [
+      {
+        "file": "sd-feed-engine/SKILL.md",
+        "chars": 8963
+      },
+      {
+        "file": "sd-overseas-engine/SKILL.md",
+        "chars": 6092
+      },
+      {
+        "file": "sd-real-engine/references/render-adapters.md",
+        "chars": 5913
+      },
+      {
+        "file": "sd-real-engine/SKILL.md",
+        "chars": 5901
+      },
+      {
+        "file": "sd-real-engine/references/r1-combat-core.md",
+        "chars": 4436
+      },
+      {
+        "file": "sd-real-engine/references/camera-action-specs.md",
+        "chars": 3281
+      }
+    ]
+  },
+  {
+    "task": "feed",
+    "model": "MiniMax H3",
+    "track": "2",
+    "combat": "R2",
+    "files": 12,
+    "cohorts": 6,
+    "calls_before": 13,
+    "calls_after": 7,
+    "skill_chars": 82010,
+    "brief_chars": 41,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 177606,
+    "packed_chars": 82297,
+    "top_files": [
+      {
+        "file": "sd-combat-engine/references/combat-iron-laws.md",
+        "chars": 27224
+      },
+      {
+        "file": "sd-feed-engine/SKILL.md",
+        "chars": 8963
+      },
+      {
+        "file": "sd-combat-engine/references/combat-rhythm-and-load-guardrails.md",
+        "chars": 7821
+      },
+      {
+        "file": "sd-combat-engine/references/tier-and-finisher-system.md",
+        "chars": 6469
+      },
+      {
+        "file": "sd-overseas-engine/SKILL.md",
+        "chars": 6092
+      },
+      {
+        "file": "sd-combat-engine/references/combat-intensity-guardrails.md",
+        "chars": 6056
+      }
+    ]
+  },
+  {
+    "task": "feed",
+    "model": "MiniMax H3",
+    "track": "2",
+    "combat": "R3",
+    "files": 12,
+    "cohorts": 5,
+    "calls_before": 13,
+    "calls_after": 6,
+    "skill_chars": 59952,
+    "brief_chars": 41,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 155548,
+    "packed_chars": 60198,
+    "top_files": [
+      {
+        "file": "sd-feed-engine/SKILL.md",
+        "chars": 8963
+      },
+      {
+        "file": "sd-xuanhuan-engine/references/core-combat-laws.md",
+        "chars": 8420
+      },
+      {
+        "file": "sd-combat-engine/references/combat-rhythm-and-load-guardrails.md",
+        "chars": 7821
+      },
+      {
+        "file": "sd-overseas-engine/SKILL.md",
+        "chars": 6092
+      },
+      {
+        "file": "sd-combat-engine/references/combat-intensity-guardrails.md",
+        "chars": 6056
+      },
+      {
+        "file": "sd-xuanhuan-engine/SKILL.md",
+        "chars": 5579
+      }
+    ]
+  },
+  {
+    "task": "feed",
+    "model": "MiniMax H3",
+    "track": "3",
+    "combat": "none",
+    "files": 6,
+    "cohorts": 3,
+    "calls_before": 7,
+    "calls_after": 4,
+    "skill_chars": 27449,
+    "brief_chars": 43,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 122813,
+    "packed_chars": 27621,
+    "top_files": [
+      {
+        "file": "sd-feed-engine/SKILL.md",
+        "chars": 8963
+      },
+      {
+        "file": "sd-jieshuo-engine/SKILL.md",
+        "chars": 7452
+      },
+      {
+        "file": "sd-jieshuo-engine/references/narration-vo-script.md",
+        "chars": 3742
+      },
+      {
+        "file": "short-drama-director/references/wan-adapter.md",
+        "chars": 2444
+      },
+      {
+        "file": "sd-jieshuo-engine/references/explainer-formulas.md",
+        "chars": 2443
+      },
+      {
+        "file": "sd-jieshuo-engine/references/history-visual-style.md",
+        "chars": 2405
+      }
+    ]
+  },
+  {
+    "task": "feed",
+    "model": "MiniMax H3",
+    "track": "3",
+    "combat": "R1",
+    "files": 13,
+    "cohorts": 4,
+    "calls_before": 14,
+    "calls_after": 5,
+    "skill_chars": 52997,
+    "brief_chars": 41,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 148634,
+    "packed_chars": 53202,
+    "top_files": [
+      {
+        "file": "sd-feed-engine/SKILL.md",
+        "chars": 8963
+      },
+      {
+        "file": "sd-jieshuo-engine/SKILL.md",
+        "chars": 7452
+      },
+      {
+        "file": "sd-real-engine/references/render-adapters.md",
+        "chars": 5913
+      },
+      {
+        "file": "sd-real-engine/SKILL.md",
+        "chars": 5901
+      },
+      {
+        "file": "sd-real-engine/references/r1-combat-core.md",
+        "chars": 4436
+      },
+      {
+        "file": "sd-jieshuo-engine/references/narration-vo-script.md",
+        "chars": 3742
+      }
+    ]
+  },
+  {
+    "task": "feed",
+    "model": "MiniMax H3",
+    "track": "3",
+    "combat": "R2",
+    "files": 13,
+    "cohorts": 6,
+    "calls_before": 14,
+    "calls_after": 7,
+    "skill_chars": 85615,
+    "brief_chars": 41,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 181252,
+    "packed_chars": 85902,
+    "top_files": [
+      {
+        "file": "sd-combat-engine/references/combat-iron-laws.md",
+        "chars": 27224
+      },
+      {
+        "file": "sd-feed-engine/SKILL.md",
+        "chars": 8963
+      },
+      {
+        "file": "sd-combat-engine/references/combat-rhythm-and-load-guardrails.md",
+        "chars": 7821
+      },
+      {
+        "file": "sd-jieshuo-engine/SKILL.md",
+        "chars": 7452
+      },
+      {
+        "file": "sd-combat-engine/references/tier-and-finisher-system.md",
+        "chars": 6469
+      },
+      {
+        "file": "sd-combat-engine/references/combat-intensity-guardrails.md",
+        "chars": 6056
+      }
+    ]
+  },
+  {
+    "task": "feed",
+    "model": "MiniMax H3",
+    "track": "3",
+    "combat": "R3",
+    "files": 13,
+    "cohorts": 5,
+    "calls_before": 14,
+    "calls_after": 6,
+    "skill_chars": 63557,
+    "brief_chars": 41,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 159194,
+    "packed_chars": 63803,
+    "top_files": [
+      {
+        "file": "sd-feed-engine/SKILL.md",
+        "chars": 8963
+      },
+      {
+        "file": "sd-xuanhuan-engine/references/core-combat-laws.md",
+        "chars": 8420
+      },
+      {
+        "file": "sd-combat-engine/references/combat-rhythm-and-load-guardrails.md",
+        "chars": 7821
+      },
+      {
+        "file": "sd-jieshuo-engine/SKILL.md",
+        "chars": 7452
+      },
+      {
+        "file": "sd-combat-engine/references/combat-intensity-guardrails.md",
+        "chars": 6056
+      },
+      {
+        "file": "sd-xuanhuan-engine/SKILL.md",
+        "chars": 5579
+      }
+    ]
+  },
+  {
+    "task": "feed",
+    "model": "MiniMax H3",
+    "track": "4",
+    "combat": "none",
+    "files": 2,
+    "cohorts": 2,
+    "calls_before": 3,
+    "calls_after": 3,
+    "skill_chars": 11407,
+    "brief_chars": 43,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 106599,
+    "packed_chars": 11536,
+    "top_files": [
+      {
+        "file": "sd-feed-engine/SKILL.md",
+        "chars": 8963
+      },
+      {
+        "file": "short-drama-director/references/wan-adapter.md",
+        "chars": 2444
+      }
+    ]
+  },
+  {
+    "task": "feed",
+    "model": "MiniMax H3",
+    "track": "4",
+    "combat": "R1",
+    "files": 9,
+    "cohorts": 3,
+    "calls_before": 10,
+    "calls_after": 4,
+    "skill_chars": 36955,
+    "brief_chars": 41,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 132428,
+    "packed_chars": 37119,
+    "top_files": [
+      {
+        "file": "sd-feed-engine/SKILL.md",
+        "chars": 8963
+      },
+      {
+        "file": "sd-real-engine/references/render-adapters.md",
+        "chars": 5913
+      },
+      {
+        "file": "sd-real-engine/SKILL.md",
+        "chars": 5901
+      },
+      {
+        "file": "sd-real-engine/references/r1-combat-core.md",
+        "chars": 4436
+      },
+      {
+        "file": "sd-real-engine/references/camera-action-specs.md",
+        "chars": 3281
+      },
+      {
+        "file": "sd-real-engine/references/impact-physics.md",
+        "chars": 2566
+      }
+    ]
+  },
+  {
+    "task": "feed",
+    "model": "MiniMax H3",
+    "track": "4",
+    "combat": "R2",
+    "files": 9,
+    "cohorts": 5,
+    "calls_before": 10,
+    "calls_after": 6,
+    "skill_chars": 69573,
+    "brief_chars": 41,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 165046,
+    "packed_chars": 69819,
+    "top_files": [
+      {
+        "file": "sd-combat-engine/references/combat-iron-laws.md",
+        "chars": 27224
+      },
+      {
+        "file": "sd-feed-engine/SKILL.md",
+        "chars": 8963
+      },
+      {
+        "file": "sd-combat-engine/references/combat-rhythm-and-load-guardrails.md",
+        "chars": 7821
+      },
+      {
+        "file": "sd-combat-engine/references/tier-and-finisher-system.md",
+        "chars": 6469
+      },
+      {
+        "file": "sd-combat-engine/references/combat-intensity-guardrails.md",
+        "chars": 6056
+      },
+      {
+        "file": "sd-combat-engine/SKILL.md",
+        "chars": 5295
+      }
+    ]
+  },
+  {
+    "task": "feed",
+    "model": "MiniMax H3",
+    "track": "4",
+    "combat": "R3",
+    "files": 9,
+    "cohorts": 4,
+    "calls_before": 10,
+    "calls_after": 5,
+    "skill_chars": 47515,
+    "brief_chars": 41,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 142988,
+    "packed_chars": 47720,
+    "top_files": [
+      {
+        "file": "sd-feed-engine/SKILL.md",
+        "chars": 8963
+      },
+      {
+        "file": "sd-xuanhuan-engine/references/core-combat-laws.md",
+        "chars": 8420
+      },
+      {
+        "file": "sd-combat-engine/references/combat-rhythm-and-load-guardrails.md",
+        "chars": 7821
+      },
+      {
+        "file": "sd-combat-engine/references/combat-intensity-guardrails.md",
+        "chars": 6056
+      },
+      {
+        "file": "sd-xuanhuan-engine/SKILL.md",
+        "chars": 5579
+      },
+      {
+        "file": "sd-xuanhuan-engine/references/camera-specs-15modes.md",
+        "chars": 3410
+      }
+    ]
+  },
+  {
+    "task": "feed",
+    "model": "Seedance 2.5",
+    "track": "1",
+    "combat": "none",
+    "files": 6,
+    "cohorts": 4,
+    "calls_before": 7,
+    "calls_after": 5,
+    "skill_chars": 105045,
+    "brief_chars": 45,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 200423,
+    "packed_chars": 105270,
+    "top_files": [
+      {
+        "file": "short-drama-director/references/model-adapters.md",
+        "chars": 33643
+      },
+      {
+        "file": "short-drama-director/references/segment-splicing.md",
+        "chars": 25336
+      },
+      {
+        "file": "short-drama-director/references/prompt-feeding-checklist.md",
+        "chars": 21572
+      },
+      {
+        "file": "sd-feed-engine/references/feed-mode-and-gates.md",
+        "chars": 9039
+      },
+      {
+        "file": "sd-feed-engine/SKILL.md",
+        "chars": 8963
+      },
+      {
+        "file": "sd-feed-engine/references/asset-mapping-and-rules.md",
+        "chars": 6492
+      }
+    ]
+  },
+  {
+    "task": "feed",
+    "model": "Seedance 2.5",
+    "track": "1",
+    "combat": "R1",
+    "files": 13,
+    "cohorts": 5,
+    "calls_before": 14,
+    "calls_after": 6,
+    "skill_chars": 130593,
+    "brief_chars": 43,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 226258,
+    "packed_chars": 130851,
+    "top_files": [
+      {
+        "file": "short-drama-director/references/model-adapters.md",
+        "chars": 33643
+      },
+      {
+        "file": "short-drama-director/references/segment-splicing.md",
+        "chars": 25336
+      },
+      {
+        "file": "short-drama-director/references/prompt-feeding-checklist.md",
+        "chars": 21572
+      },
+      {
+        "file": "sd-feed-engine/references/feed-mode-and-gates.md",
+        "chars": 9039
+      },
+      {
+        "file": "sd-feed-engine/SKILL.md",
+        "chars": 8963
+      },
+      {
+        "file": "sd-feed-engine/references/asset-mapping-and-rules.md",
+        "chars": 6492
+      }
+    ]
+  },
+  {
+    "task": "feed",
+    "model": "Seedance 2.5",
+    "track": "1",
+    "combat": "R2",
+    "files": 13,
+    "cohorts": 7,
+    "calls_before": 14,
+    "calls_after": 8,
+    "skill_chars": 163211,
+    "brief_chars": 43,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 258876,
+    "packed_chars": 163555,
+    "top_files": [
+      {
+        "file": "short-drama-director/references/model-adapters.md",
+        "chars": 33643
+      },
+      {
+        "file": "sd-combat-engine/references/combat-iron-laws.md",
+        "chars": 27224
+      },
+      {
+        "file": "short-drama-director/references/segment-splicing.md",
+        "chars": 25336
+      },
+      {
+        "file": "short-drama-director/references/prompt-feeding-checklist.md",
+        "chars": 21572
+      },
+      {
+        "file": "sd-feed-engine/references/feed-mode-and-gates.md",
+        "chars": 9039
+      },
+      {
+        "file": "sd-feed-engine/SKILL.md",
+        "chars": 8963
+      }
+    ]
+  },
+  {
+    "task": "feed",
+    "model": "Seedance 2.5",
+    "track": "1",
+    "combat": "R3",
+    "files": 13,
+    "cohorts": 6,
+    "calls_before": 14,
+    "calls_after": 7,
+    "skill_chars": 141153,
+    "brief_chars": 43,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 236818,
+    "packed_chars": 141454,
+    "top_files": [
+      {
+        "file": "short-drama-director/references/model-adapters.md",
+        "chars": 33643
+      },
+      {
+        "file": "short-drama-director/references/segment-splicing.md",
+        "chars": 25336
+      },
+      {
+        "file": "short-drama-director/references/prompt-feeding-checklist.md",
+        "chars": 21572
+      },
+      {
+        "file": "sd-feed-engine/references/feed-mode-and-gates.md",
+        "chars": 9039
+      },
+      {
+        "file": "sd-feed-engine/SKILL.md",
+        "chars": 8963
+      },
+      {
+        "file": "sd-xuanhuan-engine/references/core-combat-laws.md",
+        "chars": 8420
+      }
+    ]
+  },
+  {
+    "task": "feed",
+    "model": "Seedance 2.5",
+    "track": "2",
+    "combat": "none",
+    "files": 9,
+    "cohorts": 5,
+    "calls_before": 10,
+    "calls_after": 6,
+    "skill_chars": 117482,
+    "brief_chars": 45,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 212995,
+    "packed_chars": 117752,
+    "top_files": [
+      {
+        "file": "short-drama-director/references/model-adapters.md",
+        "chars": 33643
+      },
+      {
+        "file": "short-drama-director/references/segment-splicing.md",
+        "chars": 25336
+      },
+      {
+        "file": "short-drama-director/references/prompt-feeding-checklist.md",
+        "chars": 21572
+      },
+      {
+        "file": "sd-feed-engine/references/feed-mode-and-gates.md",
+        "chars": 9039
+      },
+      {
+        "file": "sd-feed-engine/SKILL.md",
+        "chars": 8963
+      },
+      {
+        "file": "sd-feed-engine/references/asset-mapping-and-rules.md",
+        "chars": 6492
+      }
+    ]
+  },
+  {
+    "task": "feed",
+    "model": "Seedance 2.5",
+    "track": "2",
+    "combat": "R1",
+    "files": 16,
+    "cohorts": 6,
+    "calls_before": 17,
+    "calls_after": 7,
+    "skill_chars": 143030,
+    "brief_chars": 43,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 238824,
+    "packed_chars": 143331,
+    "top_files": [
+      {
+        "file": "short-drama-director/references/model-adapters.md",
+        "chars": 33643
+      },
+      {
+        "file": "short-drama-director/references/segment-splicing.md",
+        "chars": 25336
+      },
+      {
+        "file": "short-drama-director/references/prompt-feeding-checklist.md",
+        "chars": 21572
+      },
+      {
+        "file": "sd-feed-engine/references/feed-mode-and-gates.md",
+        "chars": 9039
+      },
+      {
+        "file": "sd-feed-engine/SKILL.md",
+        "chars": 8963
+      },
+      {
+        "file": "sd-feed-engine/references/asset-mapping-and-rules.md",
+        "chars": 6492
+      }
+    ]
+  },
+  {
+    "task": "feed",
+    "model": "Seedance 2.5",
+    "track": "2",
+    "combat": "R2",
+    "files": 16,
+    "cohorts": 8,
+    "calls_before": 17,
+    "calls_after": 9,
+    "skill_chars": 175648,
+    "brief_chars": 43,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 271442,
+    "packed_chars": 176035,
+    "top_files": [
+      {
+        "file": "short-drama-director/references/model-adapters.md",
+        "chars": 33643
+      },
+      {
+        "file": "sd-combat-engine/references/combat-iron-laws.md",
+        "chars": 27224
+      },
+      {
+        "file": "short-drama-director/references/segment-splicing.md",
+        "chars": 25336
+      },
+      {
+        "file": "short-drama-director/references/prompt-feeding-checklist.md",
+        "chars": 21572
+      },
+      {
+        "file": "sd-feed-engine/references/feed-mode-and-gates.md",
+        "chars": 9039
+      },
+      {
+        "file": "sd-feed-engine/SKILL.md",
+        "chars": 8963
+      }
+    ]
+  },
+  {
+    "task": "feed",
+    "model": "Seedance 2.5",
+    "track": "2",
+    "combat": "R3",
+    "files": 16,
+    "cohorts": 7,
+    "calls_before": 17,
+    "calls_after": 8,
+    "skill_chars": 153590,
+    "brief_chars": 43,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 249384,
+    "packed_chars": 153934,
+    "top_files": [
+      {
+        "file": "short-drama-director/references/model-adapters.md",
+        "chars": 33643
+      },
+      {
+        "file": "short-drama-director/references/segment-splicing.md",
+        "chars": 25336
+      },
+      {
+        "file": "short-drama-director/references/prompt-feeding-checklist.md",
+        "chars": 21572
+      },
+      {
+        "file": "sd-feed-engine/references/feed-mode-and-gates.md",
+        "chars": 9039
+      },
+      {
+        "file": "sd-feed-engine/SKILL.md",
+        "chars": 8963
+      },
+      {
+        "file": "sd-xuanhuan-engine/references/core-combat-laws.md",
+        "chars": 8420
+      }
+    ]
+  },
+  {
+    "task": "feed",
+    "model": "Seedance 2.5",
+    "track": "3",
+    "combat": "none",
+    "files": 10,
+    "cohorts": 5,
+    "calls_before": 11,
+    "calls_after": 6,
+    "skill_chars": 121087,
+    "brief_chars": 45,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 216645,
+    "packed_chars": 121357,
+    "top_files": [
+      {
+        "file": "short-drama-director/references/model-adapters.md",
+        "chars": 33643
+      },
+      {
+        "file": "short-drama-director/references/segment-splicing.md",
+        "chars": 25336
+      },
+      {
+        "file": "short-drama-director/references/prompt-feeding-checklist.md",
+        "chars": 21572
+      },
+      {
+        "file": "sd-feed-engine/references/feed-mode-and-gates.md",
+        "chars": 9039
+      },
+      {
+        "file": "sd-feed-engine/SKILL.md",
+        "chars": 8963
+      },
+      {
+        "file": "sd-jieshuo-engine/SKILL.md",
+        "chars": 7452
+      }
+    ]
+  },
+  {
+    "task": "feed",
+    "model": "Seedance 2.5",
+    "track": "3",
+    "combat": "R1",
+    "files": 17,
+    "cohorts": 6,
+    "calls_before": 18,
+    "calls_after": 7,
+    "skill_chars": 146635,
+    "brief_chars": 43,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 242472,
+    "packed_chars": 146936,
+    "top_files": [
+      {
+        "file": "short-drama-director/references/model-adapters.md",
+        "chars": 33643
+      },
+      {
+        "file": "short-drama-director/references/segment-splicing.md",
+        "chars": 25336
+      },
+      {
+        "file": "short-drama-director/references/prompt-feeding-checklist.md",
+        "chars": 21572
+      },
+      {
+        "file": "sd-feed-engine/references/feed-mode-and-gates.md",
+        "chars": 9039
+      },
+      {
+        "file": "sd-feed-engine/SKILL.md",
+        "chars": 8963
+      },
+      {
+        "file": "sd-jieshuo-engine/SKILL.md",
+        "chars": 7452
+      }
+    ]
+  },
+  {
+    "task": "feed",
+    "model": "Seedance 2.5",
+    "track": "3",
+    "combat": "R2",
+    "files": 17,
+    "cohorts": 8,
+    "calls_before": 18,
+    "calls_after": 9,
+    "skill_chars": 179253,
+    "brief_chars": 43,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 275090,
+    "packed_chars": 179640,
+    "top_files": [
+      {
+        "file": "short-drama-director/references/model-adapters.md",
+        "chars": 33643
+      },
+      {
+        "file": "sd-combat-engine/references/combat-iron-laws.md",
+        "chars": 27224
+      },
+      {
+        "file": "short-drama-director/references/segment-splicing.md",
+        "chars": 25336
+      },
+      {
+        "file": "short-drama-director/references/prompt-feeding-checklist.md",
+        "chars": 21572
+      },
+      {
+        "file": "sd-feed-engine/references/feed-mode-and-gates.md",
+        "chars": 9039
+      },
+      {
+        "file": "sd-feed-engine/SKILL.md",
+        "chars": 8963
+      }
+    ]
+  },
+  {
+    "task": "feed",
+    "model": "Seedance 2.5",
+    "track": "3",
+    "combat": "R3",
+    "files": 17,
+    "cohorts": 7,
+    "calls_before": 18,
+    "calls_after": 8,
+    "skill_chars": 157195,
+    "brief_chars": 43,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 253032,
+    "packed_chars": 157539,
+    "top_files": [
+      {
+        "file": "short-drama-director/references/model-adapters.md",
+        "chars": 33643
+      },
+      {
+        "file": "short-drama-director/references/segment-splicing.md",
+        "chars": 25336
+      },
+      {
+        "file": "short-drama-director/references/prompt-feeding-checklist.md",
+        "chars": 21572
+      },
+      {
+        "file": "sd-feed-engine/references/feed-mode-and-gates.md",
+        "chars": 9039
+      },
+      {
+        "file": "sd-feed-engine/SKILL.md",
+        "chars": 8963
+      },
+      {
+        "file": "sd-xuanhuan-engine/references/core-combat-laws.md",
+        "chars": 8420
+      }
+    ]
+  },
+  {
+    "task": "feed",
+    "model": "Seedance 2.5",
+    "track": "4",
+    "combat": "none",
+    "files": 6,
+    "cohorts": 4,
+    "calls_before": 7,
+    "calls_after": 5,
+    "skill_chars": 105045,
+    "brief_chars": 45,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 200423,
+    "packed_chars": 105270,
+    "top_files": [
+      {
+        "file": "short-drama-director/references/model-adapters.md",
+        "chars": 33643
+      },
+      {
+        "file": "short-drama-director/references/segment-splicing.md",
+        "chars": 25336
+      },
+      {
+        "file": "short-drama-director/references/prompt-feeding-checklist.md",
+        "chars": 21572
+      },
+      {
+        "file": "sd-feed-engine/references/feed-mode-and-gates.md",
+        "chars": 9039
+      },
+      {
+        "file": "sd-feed-engine/SKILL.md",
+        "chars": 8963
+      },
+      {
+        "file": "sd-feed-engine/references/asset-mapping-and-rules.md",
+        "chars": 6492
+      }
+    ]
+  },
+  {
+    "task": "feed",
+    "model": "Seedance 2.5",
+    "track": "4",
+    "combat": "R1",
+    "files": 13,
+    "cohorts": 5,
+    "calls_before": 14,
+    "calls_after": 6,
+    "skill_chars": 130593,
+    "brief_chars": 43,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 226258,
+    "packed_chars": 130851,
+    "top_files": [
+      {
+        "file": "short-drama-director/references/model-adapters.md",
+        "chars": 33643
+      },
+      {
+        "file": "short-drama-director/references/segment-splicing.md",
+        "chars": 25336
+      },
+      {
+        "file": "short-drama-director/references/prompt-feeding-checklist.md",
+        "chars": 21572
+      },
+      {
+        "file": "sd-feed-engine/references/feed-mode-and-gates.md",
+        "chars": 9039
+      },
+      {
+        "file": "sd-feed-engine/SKILL.md",
+        "chars": 8963
+      },
+      {
+        "file": "sd-feed-engine/references/asset-mapping-and-rules.md",
+        "chars": 6492
+      }
+    ]
+  },
+  {
+    "task": "feed",
+    "model": "Seedance 2.5",
+    "track": "4",
+    "combat": "R2",
+    "files": 13,
+    "cohorts": 7,
+    "calls_before": 14,
+    "calls_after": 8,
+    "skill_chars": 163211,
+    "brief_chars": 43,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 258876,
+    "packed_chars": 163555,
+    "top_files": [
+      {
+        "file": "short-drama-director/references/model-adapters.md",
+        "chars": 33643
+      },
+      {
+        "file": "sd-combat-engine/references/combat-iron-laws.md",
+        "chars": 27224
+      },
+      {
+        "file": "short-drama-director/references/segment-splicing.md",
+        "chars": 25336
+      },
+      {
+        "file": "short-drama-director/references/prompt-feeding-checklist.md",
+        "chars": 21572
+      },
+      {
+        "file": "sd-feed-engine/references/feed-mode-and-gates.md",
+        "chars": 9039
+      },
+      {
+        "file": "sd-feed-engine/SKILL.md",
+        "chars": 8963
+      }
+    ]
+  },
+  {
+    "task": "feed",
+    "model": "Seedance 2.5",
+    "track": "4",
+    "combat": "R3",
+    "files": 13,
+    "cohorts": 6,
+    "calls_before": 14,
+    "calls_after": 7,
+    "skill_chars": 141153,
+    "brief_chars": 43,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 236818,
+    "packed_chars": 141454,
+    "top_files": [
+      {
+        "file": "short-drama-director/references/model-adapters.md",
+        "chars": 33643
+      },
+      {
+        "file": "short-drama-director/references/segment-splicing.md",
+        "chars": 25336
+      },
+      {
+        "file": "short-drama-director/references/prompt-feeding-checklist.md",
+        "chars": 21572
+      },
+      {
+        "file": "sd-feed-engine/references/feed-mode-and-gates.md",
+        "chars": 9039
+      },
+      {
+        "file": "sd-feed-engine/SKILL.md",
+        "chars": 8963
+      },
+      {
+        "file": "sd-xuanhuan-engine/references/core-combat-laws.md",
+        "chars": 8420
+      }
+    ]
+  },
+  {
+    "task": "script",
+    "model": "",
+    "track": "",
+    "combat": "",
+    "files": 4,
+    "cohorts": 2,
+    "calls_before": 5,
+    "calls_after": 3,
+    "skill_chars": 28826,
+    "brief_chars": 0,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 123889,
+    "packed_chars": 28826,
+    "top_files": [
+      {
+        "file": "sd-script-engine/references/roundtable-review.md",
+        "chars": 13491
+      },
+      {
+        "file": "sd-script-engine/references/dialogue-naturalization.md",
+        "chars": 12665
+      },
+      {
+        "file": "sd-script-engine/references/formal-script.md",
+        "chars": 1616
+      },
+      {
+        "file": "short-drama-director/references/dialogue-doctor-7d.md",
+        "chars": 1054
+      }
+    ]
+  },
+  {
+    "task": "board",
+    "model": "",
+    "track": "",
+    "combat": "",
+    "files": 1,
+    "cohorts": 1,
+    "calls_before": 2,
+    "calls_after": 2,
+    "skill_chars": 4377,
+    "brief_chars": 0,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 99440,
+    "packed_chars": 4377,
+    "top_files": [
+      {
+        "file": "short-drama-director/references/storyboard-board-lite.md",
+        "chars": 4377
+      }
+    ]
+  },
+  {
+    "task": "lock",
+    "model": "",
+    "track": "",
+    "combat": "",
+    "files": 6,
+    "cohorts": 1,
+    "calls_before": 7,
+    "calls_after": 2,
+    "skill_chars": 16617,
+    "brief_chars": 0,
+    "director_chars": 95063,
+    "merge_director_chars": 0,
+    "unpacked_chars": 111680,
+    "packed_chars": 16617,
+    "top_files": [
+      {
+        "file": "sd-decision-engine/references/context-mapping.md",
+        "chars": 4268
+      },
+      {
+        "file": "sd-decision-engine/references/forbidden-zone-whitelist.md",
+        "chars": 4256
+      },
+      {
+        "file": "sd-decision-engine/SKILL.md",
+        "chars": 3909
+      },
+      {
+        "file": "sd-decision-engine/references/emotion-anchor-table.md",
+        "chars": 3330
+      },
+      {
+        "file": "host/意图分析.md",
+        "chars": 626
+      },
+      {
+        "file": "host/意图补充.md",
+        "chars": 228
+      }
+    ]
+  }
+]
