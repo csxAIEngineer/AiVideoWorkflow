@@ -707,6 +707,10 @@ _ASSET_KINDS = ("角色", "道具", "九宫格", "场景母版", "未知")
 _ROLE_NEGATIVES = (
     "extra fifth panel, five-panel layout, different face, second face"
 )
+# 道具四格模板字段名（与 check_asset_blocks.PROP_FIELDS 同源，须用模板原名）。
+_PROP_FIELDS = ("正面视图", "45° 侧视图", "顶部俯视图", "关键细节特写")
+_ASPECT_LINE = re.compile(r"16\s*[:：]\s*9")
+_FOUR_GRID_LINE = re.compile(r"全图共\s*4\s*格")
 _GRID_FIELDS = ("【场景定位】", "【九宫格内容分配】", "【参考场景锁定模式】")
 _GRID_DOWNGRADE = "若中文标注崩字：格内编号 1~9，图外对照表；禁止无标注裸格交付。"
 _GRID_LOCK_A = "【参考场景锁定模式 · 模式A 档 · 仅允许摄影机移动】仅允许摄影机移动。"
@@ -905,19 +909,35 @@ def _patch_asset_block(body, kind="", mode=""):
     is_grid = kind == "九宫格"
     if is_grid:
         return _patch_grid_block(text, mode)
+    # 程序-owned 机械格式行：与 check_asset_blocks 的机检关键词精确对齐，首检前
+    # 确定性补齐（幂等），模型无需记忆这些版式事实。根治「资产首检 FAIL→事后
+    # _rule_repair 兜底」：A2 16:9、A4/A6 全图共 4 格、A4 声纹、A6 道具设定图/字段。
+    if not _ASPECT_LINE.search(text):
+        text += "\n整板固定 16:9。\n"
+    if (is_role or is_prop) and not _FOUR_GRID_LINE.search(text):
+        text += "\n全图共 4 格，不多不少。\n"
     if is_role and not _VOICE_MARK.search(text):
         if "音色速览" in text:
             text = text.replace("音色速览", "≤8 词音色速览", 1)
         else:
             text += "\n【≤8 词音色速览标签】沿用本块已写的音色描述。\n"
+    if is_role and "声纹" not in text:
+        text += "\n图底声纹锚：波形非文字。\n"
     if is_role and "五官 10 项锁定" not in text and "五官10项锁定" not in text:
         text += "\n【五官 10 项锁定】面部结构以本块已写的头部与脸部描述为准。\n"
     if is_role and "fifth panel" not in text.lower():
         text += "\n%s\n" % _ROLE_NEGATIVES
     elif is_role and not any(token in text.lower() for token in _SECOND_FACE):
         text += "\ndifferent face, second face\n"
-    if is_prop and not _HAND_MARK.search(text):
-        text += "\n禁止手持，不出现手。\n"
+    if is_prop:
+        if "道具设定图" not in text:
+            text += "\n道具设定图。\n"
+        compact = text.replace(" ", "")
+        for field in _PROP_FIELDS:
+            if field not in text and field.replace(" ", "") not in compact:
+                text += "\n%s。\n" % field
+        if not _HAND_MARK.search(text):
+            text += "\n禁止手持，不出现手。\n"
     return text
 
 
