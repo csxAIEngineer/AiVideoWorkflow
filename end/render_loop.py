@@ -2,6 +2,7 @@
 
 import base64
 import json
+import logging
 import math
 import re
 import shutil
@@ -17,6 +18,8 @@ from pathlib import Path
 from end.soundtrack import lay_soundtrack, normalize_soundtrack, soundtrack_enabled
 from end.workflow_from_spec import collect_steps, ordered_assets
 from end.image_store import get_image_store, valid_image_filename
+
+log = logging.getLogger(__name__)
 
 ASPECT_RATIOS = ("16:9", "9:16", "1:1", "4:3", "3:4", "21:9")
 
@@ -287,16 +290,37 @@ def blank_step(kind):
     }
 
 
+def _quarantine_corrupt_run_state(path, error):
+    """Preserve a corrupt run_state.json: it may hold in-flight paid task ids."""
+    try:
+        target = path.with_name(path.name + ".corrupt-" + time.strftime("%Y%m%d-%H%M%S"))
+        path.replace(target)
+        log.error(
+            "run_state.json 损坏（%s），已隔离到 %s。在途付费任务的 remote_task_id 可能丢失，"
+            "重新提交前请先从隔离文件核对，避免重复计费。",
+            error,
+            target,
+        )
+    except OSError as rename_error:
+        log.error(
+            "run_state.json 损坏（%s）且隔离失败（%s）。在途付费任务的 remote_task_id 可能丢失，"
+            "重新提交前请先人工核对，避免重复计费。",
+            error,
+            rename_error,
+        )
+    return empty_state()
+
+
 def load_run_state(work_dir):
     path = Path(work_dir) / "run_state.json"
     if not path.is_file():
         return empty_state()
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return empty_state()
+    except (OSError, json.JSONDecodeError) as error:
+        return _quarantine_corrupt_run_state(path, error)
     if not isinstance(data, dict):
-        return empty_state()
+        return _quarantine_corrupt_run_state(path, ValueError("run_state.json 不是 JSON 对象"))
     state = empty_state()
     state.update(data)
     if not isinstance(state.get("steps"), dict):
