@@ -222,21 +222,43 @@ def _user(kind, script, context, bundle=""):
     return "\n".join(lines)
 
 
-def parse_issues(raw):
-    """Return a list, or None when the body cannot be trusted."""
+def _issue_fields(item):
+    """One normalized issue, or None when the entry cannot be trusted."""
+    if not isinstance(item, dict):
+        return None
+    category = _CATEGORIES.get(str(item.get("category") or "").strip())
+    severity = _SEVERITIES.get(str(item.get("severity") or "").strip())
+    owner = _OWNERS.get(str(item.get("owner") or "").strip())
+    fields = {
+        "location": str(item.get("location") or "").strip(),
+        "evidence": str(item.get("evidence") or "").strip(),
+        "category": category or "",
+        "severity": severity or "",
+        "reason": str(item.get("reason") or "").strip(),
+        "owner": owner or "",
+        "revision": str(item.get("revision") or "").strip(),
+    }
+    if not category or not severity or not owner:
+        return None
+    if not all(fields[name] for name in _FIELDS):
+        return None
+    return fields
+
+
+def parse_issues(raw, stats=None):
+    """Return a list, or None when the body cannot be trusted.
+
+    Bad entries are dropped one by one and counted in ``stats`` (``dropped``
+    and ``total``) when given, so one bad entry no longer burns the whole
+    review. A report whose every entry is bad is still None: an empty issue
+    list must not be manufactured by dropping everything.
+    """
     if isinstance(raw, dict):
         data = raw
     else:
-        text = str(raw or "").strip()
-        if text.startswith("```"):
-            text = re.sub(r"^```(?:json)?\s*", "", text)
-            text = re.sub(r"\s*```$", "", text).strip()
-        if not text:
-            return None
-        try:
-            data = json.loads(text)
-        except json.JSONDecodeError:
-            return None
+        from json_object import parse_json_object
+
+        data = parse_json_object(raw, strict=True, repair_controls=True)
     if not isinstance(data, dict):
         return None
     if any(key in data for key in _SAVE_KEYS):
@@ -245,26 +267,18 @@ def parse_issues(raw):
     if not isinstance(rows, list):
         return None
     issues = []
+    dropped = 0
     for item in rows:
-        if not isinstance(item, dict):
-            return None
-        category = _CATEGORIES.get(str(item.get("category") or "").strip())
-        severity = _SEVERITIES.get(str(item.get("severity") or "").strip())
-        owner = _OWNERS.get(str(item.get("owner") or "").strip())
-        fields = {
-            "location": str(item.get("location") or "").strip(),
-            "evidence": str(item.get("evidence") or "").strip(),
-            "category": category or "",
-            "severity": severity or "",
-            "reason": str(item.get("reason") or "").strip(),
-            "owner": owner or "",
-            "revision": str(item.get("revision") or "").strip(),
-        }
-        if not category or not severity or not owner:
-            return None
-        if not all(fields[name] for name in _FIELDS):
-            return None
+        fields = _issue_fields(item)
+        if fields is None:
+            dropped += 1
+            continue
         issues.append(fields)
+    if stats is not None:
+        stats["dropped"] = dropped
+        stats["total"] = len(rows)
+    if rows and not issues:
+        return None
     return issues
 
 
@@ -361,7 +375,8 @@ def _run(kind, messages, previous, cache_key, force, complete):
         row["cache_key"] = cache_key
         row["attempts"] = attempts + 1
         return row, True
-    issues = parse_issues(raw)
+    stats = {}
+    issues = parse_issues(raw, stats)
     if issues is None:
         row = _record("failed", "语义审查结果不是合格的 JSON，不能当作通过", [])
         row["cache_key"] = cache_key
@@ -371,6 +386,8 @@ def _run(kind, messages, previous, cache_key, force, complete):
     row["cache_key"] = cache_key
     row["attempts"] = attempts + 1
     row["reason"] = format_issues(issues)
+    if stats.get("dropped"):
+        row["dropped_issues"] = int(stats["dropped"])
     return row, True
 
 
@@ -1173,20 +1190,31 @@ def public_semantic(folder, spec=None, brief=""):
 def store_prepared_script_review(folder, spec, brief, prepared):
     """Save a review the script worker already finished. Does not call a model.
 
-    Returns None when the report is not for this script and context.
+    Returns None when the report is not for this script. The worker hashed
+    its own context snapshot while the chain still held the specialist
+    partials; by the time End stores the report, 05-正式剧本.md may already
+    be the director-merged draft. When ``prepared.script_hash`` matches the
+    current body, the prepared ``context_hash`` is trusted as that snapshot
+    instead of being recomputed from the folder. A mismatching script hash
+    is still rejected. ``base_context_hash`` remains the current plain
+    story-context basis that confirm/accept compare against (SF-01).
     """
     if not isinstance(prepared, dict) or not prepared.get("status"):
         return None
     script, clash = current_script(folder, spec)
     if clash or not script:
         return None
-    context = script_review_context(folder, brief, script)
     script_hash = content_hash(script)
-    context_hash = content_hash(context)
-    if str(prepared.get("script_hash") or "") not in ("", script_hash):
+    prepared_script_hash = str(prepared.get("script_hash") or "")
+    if prepared_script_hash not in ("", script_hash):
         return None
-    if str(prepared.get("context_hash") or "") not in ("", context_hash):
-        return None
+    prepared_context_hash = str(prepared.get("context_hash") or "")
+    if prepared_script_hash:
+        context_hash = prepared_context_hash or content_hash(script_review_context(folder, brief, script))
+    else:
+        context_hash = content_hash(script_review_context(folder, brief, script))
+        if prepared_context_hash not in ("", context_hash):
+            return None
     row = {
         "status": prepared.get("status"),
         "reason": prepared.get("reason") or "",

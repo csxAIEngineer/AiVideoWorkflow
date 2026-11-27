@@ -1,6 +1,7 @@
 """Local render: MiniMax stills, video clips, ffmpeg join, optional Qwen narration, then write 字幕.ass."""
 
 import base64
+import contextlib
 import json
 import logging
 import math
@@ -102,6 +103,9 @@ _LOCKS = {}
 _GATES = {}
 _THREADS = {}
 _STOP_EVENTS = {}
+# In-flight mutating RPCs per project (AL-4). Long uploads outlive the render
+# worker wait; rpc_delete_project must drain these before removing files.
+_RPC_COUNTS = {}
 
 
 class RenderCancelled(RuntimeError):
@@ -195,6 +199,7 @@ def forget_project(project_id):
         _GATES.pop(project_id, None)
         _THREADS.pop(project_id, None)
         _STOP_EVENTS.pop(project_id, None)
+        _RPC_COUNTS.pop(project_id, None)
 
 
 def thread_alive(project_id):
@@ -248,6 +253,48 @@ def wait_render_exit(project_id, timeout=10.0):
     """
     deadline = time.monotonic() + max(0.0, float(timeout))
     while thread_alive(project_id):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.05)
+    return True
+
+
+@contextlib.contextmanager
+def track_project_rpc(project_id):
+    """Count one in-flight mutating RPC so delete can wait for it (AL-4).
+
+    A reference upload's read_upload can run far longer than the delete wait;
+    without this count rpc_delete_project could rmtree while the RPC is still
+    writing, and the RPC would then recreate the deleted folder.
+    """
+    if project_id:
+        with _GUARD:
+            _RPC_COUNTS[project_id] = _RPC_COUNTS.get(project_id, 0) + 1
+    try:
+        yield
+    finally:
+        if project_id:
+            with _GUARD:
+                left = _RPC_COUNTS.get(project_id, 0) - 1
+                if left > 0:
+                    _RPC_COUNTS[project_id] = left
+                else:
+                    _RPC_COUNTS.pop(project_id, None)
+
+
+def rpc_in_flight(project_id):
+    with _GUARD:
+        return _RPC_COUNTS.get(project_id, 0) > 0
+
+
+def wait_rpc_exit(project_id, timeout=10.0):
+    """Block until no mutating RPC is in flight for the project, or timeout.
+
+    Returns True when the count drained. Same retry contract as
+    wait_render_exit: on timeout the caller keeps the tombstone and retries.
+    """
+    deadline = time.monotonic() + max(0.0, float(timeout))
+    while rpc_in_flight(project_id):
         if time.monotonic() >= deadline:
             return False
         time.sleep(0.05)
@@ -339,10 +386,21 @@ def _project_id_of_path(path):
     return relative.parts[0] if relative.parts else ""
 
 
+def _project_deleted(project_id):
+    """Persistent tombstone check; outlives forget_project's stop-event cleanup."""
+    if not project_id:
+        return False
+    from end import db
+
+    return db.is_deleted(project_id)
+
+
 def save_run_state(work_dir, state):
     folder = Path(work_dir)
-    if render_stopped(_project_id_of_path(folder)):
-        # Deleted project: never recreate the folder behind the delete.
+    project_id = _project_id_of_path(folder)
+    if render_stopped(project_id) or _project_deleted(project_id):
+        # Deleted project: never recreate the folder behind the delete. The
+        # tombstone still blocks after forget_project cleared the stop event.
         return
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / "run_state.json"
@@ -367,6 +425,10 @@ def output_paths(work_dir, step_id, kind):
 def should_resume_project(project, work_dir):
     """True when a rendering project still has an unfinished checkpoint."""
     if not project or project.get("status") != "rendering":
+        return False
+    if _project_deleted(project.get("id")):
+        # Tombstoned (delete confirmed or inside its retry window): a restart
+        # must not resume rendering it (AL-5).
         return False
     folder = Path(work_dir)
     if not (folder / "spec.json").is_file():
@@ -2980,7 +3042,8 @@ def _cache_bust(url, previous):
 
 
 def _append_render_log(work_dir, text):
-    if render_stopped(_project_id_of_path(work_dir)):
+    project_id = _project_id_of_path(work_dir)
+    if render_stopped(project_id) or _project_deleted(project_id):
         # Deleted project: do not recreate outputs/ just to log a failure.
         return
     path = Path(work_dir) / "outputs" / "render.log"
@@ -2999,7 +3062,8 @@ def _ffmpeg_cover_still(source, dest, width, height):
             "本机没有 ffmpeg，不能把参考图放大到 %d×%d" % (MIN_REFERENCE_SIDE, MIN_REFERENCE_SIDE)
         )
     dest = Path(dest)
-    if render_stopped(_project_id_of_path(dest)):
+    dest_project = _project_id_of_path(dest)
+    if render_stopped(dest_project) or _project_deleted(dest_project):
         raise RenderCancelled("项目已删除，停止出片")
     dest.parent.mkdir(parents=True, exist_ok=True)
     temporary = dest.with_name(dest.stem + ".part" + dest.suffix)

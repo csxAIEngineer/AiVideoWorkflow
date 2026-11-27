@@ -4,6 +4,7 @@ import hashlib
 import json
 import sqlite3
 import threading
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -12,8 +13,10 @@ DB_PATH = ROOT / "data" / "aivideo.db"
 
 _LOCK = threading.RLock()
 _CONN = None
-# Tombstones for deleted projects. A worker that is still winding down must not
-# re-INSERT a deleted row (write_project is an upsert) nor recreate its folder.
+# In-process cache of the persistent tombstone table (deleted_projects). A
+# worker that is still winding down must not re-INSERT a deleted row
+# (write_project is an upsert) nor recreate its folder. The table survives
+# restarts, matching pg_store's projects.deleted_at soft delete (AL-5).
 _DELETED = set()
 
 JSON_FIELDS = ("events", "tasks", "progress")
@@ -89,6 +92,10 @@ def connect(db_path=None):
         _init_schema(conn)
         if db_path is None:
             _CONN = conn
+            # Restart: reload persistent tombstones before any worker can write,
+            # so a crash inside the delete retry window cannot resurrect rows.
+            _DELETED.clear()
+            _DELETED.update(row[0] for row in conn.execute("SELECT id FROM deleted_projects"))
             # PG mode: legacy JSON auto-import must not write into the new store.
             if _pg() is None:
                 migrate_json_projects(conn)
@@ -130,6 +137,16 @@ def _init_schema(conn):
     )
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_projects_status ON projects(status)"
+    )
+    # Persistent tombstones (AL-5). Kept in _init_schema like the other SQLite
+    # migrations: end/migrations/*.sql runs on PostgreSQL only (pg_store.migrate).
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS deleted_projects (
+            id TEXT PRIMARY KEY,
+            deleted_at TEXT NOT NULL
+        )
+        """
     )
     columns = [row[1] for row in conn.execute("PRAGMA table_info(projects)")]
     if "messages_json" not in columns:
@@ -255,13 +272,24 @@ def content_revision_from_project(project):
 
 
 def mark_deleted(project_id):
-    """Tombstone a project so in-flight workers cannot resurrect it."""
+    """Tombstone a project so in-flight workers cannot resurrect it.
+
+    Persisted in deleted_projects (same contract as pg_store's deleted_at):
+    a restart must not clear the tombstone while rows/files still exist.
+    """
     pg = _pg()
     if pg is not None:
         pg.mark_deleted(project_id)
         return
+    pid = str(project_id)
     with _LOCK:
-        _DELETED.add(str(project_id))
+        db = connect()
+        db.execute(
+            "INSERT OR IGNORE INTO deleted_projects (id, deleted_at) VALUES (?, ?)",
+            (pid, datetime.now(timezone.utc).isoformat()),
+        )
+        db.commit()
+        _DELETED.add(pid)
 
 
 def clear_deleted(project_id):
@@ -270,16 +298,33 @@ def clear_deleted(project_id):
     if pg is not None:
         pg.clear_deleted(project_id)
         return
+    pid = str(project_id)
     with _LOCK:
-        _DELETED.discard(str(project_id))
+        db = connect()
+        db.execute("DELETE FROM deleted_projects WHERE id = ?", (pid,))
+        db.commit()
+        _DELETED.discard(pid)
 
 
 def is_deleted(project_id):
     pg = _pg()
     if pg is not None:
         return pg.is_deleted(project_id)
+    pid = str(project_id)
+    if not pid:
+        return False
     with _LOCK:
-        return str(project_id) in _DELETED
+        if pid in _DELETED:
+            return True
+        # Read-only path (hot write guards call this): never force a connect.
+        # The cache is loaded from the table on connect; the SELECT also sees
+        # tombstones another connection committed after this one opened.
+        if _CONN is None:
+            return False
+        row = _CONN.execute(
+            "SELECT 1 FROM deleted_projects WHERE id = ?", (pid,)
+        ).fetchone()
+        return row is not None
 
 
 def write_project(project, conn=None, user_id=None):
@@ -302,7 +347,10 @@ def write_project(project, conn=None, user_id=None):
     # with mark_deleted/DELETE, so a winding-down worker cannot resurrect the
     # row or the folder between the check and the write.
     with _LOCK:
-        if str(project["id"]) in _DELETED:
+        tombstoned = str(project["id"]) in _DELETED or db.execute(
+            "SELECT 1 FROM deleted_projects WHERE id = ?", (project["id"],)
+        ).fetchone()
+        if tombstoned:
             return project
         folder = project_dir(project["id"])
         folder.mkdir(parents=True, exist_ok=True)

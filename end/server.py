@@ -77,15 +77,19 @@ from end.render_loop import (
     release_asset_for_generation,
     render_stopped,
     request_stop,
+    rpc_in_flight,
+    track_project_rpc,
     reset_current_step,
     resume_paused,
     run_local_pipeline,
     save_run_state,
     should_resume_project,
     thread_alive,
+    thread_is_current,
     unregister_thread,
     forget_project,
     wait_render_exit,
+    wait_rpc_exit,
 )
 from end.intake import (
     MAX_MATERIALS,
@@ -2543,6 +2547,11 @@ def _execute_render(project_id, project=None, video_submit_mode="generate"):
 
 
 def start_render_thread(project_id, replace=False, video_submit_mode="generate"):
+    from end.db import is_deleted
+
+    if is_deleted(project_id):
+        # Deleted project: a new worker must not resurrect it (AL-4).
+        return False
     mode = video_submit_mode
 
     def target():
@@ -2553,9 +2562,28 @@ def start_render_thread(project_id, replace=False, video_submit_mode="generate")
         finally:
             unregister_thread(project_id)
 
-    with project_lock(project_id):
-        if thread_alive(project_id) and not replace:
+    # The handoff owner may replace its own registration (rerun continues
+    # into a fresh render, see end/rerun.py _worker_busy). Never stop-and-wait
+    # on the calling thread itself: it would deadlock and then kill the owner.
+    self_handoff = replace and thread_is_current(project_id)
+    if replace and thread_alive(project_id) and not self_handoff:
+        # Stop the old worker and wait for it to exit BEFORE overwriting the
+        # registration: an overwritten thread keeps rendering untracked and
+        # can resurrect a deleted project (AL-4). Wait outside project_lock —
+        # the winding-down worker may still need it (remember/note_local_image).
+        request_stop(project_id)
+        if not wait_render_exit(project_id, timeout=10.0):
             return False
+    with project_lock(project_id):
+        if is_deleted(project_id):
+            return False
+        alive = thread_alive(project_id)
+        if alive and not (replace and thread_is_current(project_id)):
+            return False
+        if replace and not alive:
+            # The old worker exited on our stop signal; the fresh render must
+            # not inherit it. The persistent tombstone still guards writes.
+            clear_stop(project_id)
         thread = threading.Thread(target=target, daemon=True)
         register_thread(project_id, thread)
         thread.start()
@@ -2707,8 +2735,10 @@ def save_project_content(project_id, body):
     if not isinstance(body, dict):
         raise ValueError("内容格式不对")
     with project_lock(project_id):
+        from end.db import is_deleted
+
         project = read_project(project_id)
-        if project is None:
+        if project is None or is_deleted(project_id):
             raise KeyError("没有这个项目")
         spec = apply_saved_content(load_spec(project_id) or {}, body)
         folder = project_dir(project_id)
@@ -2845,6 +2875,12 @@ def _asset_id_ok(asset_id):
 
 
 def _reject_busy_replace(project_id, asset_id):
+    from end.db import is_deleted
+
+    if is_deleted(project_id):
+        # Re-checked after the long read_upload too: a delete that landed
+        # mid-upload must abort the write-back instead of recreating files.
+        raise KeyError("没有这个项目")
     project = read_project(project_id)
     if project is None:
         raise KeyError("没有这个项目")
@@ -3288,8 +3324,14 @@ def decode_image_b64(value):
 
 
 def _request_project(params):
+    from end.db import is_deleted
+
     project_id = str((params or {}).get("id") or "")
     if not valid_id(project_id):
+        raise RpcError(404, "没有这个项目")
+    if is_deleted(project_id):
+        # Tombstoned (delete confirmed or inside its retry window): same 404
+        # as PG's deleted_at read filter, so no RPC keeps working on it.
         raise RpcError(404, "没有这个项目")
     project = read_project(project_id)
     if project is None:
@@ -3512,11 +3554,23 @@ def rpc_delete_project(params):
     # keep the tombstone and ask the caller to retry shortly.
     exited = wait_render_exit(project_id, timeout=10.0)
     queued = agent_queue().state_for(project_id).get("worker_state")
-    if not exited or queued:
+    # In-flight mutating RPCs (e.g. a reference upload's long read_upload) must
+    # drain before rmtree; they re-check the tombstone and abort (AL-4).
+    rpcs_drained = wait_rpc_exit(project_id, timeout=10.0)
+    if not exited or queued or not rpcs_drained:
         raise RpcError(409, "项目正在停止出片，请稍后重试删除")
-    if not delete_project(project_id):
-        raise RpcError(404, "没有这个项目")
-    forget_project(project_id)
+    with project_lock(project_id):
+        # Re-check under the lock: an RPC/worker that slipped in after the
+        # drain must force a retry, never a rmtree under a live writer.
+        if (
+            thread_alive(project_id)
+            or rpc_in_flight(project_id)
+            or agent_queue().state_for(project_id).get("worker_state")
+        ):
+            raise RpcError(409, "项目正在停止出片，请稍后重试删除")
+        if not delete_project(project_id):
+            raise RpcError(404, "没有这个项目")
+        forget_project(project_id)
     return {"ok": True, "id": project_id}
 
 
@@ -4177,6 +4231,22 @@ def rpc_call(method, params):
                 _check_owner(project_id, user)
     if method == "config.get":
         return rpc_config(params)
+    if method.startswith("projects."):
+        # AL-4: count every in-flight id-based project RPC so projects.delete
+        # can wait for long uploads (read_upload) before removing files.
+        # create mints a fresh id; delete is the drainer itself — neither tracks.
+        project_id = str((params or {}).get("id") or "")
+        tracked = (
+            project_id
+            if valid_id(project_id) and method not in ("projects.create", "projects.delete")
+            else ""
+        )
+        with track_project_rpc(tracked):
+            return _dispatch_project_method(method, params)
+    raise RpcError(-32601, "没有这个接口")
+
+
+def _dispatch_project_method(method, params):
     if method == "projects.list":
         return rpc_list_projects(params)
     if method == "projects.get":

@@ -340,8 +340,15 @@ def complete_node(role, messages, model=None, trace_prompts="", *, return_meta=F
     return payload
 
 
-def ask_text(messages, model=None, timeout=45, max_output_tokens=400):
-    """One short sync completion. Used by asset patch classification."""
+def ask_text(messages, model=None, timeout=45, max_output_tokens=400, *, return_meta=False):
+    """One short sync completion. Used by asset patch classification.
+
+    The default return is the stripped text body. ``return_meta=True``
+    returns ``{"text": ...}`` plus whatever stop metadata the backend
+    included (``finish_reason``/``incomplete_reason`` and the other
+    ``_COMPLETION_META`` keys), so callers can judge truncation. A backend
+    that sends no metadata yields only the text key.
+    """
     result = call(
         "text.ask",
         {
@@ -353,8 +360,16 @@ def ask_text(messages, model=None, timeout=45, max_output_tokens=400):
         timeout=max(float(timeout or 45) + 5, 20),
     )
     if isinstance(result, dict):
-        return str(result.get("text") or "").strip()
-    return str(result or "").strip()
+        text = str(result.get("text") or "").strip()
+        if not return_meta:
+            return text
+        payload = {"text": text}
+        for key in _COMPLETION_META:
+            if key in result:
+                payload[key] = result[key]
+        return payload
+    text = str(result or "").strip()
+    return {"text": text} if return_meta else text
 
 
 def read_upload(image_path, trace_prompts=None, on_status=None):

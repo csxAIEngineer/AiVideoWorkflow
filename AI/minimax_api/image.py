@@ -16,7 +16,7 @@ import uuid
 import urllib.error
 import urllib.request
 
-from AI.qwen_api.client import load_dotenv
+from AI.qwen_api.client import load_dotenv, retry_download
 
 DEFAULT_BASE_URL = "https://api.minimax.cn/v1"
 IMAGE_MODEL = "MiniMax-H3-Image"
@@ -190,14 +190,18 @@ class MiniMaxImageClient(object):
             raise MiniMaxImageError("没有可下载的图片地址")
         target = _destination(dest)
         request = urllib.request.Request(str(url), method="GET")
-        try:
+
+        def fetch():
             response = self._opener(request, timeout=timeout)
             try:
-                payload = response.read()
+                return response.read()
             finally:
                 close = getattr(response, "close", None)
                 if close:
                     close()
+
+        try:
+            payload = retry_download(fetch)
         except urllib.error.HTTPError as error:
             detail = error.read().decode("utf-8", errors="replace")
             raise MiniMaxImageError("下载图片失败 %s：%s" % (error.code, detail[:500]), error.code, detail)

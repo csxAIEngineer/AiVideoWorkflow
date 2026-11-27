@@ -3,6 +3,11 @@
 import json
 from pathlib import Path
 
+from json_object import (
+    decode_was_cut as _decode_was_cut,
+    escape_controls_in_strings as _escape_controls_in_strings,
+    quote_closes_string as _quote_closes_string,
+)
 from AI.skills.registry import (
     brief_lead,
     build_system_prompt,
@@ -274,64 +279,8 @@ def _strip_fence(text):
     return "\n".join(lines).strip()
 
 
-def _quote_closes_string(text, index):
-    """A quote ends the string when the next token is a JSON delimiter."""
-    cursor = index + 1
-    size = len(text)
-    while cursor < size and text[cursor] in " \t\r\n":
-        cursor += 1
-    return cursor >= size or text[cursor] in ",}]:"
-
-
-def _escape_controls_in_strings(text):
-    """Escape raw quotes and newlines that appear inside JSON strings."""
-    text = str(text or "")
-    pieces = []
-    in_string = False
-    escaped = False
-    for index, char in enumerate(text):
-        if not in_string:
-            pieces.append(char)
-            if char == '"':
-                in_string = True
-            continue
-        if escaped:
-            pieces.append(char)
-            escaped = False
-            continue
-        if char == "\\":
-            pieces.append(char)
-            escaped = True
-            continue
-        if char == '"':
-            if _quote_closes_string(text, index):
-                pieces.append(char)
-                in_string = False
-            else:
-                pieces.append('\\"')
-            continue
-        if char == "\n":
-            pieces.append("\\n")
-            continue
-        if char == "\r":
-            pieces.append("\\r")
-            continue
-        pieces.append(char)
-    return "".join(pieces)
-
-
 def _starts_object(text, start):
     return text[start + 1 :].lstrip().startswith('"')
-
-
-def _decode_was_cut(error, blob):
-    """A cut-off object is incomplete. A trailing comma or an extra brace is not."""
-    message = str(getattr(error, "msg", "") or "")
-    position = int(getattr(error, "pos", 0) or 0)
-    at_end = position >= max(0, len(blob) - 1)
-    if "Unterminated string" in message:
-        return True
-    return message.startswith("Expecting value") and at_end
 
 
 def _loads_json_text(blob):

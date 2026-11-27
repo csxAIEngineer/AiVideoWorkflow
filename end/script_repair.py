@@ -713,8 +713,11 @@ def default_complete(model):
     """Production transport. Tests pass their own complete and do not call this."""
 
     def complete(node, messages):
-        from end.ai_client import ask_text
+        from end.ai_client import complete_node
 
-        return ask_text(messages, model=model or None, timeout=90, max_output_tokens=2500)
+        # SF-03: a full-script revise needs the generator budget (16000 tokens),
+        # not the 2500-token short-ask cap that silently truncated candidates.
+        # Same transport as the opinion path; this runs in a background task.
+        return complete_node("generator", messages, model=model or None)
 
     return complete

@@ -290,6 +290,34 @@ class OpinionRpcTest(unittest.TestCase):
         self.assertEqual(caught.exception.data["reason"], "budget_exhausted")
         self.assertEqual(len(self.model_calls), 2)
 
+    def test_truncated_candidate_fails_and_a_new_key_can_retry(self):
+        """SF-03: a length-cut reply is a failure, not a ready candidate."""
+        folder = self._project()
+        token = self._get()["base_token"]
+        truncated_calls = []
+
+        def truncated(messages):
+            truncated_calls.append(messages)
+            return {"text": "她离开小镇去看海。", "finish_reason": "length"}
+
+        set_opinion_model(truncated)
+        self._opinion(token, "trunc-1")
+        self.assertTrue(agent_queue().wait_until_idle(5))
+        view = self._get()
+        self.assertEqual(view["opinion_state"], "failed")
+        self.assertIn("截断", view["opinion_error"])
+        self.assertEqual(view["opinion_candidate_text"], "")
+        self.assertTrue(view["opinion_model_retryable"])
+        self.assertEqual(view["opinion_model_remaining"], 1)
+        self.assertEqual(official_script(folder), _SCRIPT)
+        set_opinion_model(self._model)
+        self._opinion(token, "trunc-2")
+        self.assertTrue(agent_queue().wait_until_idle(5))
+        ready = self._get()
+        self.assertEqual(ready["opinion_state"], "ready")
+        self.assertEqual(ready["opinion_candidate_text"], "她离开小镇去看海。")
+        self.assertEqual(len(truncated_calls), 1)
+
     def test_later_repair_review_receives_the_confirmed_intent(self):
         folder = self._project()
         from end.script_opinion import attach_confirmed_intent

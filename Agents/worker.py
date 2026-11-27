@@ -5,8 +5,6 @@ A failed machine check returns to generate while attempts remain. Warnings do
 not fail the gate. A ``needs_human`` report stops without another generate.
 """
 
-import json
-
 from langgraph.graph import END, START, StateGraph
 
 from Agents.text import complete_text, resolved_model
@@ -238,29 +236,15 @@ def revision_brief(stage, task_line, draft, critic_report, machine_report):
 
 
 def extract_json_object(raw):
-    text = strip_fence(raw)
-    start = text.find("{")
-    if start < 0:
-        return None
-    try:
-        data, _end = json.JSONDecoder().raw_decode(text[start:])
-    except json.JSONDecodeError:
-        return None
-    if isinstance(data, dict):
-        return data
-    return None
+    from json_object import parse_json_object
+
+    return parse_json_object(raw)
 
 
 def strip_fence(raw):
-    cleaned = str(raw or "").strip()
-    if not cleaned.startswith("```"):
-        return cleaned
-    lines = cleaned.splitlines()
-    if lines and lines[0].startswith("```"):
-        lines = lines[1:]
-    if lines and lines[-1].strip().startswith("```"):
-        lines = lines[:-1]
-    return "\n".join(lines).strip()
+    from json_object import strip_fence as _strip_fence
+
+    return _strip_fence(raw)
 
 
 def resolve_skill_pack(skill_pack, *, template=None, context="", stage="P4"):

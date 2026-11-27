@@ -283,7 +283,13 @@ class EndUsesWorkerReportTest(unittest.TestCase):
         return self.response
 
     def _run(self, script):
+        # SF-02: the specialist partial that lands in 05-正式剧本.md before the
+        # worker review is NOT the director-merged draft End stores afterwards.
+        specialist = script + "（专员稿，未合并）"
+
         def writer(brief, skill_pack="", debug_dir=None, model=None, template=None, trace_prompts=None):
+            if "只填骨架里你领到的填写槽" in brief:
+                return {"title": "题", "script": specialist, "internal": "圆桌"}
             return {"title": "题", "script": script, "internal": "圆桌"}
 
         def boom(*args, **kwargs):
@@ -316,6 +322,31 @@ class EndUsesWorkerReportTest(unittest.TestCase):
         self.assertIn("语义审查已通过", outcome["message"]["content"])
         self.assertEqual((self.folder / "_内部_" / "剧本.md").read_text(encoding="utf-8").strip(), script)
         self.assertEqual(load_reviews(self.folder)["script"]["status"], "passed")
+
+    def test_specialist_partial_differs_from_merged_draft_and_prepared_is_trusted(self):
+        """SF-02 regression: 05 is overwritten after the worker hashed it.
+
+        The prepared report must still be accepted (no second model call),
+        its worker-snapshot context_hash kept, and the stored base hash must
+        be the current story-context basis so confirm still works.
+        """
+        from end.script_review import confirm_script, content_hash, story_context
+
+        script = "甲在车站等车。她想离开这座城。"
+        outcome = self._run(script)
+        self.assertEqual(len(self.calls), 1)
+        chain = self.folder / "_内部_" / "剧本链"
+        merged = (chain / "05-正式剧本.md").read_text(encoding="utf-8").strip()
+        self.assertEqual(merged, script)
+        self.assertIn("专员稿，未合并", (chain / "05-台词.md").read_text(encoding="utf-8"))
+        row = load_reviews(self.folder)["script"]
+        base = content_hash(story_context(self.folder, "用户原文：雨夜等车"))
+        self.assertNotEqual(row["context_hash"], base)
+        self.assertEqual(row["base_context_hash"], base)
+        self.assertEqual(row["script_hash"], content_hash(script))
+        self.assertEqual(outcome["progress"]["pipeline"]["semantic_status"], "passed")
+        ok, reason = confirm_script(self.folder, brief="用户原文：雨夜等车")
+        self.assertTrue(ok, reason)
 
     def test_suspects_stay_on_the_worker_report(self):
         script = "甲看着雨。"

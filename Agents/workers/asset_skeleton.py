@@ -3,6 +3,12 @@
 import re
 
 from Agents.workers.script_skeleton import parse_script_scenes
+from locks import (
+    SCENE_LOCK_PHRASES,
+    SCENE_LOCK_SENTENCES,
+    infer_scene_lock_mode,
+    normalize_scene_lock_mode,
+)
 
 _CAST_LINE = re.compile(r"^出场\s*[:：]\s*(.*)$")
 _PROP_LINE = re.compile(r"^道具\s*[:：]\s*(.*)$")
@@ -64,7 +70,13 @@ def asset_skeleton(state):
     state = state or {}
     script = str(state.get("script") or state.get("source") or "").strip()
     assets = extract_asset_catalog(script)
-    return {"assets": assets, "script": script}
+    return {
+        "assets": assets,
+        "script": script,
+        "scene_lock_mode": normalize_scene_lock_mode(
+            (state.get("locks") or {}).get("scene_lock_mode")
+        ),
+    }
 
 
 def format_asset_skeleton(skeleton):
@@ -82,10 +94,11 @@ def format_asset_skeleton(skeleton):
         "主体编号和图号全局唯一，不要按单元或场次重新编号。",
         "标题、种类、格位、场景名称和参考场景锁定模式是只读锁定项。",
     ]
+    mode = normalize_scene_lock_mode(skeleton.get("scene_lock_mode"))
     for item in assets:
         lines.append("")
         lines.append(_locked_heading(item))
-        lines.extend(_locked_lines(item))
+        lines.extend(_locked_lines(item, mode))
         for slot in item.get("slots") or []:
             lines.append("%s：【填写】" % slot)
     return "\n".join(lines).strip() + "\n"
@@ -183,14 +196,22 @@ def _locked_heading(item):
     return "#### %s · %s（%s）" % (item["id"], item["title"], suffix)
 
 
-def _locked_lines(item):
+def _locked_lines(item, mode="", add_lock=True):
+    """Program-owned lines. The A3 lock sentence comes from the single slot.
+
+    AL-3: mode A/B is the structured scene_lock_mode choice. An unselected slot
+    falls back to the historical 模式A sentence (old locks.json compatibility);
+    it never overrides a selected B.
+    """
     lines = ["种类：%s" % item["kind"], "格位：%s" % item["grid"]]
     if item["kind"] in _SCENE_KINDS:
         lines.append("场景名称：%s（资产图编号：%s）" % (item["title"], item["id"]))
         lines.append("整板固定 16:9。")
     if item["kind"] == "九宫格":
         lines.append("全图共 9 格，不多不少。")
-        lines.append("【参考场景锁定模式】仅允许摄影机移动。")
+        if add_lock:
+            mode = normalize_scene_lock_mode(mode) or "A"
+            lines.append("【参考场景锁定模式】%s" % SCENE_LOCK_SENTENCES[mode])
     return lines
 
 
@@ -245,6 +266,7 @@ def restore_asset_locks(text, skeleton):
     in which case the fill travels with the subject.
     """
     assets = list((skeleton or {}).get("assets") or [])
+    locked_mode = normalize_scene_lock_mode((skeleton or {}).get("scene_lock_mode"))
     pieces = _asset_pieces(text)
     by_id = {asset_id: body for asset_id, body in pieces}
     identities = []
@@ -272,7 +294,7 @@ def restore_asset_locks(text, skeleton):
                 if other_id != asset_id and _same_subject(other_title, other_kind, item["title"], item["kind"]):
                     body = other_body
                     break
-        blocks.append(_restore_block(item, body))
+        blocks.append(_restore_block(item, body, locked_mode))
     for asset_id, body in pieces:
         if asset_id in seen:
             continue
@@ -292,9 +314,18 @@ def asset_skeleton_failures(text, skeleton):
     expected = [item["id"] for item in assets]
     written = [asset_id for asset_id, _body in _asset_pieces(text)]
     by_id = {item["id"]: item for item in assets}
+    locked_mode = normalize_scene_lock_mode(skeleton.get("scene_lock_mode"))
     for asset_id, body in _asset_pieces(text):
         item = by_id.get(asset_id)
         heading = body.splitlines()[0] if body else ""
+        # AL-3: with a selected mode, check the structured slot's own phrase,
+        # not "either mode sentence appears somewhere".
+        if item and item.get("kind") == "九宫格" and locked_mode:
+            if SCENE_LOCK_PHRASES[locked_mode] not in str(body or ""):
+                errors.append(
+                    "参考场景锁定模式与锁定不一致：%s 应为模式%s档（%s）"
+                    % (asset_id, locked_mode, SCENE_LOCK_PHRASES[locked_mode])
+                )
         if item:
             locked = _locked_heading(item)
             if _ASSET_HEAD.match(heading.strip()):
@@ -382,20 +413,39 @@ def _asset_pieces(text):
     return found
 
 
-def _restore_block(item, body):
+def _restore_block(item, body, mode=""):
     heading = _locked_heading(item)
     lines = str(body or "").splitlines()
     if lines and _ASSET_HEAD.match(lines[0].strip()):
         lines = lines[1:]
     drop_fill = bool(_scene_name_mismatch("\n".join(lines), item))
+    # AL-3: the structured slot wins. Without a choice, infer from this block's
+    # own text so a written 模式B is never silently rewritten to 模式A. When the
+    # block itself is ambiguous (both modes), keep its written lock line as-is.
+    keep_own_lock = False
+    if item.get("kind") == "九宫格":
+        block_mode = normalize_scene_lock_mode(mode) or infer_scene_lock_mode("\n".join(lines))
+        if block_mode:
+            mode = block_mode
+        elif any(line.strip().startswith("【参考场景锁定模式】") for line in lines):
+            keep_own_lock = True
     body_lines = []
     for line in lines:
+        if keep_own_lock and line.strip().startswith("【参考场景锁定模式】"):
+            body_lines.append(line)
+            continue
         if _is_identifier_line(line):
             continue
         body_lines.append(line)
-    has_fill = any(line.strip() for line in body_lines)
-    prefix = _locked_lines(item)
-    if drop_fill or not has_fill:
+    has_fill = any(
+        line.strip() and not line.strip().startswith("【参考场景锁定模式】")
+        for line in body_lines
+    )
+    reset = drop_fill or not has_fill
+    # A reset drops the body (including a kept ambiguous lock line), so the
+    # program-owned lock line must come back.
+    prefix = _locked_lines(item, mode, add_lock=not keep_own_lock or reset)
+    if reset:
         for slot in item.get("slots") or []:
             prefix.append("%s：【填写】" % slot)
         return "\n".join([heading] + prefix).strip()

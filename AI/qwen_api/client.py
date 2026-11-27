@@ -2,9 +2,37 @@
 
 import json
 import os
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+
+DOWNLOAD_ATTEMPTS = 3
+DOWNLOAD_BACKOFF_SECONDS = (0.5, 1.5)
+
+
+def is_transient_download_error(error):
+    """Network-level failures of an idempotent GET. HTTP status errors are not retried."""
+    if isinstance(error, urllib.error.HTTPError):
+        return False
+    return isinstance(error, (urllib.error.URLError, TimeoutError, ConnectionError, OSError))
+
+
+def retry_download(fetch, sleep=None):
+    """Bounded retries with backoff for idempotent downloads only.
+
+    Generation POSTs must never use this: they are not idempotent and a retry
+    double-bills. Download retries stay inside this helper and do not consume
+    the render step-level retry budget.
+    """
+    wait = sleep if sleep is not None else time.sleep
+    for attempt in range(DOWNLOAD_ATTEMPTS):
+        try:
+            return fetch()
+        except Exception as error:
+            if not is_transient_download_error(error) or attempt == DOWNLOAD_ATTEMPTS - 1:
+                raise
+            wait(DOWNLOAD_BACKOFF_SECONDS[attempt])
 
 QWEN_ENVS = {
     "test": "https://maas.qianwenaiapi.com",
@@ -256,12 +284,16 @@ class QwenClient(object):
         target.parent.mkdir(parents=True, exist_ok=True)
         temporary = target.with_suffix(target.suffix + ".part")
         request = urllib.request.Request(str(url), method="GET")
-        try:
+
+        def fetch():
             response = self._open_request(request, timeout)
             try:
-                payload = response.read()
+                return response.read()
             finally:
                 self._close(response)
+
+        try:
+            payload = retry_download(fetch)
         except urllib.error.HTTPError as error:
             detail = error.read().decode("utf-8", errors="replace")
             raise QwenError("下载失败 %s：%s" % (error.code, detail[:500]), error.code, detail)
