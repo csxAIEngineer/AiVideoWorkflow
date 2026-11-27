@@ -337,34 +337,6 @@ def _coerce_asset_prompts(result):
         chosen = assets_flat
         source = "assets"
     chosen_blocks = len(_asset_pieces(chosen))
-    # #region agent log
-    try:
-        with open("/Users/shaneson/AiVideo/.cursor/debug-d078f2.log", "a", encoding="utf-8") as handle:
-            handle.write(
-                json.dumps(
-                    {
-                        "sessionId": "d078f2",
-                        "runId": "asset-fix",
-                        "hypothesisId": "A1",
-                        "location": "stage_runner.py:_coerce_asset_prompts",
-                        "message": "coerce asset prompts",
-                        "data": {
-                            "raw": _prompt_shape(raw),
-                            "field_blocks": field_blocks,
-                            "partial_blocks": partial_blocks,
-                            "assets_blocks": assets_blocks,
-                            "source": source,
-                            "chosen_blocks": chosen_blocks,
-                        },
-                        "timestamp": int(time.time() * 1000),
-                    },
-                    ensure_ascii=False,
-                )
-                + "\n"
-            )
-    except OSError:
-        pass
-    # #endregion
     if chosen_blocks and chosen != raw:
         result = dict(result)
         result["image_prompts"] = chosen if chosen.endswith("\n") else chosen + "\n"
@@ -1656,66 +1628,12 @@ def render_previs_markdown(previs, mode="M1"):
             body = "素材形态：%s\n\n%s" % (mode or "M1", body.lstrip())
         if not body.endswith("\n"):
             body += "\n"
-    # #region agent log
-    try:
-        with open("/Users/shaneson/AiVideo/.cursor/debug-d078f2.log", "a", encoding="utf-8") as handle:
-            handle.write(
-                json.dumps(
-                    {
-                        "sessionId": "d078f2",
-                        "runId": "previs-fix",
-                        "hypothesisId": "T1",
-                        "location": "stage_runner.py:render_previs_markdown",
-                        "message": "previs render",
-                        "data": {
-                            "incoming": incoming,
-                            "source": source,
-                            "chars": len(body),
-                            "segments": len(_HEADING_SEGMENT.findall(body)),
-                            "has_labels": "本段要验什么" in body and "风险提示" in body,
-                            "has_grid_decl": "故事板提示词（" in body or "故事板提示词(" in body,
-                        },
-                        "timestamp": int(time.time() * 1000),
-                    },
-                    ensure_ascii=False,
-                )
-                + "\n"
-            )
-    except OSError:
-        pass
-    # #endregion
     return body
 
 
 def coerce_previs(value, mode="M1"):
     """Write-path gate: never persist list/dict/JSON previs as str(list)."""
     rendered = render_previs_markdown(value, mode)
-    # #region agent log
-    try:
-        with open("/Users/shaneson/AiVideo/.cursor/debug-d078f2.log", "a", encoding="utf-8") as handle:
-            handle.write(
-                json.dumps(
-                    {
-                        "sessionId": "d078f2",
-                        "runId": "previs-fix",
-                        "hypothesisId": "T2",
-                        "location": "stage_runner.py:coerce_previs",
-                        "message": "previs coerce at write",
-                        "data": {
-                            "incoming": type(value).__name__,
-                            "out_chars": len(rendered),
-                            "is_markdown": "本段要验什么" in rendered,
-                            "was_structured": _previs_payload(value) is not None,
-                        },
-                        "timestamp": int(time.time() * 1000),
-                    },
-                    ensure_ascii=False,
-                )
-                + "\n"
-            )
-    except OSError:
-        pass
-    # #endregion
     return rendered
 
 
@@ -2024,47 +1942,6 @@ _LEADING_SHOT_CLOCK = re.compile(
 )
 _UNIT_HEAD_LINE = UNIT_HEAD_LINE
 _DURATION_LINE = re.compile(r"(?m)^(?:duration|duration_seconds)\s*[:=]")
-
-
-def _debug_feed_clocks(message, data):
-    # region agent log
-    try:
-        with open("/Users/shaneson/AiVideo/.cursor/debug-d078f2.log", "a", encoding="utf-8") as handle:
-            handle.write(json.dumps({
-                "sessionId": "d078f2",
-                "runId": "feed-overlap",
-                "hypothesisId": "A,B,C,E",
-                "location": "stage_runner.py:normalize_h3_shot_cuts",
-                "message": message,
-                "data": data,
-                "timestamp": int(time.time() * 1000),
-            }, ensure_ascii=False) + "\n")
-    except OSError:
-        pass
-    # endregion
-
-
-def _feed_cut_snapshot(text):
-    heads = list(_UNIT_HEAD_LINE.finditer(str(text or "")))
-    spans = []
-    if not heads:
-        spans = [str(text or "")]
-    else:
-        for index, match in enumerate(heads):
-            end = heads[index + 1].start() if index + 1 < len(heads) else len(text)
-            spans.append(text[match.start():end])
-    units = []
-    for index, block in enumerate(spans, 1):
-        cuts = []
-        for match in _SHOT_CLOCK.finditer(block):
-            seconds = int(match.group(2)) * 60 + int(match.group(3)) + int(match.group(4)) / 1000
-            cuts.append([int(match.group(1)), seconds])
-        units.append({
-            "n": index,
-            "shot1": bool(_SHOT1_CLOCK.search(block)),
-            "cuts": cuts[:12],
-        })
-    return {"units": len(units), "clocks": units}
 
 
 def _format_clock(seconds):
@@ -2528,43 +2405,7 @@ def normalize_h3_shot_cuts(text):
     raw = str(text or "")
     if "[Shot" not in raw:
         return raw
-    # region agent log
-    try:
-        _lead = len(re.findall(r"(?m)^[ \t]*(?:At|在)\s+\d{1,2}:\d{2}\.\d{3}\s+\[Shot\s+\d+\]", raw))
-        _trail = len(_SHOT_CLOCK.findall(raw))
-        _shot1_lead = len(re.findall(r"(?m)^[ \t]*(?:At|在)\s+\d{1,2}:\d{2}\.\d{3}\s+\[Shot\s*1\]", raw))
-        with open("/Users/shaneson/AiVideo/.cursor/debug-d078f2.log", "a", encoding="utf-8") as _handle:
-            _handle.write(json.dumps({
-                "sessionId": "d078f2",
-                "runId": "lead-clock",
-                "hypothesisId": "A,B,C",
-                "location": "stage_runner.py:normalize_h3_shot_cuts:entry",
-                "message": "clock order before normalize",
-                "data": {"leading_at": _lead, "trailing_at": _trail, "shot1_leading": _shot1_lead},
-                "timestamp": int(time.time() * 1000),
-            }, ensure_ascii=False) + "\n")
-    except OSError:
-        pass
-    # endregion
     raw = _flip_leading_shot_clocks(raw)
-    # region agent log
-    try:
-        _lead_after = len(re.findall(r"(?m)^[ \t]*(?:At|在)\s+\d{1,2}:\d{2}\.\d{3}\s+\[Shot\s+\d+\]", raw))
-        _trail_after = len(_SHOT_CLOCK.findall(raw))
-        with open("/Users/shaneson/AiVideo/.cursor/debug-d078f2.log", "a", encoding="utf-8") as _handle:
-            _handle.write(json.dumps({
-                "sessionId": "d078f2",
-                "runId": "post-fix",
-                "hypothesisId": "A,B",
-                "location": "stage_runner.py:normalize_h3_shot_cuts:flipped",
-                "message": "clock order after flip",
-                "data": {"leading_at": _lead_after, "trailing_at": _trail_after},
-                "timestamp": int(time.time() * 1000),
-            }, ensure_ascii=False) + "\n")
-    except OSError:
-        pass
-    # endregion
-    before = _feed_cut_snapshot(raw)
     if _SHOT_RANGE.search(raw):
         heads = list(_UNIT_HEAD_LINE.finditer(raw))
         if len(heads) <= 1:
@@ -2580,7 +2421,6 @@ def normalize_h3_shot_cuts(text):
                 parts.append(_normalize_h3_shot_cuts_block(raw[match.start():end]))
             raw = "".join(parts)
     settled = _fill_missing_h3_duration(_settle_ready_units(raw))
-    _debug_feed_clocks("normalize shot clocks", {"before": before, "after": _feed_cut_snapshot(settled)})
     return settled
 
 
@@ -4692,37 +4532,6 @@ def execute(project, folder, locks, write_model, load_pack):
             result["image_prompts"] = kept
             result["assets"] = assets_from_markdown(kept, spec.get("assets"))
             if not str(kept or "").strip():
-                # #region agent log
-                try:
-                    with open(
-                        "/Users/shaneson/AiVideo/.cursor/debug-d078f2.log", "a", encoding="utf-8"
-                    ) as handle:
-                        handle.write(
-                            json.dumps(
-                                {
-                                    "sessionId": "d078f2",
-                                    "runId": "asset-fix",
-                                    "hypothesisId": "A2",
-                                    "location": "stage_runner.py:execute:asset",
-                                    "message": "asset prompts still empty",
-                                    "data": {
-                                        "result_keys": sorted(str(k) for k in (result or {}))[:20],
-                                        "image_prompts": _prompt_shape(
-                                            (result or {}).get("image_prompts")
-                                        ),
-                                        "assets": _prompt_shape((result or {}).get("assets")),
-                                        "spec_assets": _prompt_shape(spec.get("assets")),
-                                        "previous_chars": len(previous_assets or ""),
-                                    },
-                                    "timestamp": int(time.time() * 1000),
-                                },
-                                ensure_ascii=False,
-                            )
-                            + "\n"
-                        )
-                except OSError:
-                    pass
-                # #endregion
                 raise RuntimeError(
                     "资产提示词是空的（图块可能被写成了对象而不是 #### 图N 正文）"
                 )

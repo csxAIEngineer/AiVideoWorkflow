@@ -12,14 +12,7 @@ import time
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Send
 
-from AI.qwen_api.graph import TextState, _BURST_SKILL, _burst_log, log_prompt, prompt_debug_enabled
-# #region agent log
-try:
-    with open("/Users/shaneson/AiVideo/.cursor/debug-eab7ec.log", "a", encoding="utf-8") as _agent_log:
-        _agent_log.write(json.dumps({"sessionId": "eab7ec", "runId": "post-fix", "hypothesisId": "A", "location": "suite_graph.py:15", "message": "imported burst skill", "data": {"name": getattr(_BURST_SKILL, "name", ""), "hasSet": hasattr(_BURST_SKILL, "set")}, "timestamp": int(time.time() * 1000)}, ensure_ascii=False) + "\n")
-except OSError:
-    pass
-# #endregion
+from AI.qwen_api.graph import TextState, log_prompt, prompt_debug_enabled
 from AI.script import _empty_body_error, normalize_model
 from AI.skills.registry import (
     _is_repair_context,
@@ -63,14 +56,6 @@ def run_suite(task, brief, model, model_name=None, template=None, trace_path="",
     """Run the task graph and return the merge object plus partials."""
     del template
     files = suite_files(task, brief)
-    # #region agent log
-    _burst_log(
-        "A",
-        "suite_graph.py:run_suite",
-        "suite fan size",
-        {"task": task, "kind": kind, "files": len(files), "names": list(files)},
-    )
-    # #endregion
     app = compile_suite_graph(files, task, model, kind, repair=_is_repair_context(brief))
     name = normalize_model(model_name)
     state = app.invoke(
@@ -200,19 +185,6 @@ def _skill_node(relatives, model, kind, repair):
                 {"role": "user", "content": brief},
             ]
             raw = _complete(model, messages, state.get("model"), kind, label, tokens=tokens, timeout=timeout, trace_path=state.get("trace_path") or "")
-            # #region agent log
-            _agent_debug(
-                "A",
-                "suite_graph.py:_skill_node",
-                "skill node model body",
-                {
-                    "task": state.get("task") or "",
-                    "skill": label,
-                    "rawLen": len(str(raw or "").strip()),
-                    "empty": not str(raw or "").strip(),
-                },
-            )
-            # #endregion
             raw = _retry_empty(
                 model,
                 messages,
@@ -228,23 +200,6 @@ def _skill_node(relatives, model, kind, repair):
             if any("p45-previs" in relative for relative in relatives):
                 brief = state.get("brief") or ""
                 mark = brief.rfind("每一格都要答完六问")
-                # region agent log
-                _six_log(
-                    "A",
-                    "suite_graph.py:_skill_node",
-                    "p45 specialist body",
-                    {
-                        "skill": label,
-                        "systemChars": len(system),
-                        "briefChars": len(brief),
-                        "sixFromEnd": (len(brief) - mark) if mark >= 0 else -1,
-                        "textChars": len(text),
-                        "hasPanel": ("第" in text and "格" in text),
-                        "hasSixLabel": "六问" in text,
-                        "jsonShots": "visual_content" in text or "shot_number" in text,
-                    },
-                )
-                # endregion
         except Exception:
             for relative in relatives:
                 _mark(state, relative, "失败")
@@ -339,36 +294,7 @@ def _merge_node(task, model, kind):
                 for item in state.get("partials") or []:
                     if "p45-previs" in str(item.get("skill") or ""):
                         p45 = str(item.get("text") or "")
-                # region agent log
-                _six_log(
-                    "B",
-                    "suite_graph.py:_merge_node",
-                    "storyboard merge prompt",
-                    {
-                        "systemChars": len(system),
-                        "userChars": len(user),
-                        "sixFromEnd": (len(user) - mark) if mark >= 0 else -1,
-                        "partials": len(state.get("partials") or []),
-                        "p45Chars": len(p45),
-                        "p45HasPanel": ("第" in p45 and "格" in p45),
-                        "p45JsonShots": "visual_content" in p45 or "shot_number" in p45,
-                    },
-                )
-                # endregion
             raw = _complete(model, messages, state.get("model"), kind, "merge", tokens=tokens, timeout=timeout, trace_path=state.get("trace_path") or "")
-            # #region agent log
-            _agent_debug(
-                "D",
-                "suite_graph.py:_merge_node",
-                "merge node model body",
-                {
-                    "task": task,
-                    "partials": len(state.get("partials") or []),
-                    "rawLen": len(str(raw or "").strip()),
-                    "empty": not str(raw or "").strip(),
-                },
-            )
-            # #endregion
             raw = _retry_empty(
                 model,
                 messages,
@@ -394,26 +320,6 @@ def _merge_node(task, model, kind):
         return {"output": raw}
 
     return node
-
-
-def _six_log(hypothesis, location, message, data):
-    try:
-        line = json.dumps(
-            {
-                "sessionId": "ee5fa7",
-                "runId": "pre",
-                "hypothesisId": hypothesis,
-                "location": location,
-                "message": message,
-                "data": data,
-                "timestamp": int(time.time() * 1000),
-            },
-            ensure_ascii=False,
-        )
-        with open("/Users/shaneson/AiVideo/.cursor/debug-ee5fa7.log", "a", encoding="utf-8") as handle:
-            handle.write(line + "\n")
-    except OSError:
-        pass
 
 
 def _mark(state, node_id, status):
@@ -454,13 +360,6 @@ def _pace_node(model, skill):
         slot = max(now, _NODE_START_AT)
         _NODE_START_AT = slot + _NODE_START_GAP
         wait = slot - now
-    # #region agent log
-    try:
-        with open("/Users/shaneson/AiVideo/.cursor/debug-eab7ec.log", "a", encoding="utf-8") as handle:
-            handle.write(json.dumps({"sessionId": "eab7ec", "runId": "post-fix", "hypothesisId": "A", "location": "suite_graph.py:_pace_node", "message": "node start slot", "data": {"skill": str(skill or ""), "waitMs": int(wait * 1000), "gapMs": int(_NODE_START_GAP * 1000)}, "timestamp": int(time.time() * 1000)}, ensure_ascii=False) + "\n")
-    except OSError:
-        pass
-    # #endregion
     if wait > 0:
         time.sleep(wait)
     return wait
@@ -474,61 +373,17 @@ def _complete(model, messages, model_name, kind, skill="", tokens=None, timeout=
     from AI.agent.model import LLMModel
     if not isinstance(model, LLMModel):
         log_prompt(messages, path=trace_path)
-    token = _BURST_SKILL.set(str(skill or ""))
-    try:
-        _pace_node(model, skill)
-        result = model.complete(
-            messages,
-            model_name,
-            tokens,
-            timeout,
-            kind=kind,
-        )
-    finally:
-        _BURST_SKILL.reset(token)
+    _pace_node(model, skill)
+    result = model.complete(
+        messages,
+        model_name,
+        tokens,
+        timeout,
+        kind=kind,
+    )
     content = getattr(result, "content", "") or ""
     raw = getattr(result, "raw", None) or {}
-    # #region agent log
-    _agent_debug(
-        "B",
-        "suite_graph.py:_complete",
-        "response meta",
-        {
-            "skill": skill,
-            "messageChars": sum(len(str((item or {}).get("content") or "")) for item in messages),
-            "contentLen": len(str(content).strip()),
-            "status": str(raw.get("status") or ""),
-            "incomplete": str(raw.get("incompleteReason") or ""),
-            "finish": str(raw.get("finishReason") or ""),
-            "outputTokens": raw.get("outputTokens") or 0,
-            "inputTokens": raw.get("inputTokens") or 0,
-            "reasoningTokens": raw.get("reasoningTokens") or 0,
-            "items": raw.get("items") or [],
-            "error": str(raw.get("error") or "")[:180],
-        },
-    )
-    # #endregion
     return content
-
-
-def _agent_debug(hypothesis_id, location, message, data):
-    # #region agent log
-    payload = {
-        "sessionId": "ee5fa7",
-        "runId": "node-id",
-        "hypothesisId": hypothesis_id,
-        "location": location,
-        "message": message,
-        "data": data,
-        "timestamp": int(time.time() * 1000),
-    }
-    try:
-        with _LOG_LOCK:
-            with open("/Users/shaneson/AiVideo/.cursor/debug-ee5fa7.log", "a", encoding="utf-8") as handle:
-                handle.write(json.dumps(payload, ensure_ascii=False) + "\n")
-    except OSError:
-        pass
-    # #endregion
 
 
 def _flatten_prompt_text(value):
@@ -566,19 +421,6 @@ def _node_text(raw):
     text = str(data.get("text") or data.get("reply") or "").strip()
     prompts = _flatten_prompt_text(data.get("image_prompts"))
     use_prompts = bool(prompts) and ("####" in prompts) and ("####" not in text)
-    # region agent log
-    if use_prompts or (prompts and not text):
-        _agent_debug(
-            "B",
-            "suite_graph.py:_node_text",
-            "unwrapped image_prompts",
-            {
-                "textLen": len(text),
-                "promptLen": len(prompts),
-                "usePrompts": use_prompts,
-            },
-        )
-    # endregion
     if use_prompts:
         return prompts
     if text:

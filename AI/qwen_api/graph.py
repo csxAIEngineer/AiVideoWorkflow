@@ -9,7 +9,6 @@ import logging
 import operator
 import os
 import threading
-import time
 from contextlib import contextmanager
 from typing import Annotated, Any, List, TypedDict
 
@@ -22,17 +21,7 @@ WRITE_EFFORT = "low"
 _EFFORTS = ("low", "high", "max")
 INTENT_TOOL = "submit_intent"
 _TRACE_PROMPTS = contextvars.ContextVar("aivideo_trace_prompts", default="")
-_DEBUG_LOCK = threading.Lock()
-_BURST_SKILL = contextvars.ContextVar("aivideo_burst_skill", default="")
-_BURST_LOCK = threading.Lock()
-_BURST_STATE = {"inflight": 0, "seq": 0, "last": 0.0}
-# #region agent log
-try:
-    with open("/Users/shaneson/AiVideo/.cursor/debug-eab7ec.log", "a", encoding="utf-8") as _agent_log:
-        _agent_log.write(json.dumps({"sessionId": "eab7ec", "runId": "post-fix", "hypothesisId": "A", "location": "graph.py:26", "message": "burst skill bound at import", "data": {"pid": os.getpid(), "has": "_BURST_SKILL" in globals()}, "timestamp": int(time.time() * 1000)}, ensure_ascii=False) + "\n")
-except OSError:
-    pass
-# #endregion
+
 
 SUBMIT_INTENT = {
     "type": "function",
@@ -199,45 +188,6 @@ def _response_error(response):
     return str(error or "")[:180]
 
 
-def _message_chars(messages):
-    total = 0
-    for item in messages or []:
-        content = item.get("content") if isinstance(item, dict) else ""
-        total += len(str(content or ""))
-    return total
-
-
-def _debug_response(messages, text, meta, items, error):
-    # #region agent log
-    payload = {
-        "sessionId": "ee5fa7",
-        "runId": "why-empty",
-        "hypothesisId": "C",
-        "location": "graph.py:generate",
-        "message": "response shape",
-        "data": {
-            "messageChars": _message_chars(messages),
-            "contentLen": len(str(text or "").strip()),
-            "status": meta.get("status") or "",
-            "incomplete": meta.get("incompleteReason") or "",
-            "finish": meta.get("finishReason") or "",
-            "outputTokens": meta.get("outputTokens") or 0,
-            "inputTokens": meta.get("inputTokens") or 0,
-            "reasoningTokens": meta.get("reasoningTokens") or 0,
-            "items": items,
-            "error": error,
-        },
-        "timestamp": int(__import__("time").time() * 1000),
-    }
-    try:
-        with _DEBUG_LOCK:
-            with open("/Users/shaneson/AiVideo/.cursor/debug-ee5fa7.log", "a", encoding="utf-8") as handle:
-                handle.write(json.dumps(payload, ensure_ascii=False) + "\n")
-    except OSError:
-        pass
-    # #endregion
-
-
 def output_text(response):
     if isinstance(response, dict):
         text = response.get("output_text") or ""
@@ -367,26 +317,6 @@ def _create(client, state, effort, tools=None, tool_choice=None):
         kwargs["tools"] = tools
     if tool_choice is not None:
         kwargs["tool_choice"] = tool_choice
-    # region agent log
-    try:
-        _think = {
-            "sessionId": "ee5fa7",
-            "runId": "post-fix",
-            "hypothesisId": "H-think",
-            "location": "AI/qwen_api/graph.py:_create",
-            "message": "text request flags",
-            "data": {
-                "model": kwargs.get("model"),
-                "hasReasoning": "reasoning" in kwargs,
-                "enableThinking": (kwargs.get("extra_body") or {}).get("enable_thinking"),
-            },
-            "timestamp": int(time.time() * 1000),
-        }
-        with open("/Users/shaneson/AiVideo/.cursor/debug-ee5fa7.log", "a", encoding="utf-8") as _handle:
-            _handle.write(json.dumps(_think, ensure_ascii=False) + "\n")
-    except OSError:
-        pass
-    # endregion
     return _call_with_deadline(client, kwargs, float(state.get("timeout") or 0))
 
 
@@ -398,22 +328,6 @@ def _call_with_deadline(client, kwargs, timeout):
     def abort():
         if done.wait(timeout):
             return
-        # region agent log
-        try:
-            payload = {
-                "sessionId": "ee5fa7",
-                "runId": "post-fix",
-                "hypothesisId": "H-hang",
-                "location": "AI/qwen_api/graph.py:_call_with_deadline",
-                "message": "model call missed its deadline",
-                "data": {"timeout": timeout},
-                "timestamp": int(time.time() * 1000),
-            }
-            with open("/Users/shaneson/AiVideo/.cursor/debug-ee5fa7.log", "a", encoding="utf-8") as handle:
-                handle.write(json.dumps(payload, ensure_ascii=False) + "\n")
-        except OSError:
-            pass
-        # endregion
         if http_client is None:
             return
         try:
@@ -425,109 +339,10 @@ def _call_with_deadline(client, kwargs, timeout):
     if http_client is not None and timeout > 0:
         watcher = threading.Thread(target=abort, daemon=True)
         watcher.start()
-    seq, started = _burst_enter(kwargs)
     try:
         return client.responses.create(**kwargs)
-    except Exception as error:
-        _burst_fail(seq, started, error)
-        raise
     finally:
-        _burst_leave()
         done.set()
-
-
-def _burst_log(hypothesis_id, location, message, data):
-    # #region agent log
-    payload = {
-        "sessionId": "8d7890",
-        "runId": "pre-fix",
-        "hypothesisId": hypothesis_id,
-        "location": location,
-        "message": message,
-        "data": data,
-        "timestamp": int(time.time() * 1000),
-    }
-    try:
-        with _DEBUG_LOCK:
-            with open("/Users/shaneson/AiVideo/.cursor/debug-8d7890.log", "a", encoding="utf-8") as handle:
-                handle.write(json.dumps(payload, ensure_ascii=False) + "\n")
-    except OSError:
-        pass
-    # #endregion
-
-
-def _burst_enter(kwargs):
-    # #region agent log
-    seq = 0
-    try:
-        chars = 0
-        messages = kwargs.get("input") or []
-        if isinstance(messages, list):
-            for item in messages:
-                if isinstance(item, dict):
-                    chars += len(str(item.get("content") or ""))
-        with _BURST_LOCK:
-            _BURST_STATE["seq"] += 1
-            seq = _BURST_STATE["seq"]
-            _BURST_STATE["inflight"] += 1
-            inflight = _BURST_STATE["inflight"]
-            now = time.time()
-            last = _BURST_STATE["last"]
-            delta = int((now - last) * 1000) if last else -1
-            _BURST_STATE["last"] = now
-        _burst_log(
-            "A",
-            "graph.py:_call_with_deadline",
-            "model call start",
-            {
-                "seq": seq,
-                "skill": _BURST_SKILL.get(),
-                "inflight": inflight,
-                "deltaMs": delta,
-                "model": str(kwargs.get("model") or ""),
-                "messageChars": chars,
-                "thread": threading.get_ident(),
-            },
-        )
-    except Exception:
-        pass
-    return seq, time.time()
-    # #endregion
-
-
-def _burst_fail(seq, started, error):
-    # #region agent log
-    try:
-        text = str(error)[:300]
-        status = getattr(error, "status_code", None)
-        _burst_log(
-            "B",
-            "graph.py:_call_with_deadline",
-            "model call failed",
-            {
-                "seq": seq,
-                "skill": _BURST_SKILL.get(),
-                "elapsedMs": int((time.time() - started) * 1000),
-                "status": status,
-                "burst": ("BurstRate" in text) or ("Throttling" in text),
-                "rate429": status == 429 or "429" in text,
-                "errorType": type(error).__name__,
-                "error": text,
-            },
-        )
-    except Exception:
-        pass
-    # #endregion
-
-
-def _burst_leave():
-    # #region agent log
-    try:
-        with _BURST_LOCK:
-            _BURST_STATE["inflight"] = max(0, _BURST_STATE["inflight"] - 1)
-    except Exception:
-        pass
-    # #endregion
 
 
 def compile_text_graph(client):
@@ -538,9 +353,6 @@ def compile_text_graph(client):
         meta = _response_meta(response)
         items = _response_items(response)
         error = _response_error(response)
-        # #region agent log
-        _debug_response(state.get("messages") or [], text, meta, items, error)
-        # #endregion
         return {
             "output": text,
             "incomplete_reason": meta.get("incompleteReason") or "",

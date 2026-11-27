@@ -862,14 +862,6 @@ def _put_cos_once(domain, bucket, key, payload, content_type):
     request.add_header("Content-MD5", digest)
     request.add_header("Date", email.utils.formatdate(usegmt=True))
     parsed = urllib.parse.urlparse(target)
-    # #region agent log
-    try:
-        _line = json.dumps({"sessionId": "77976e", "runId": "pre-fix", "hypothesisId": "A", "location": "end/image_store/store.py:_put_cos", "message": "cos put start", "data": {"scheme": parsed.scheme, "host": parsed.hostname, "port": parsed.port, "bucket": bucket, "bytes": len(payload or b""), "content_type": content_type, "signed": bool(request.has_header("Authorization")), "python": ".".join(map(str, __import__("sys").version_info[:3]))}, "timestamp": int(time.time() * 1000)}, ensure_ascii=False)
-        with open("/Users/shaneson/AiVideo/.cursor/debug-77976e.log", "a", encoding="utf-8") as _handle:
-            _handle.write(_line + "\n")
-    except Exception:
-        pass
-    # #endregion
     status = None
     body = ""
     started = time.monotonic()
@@ -892,40 +884,6 @@ def _put_cos_once(domain, bucket, key, payload, content_type):
         error_errno = getattr(reason, "errno", None) or getattr(error, "errno", None)
         status = None
         body = str(error)[:180]
-    # #region agent log
-    try:
-        _line = json.dumps({"sessionId": "77976e", "runId": "pre-fix", "hypothesisId": "B", "location": "end/image_store/store.py:_put_cos", "message": "cos put result", "data": {"error_kind": error_kind, "errno": error_errno, "status": status, "elapsed_ms": int((time.monotonic() - started) * 1000), "body": body[:180]}, "timestamp": int(time.time() * 1000)}, ensure_ascii=False)
-        with open("/Users/shaneson/AiVideo/.cursor/debug-77976e.log", "a", encoding="utf-8") as _handle:
-            _handle.write(_line + "\n")
-    except Exception:
-        pass
-    # #endregion
-    # #region agent log
-    try:
-        line = json.dumps(
-            {
-                "sessionId": "caf74c",
-                "hypothesisId": "A",
-                "location": "image_store/store.py:_put_cos",
-                "message": "cos put",
-                "data": {
-                    "bucket": bucket,
-                    "host": domain,
-                    "key": key,
-                    "status": status,
-                    "bytes": len(payload),
-                    "content_type": content_type,
-                    "body": body[:180],
-                },
-                "timestamp": int(time.time() * 1000),
-            },
-            ensure_ascii=False,
-        )
-        with open("/Users/shaneson/AiVideo/.cursor/debug-caf74c.log", "a", encoding="utf-8") as handle:
-            handle.write(line + "\n")
-    except Exception:
-        pass
-    # #endregion
     if status is None or status >= 300:
         raise ImageStoreError("COS 上传失败：HTTP %s %s" % (status, body[:180]))
     return target

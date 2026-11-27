@@ -282,30 +282,6 @@ def assemble_steps(spec, locks=None):
                 source["index"] = template_index
             sources.append(source)
             feed_duration = _duration_from_feed(unit, locks=locks)
-            # region agent log
-            try:
-                import json as _json
-                import time as _time
-                with open("/Users/shaneson/AiVideo/.cursor/debug-d078f2.log", "a", encoding="utf-8") as _handle:
-                    _handle.write(_json.dumps({
-                        "sessionId": "d078f2",
-                        "runId": "post-fix",
-                        "hypothesisId": "A,B,C,D",
-                        "location": "workflow_from_spec.py:collect_steps",
-                        "message": "shot duration choice",
-                        "data": {
-                            "index": index + 1,
-                            "feed_duration": feed_duration,
-                            "template_duration": (template or {}).get("duration"),
-                            "has_duration_line": bool(re.search(r"(?m)^duration\s*:", str(unit or ""))),
-                            "duration_lines": re.findall(r"(?m)^duration\s*:.*$", str(unit or ""))[:3],
-                            "unit_head": (str(unit or "").splitlines() or [""])[0][:80],
-                        },
-                        "timestamp": int(_time.time() * 1000),
-                    }, ensure_ascii=False) + "\n")
-            except OSError:
-                pass
-            # endregion
             rebuilt.append(
                 {
                     "id": _safe_id(

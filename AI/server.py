@@ -78,48 +78,8 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(data)
         except (BrokenPipeError, ConnectionResetError) as error:
-            # region agent log
-            try:
-                elapsed = int((time.time() - started) * 1000) if started else None
-                payload = {
-                    "sessionId": "ee5fa7",
-                    "runId": "post-fix",
-                    "hypothesisId": "H-pipe",
-                    "location": "AI/server.py:_send",
-                    "message": "client closed before the response",
-                    "data": {
-                        "method": method,
-                        "elapsedMs": elapsed,
-                        "bytes": len(data),
-                        "error": type(error).__name__,
-                    },
-                    "timestamp": int(time.time() * 1000),
-                }
-                with open("/Users/shaneson/AiVideo/.cursor/debug-ee5fa7.log", "a", encoding="utf-8") as handle:
-                    handle.write(json.dumps(payload, ensure_ascii=False) + "\n")
-            except OSError:
-                pass
-            # endregion
             self.close_connection = True
             return
-        # region agent log
-        if method == "write":
-            try:
-                elapsed = int((time.time() - started) * 1000) if started else None
-                payload = {
-                    "sessionId": "ee5fa7",
-                    "runId": "post-fix",
-                    "hypothesisId": "H-pipe",
-                    "location": "AI/server.py:_send",
-                    "message": "write response sent",
-                    "data": {"method": method, "elapsedMs": elapsed, "bytes": len(data)},
-                    "timestamp": int(time.time() * 1000),
-                }
-                with open("/Users/shaneson/AiVideo/.cursor/debug-ee5fa7.log", "a", encoding="utf-8") as handle:
-                    handle.write(json.dumps(payload, ensure_ascii=False) + "\n")
-            except OSError:
-                pass
-        # endregion
 
     def do_POST(self):
         if self.path.rstrip("/") != "/rpc":

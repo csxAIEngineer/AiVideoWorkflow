@@ -738,29 +738,6 @@ def validate_h3(text, mode="new", dur_range=None):
     if cuts and max(t for _, t in cuts) > hi + 0.001:
         issues.append(f"H3 最后切点 {max(t for _, t in cuts)}s > {hi}s（单段硬上限 {hi}s；"
                       "超过上限必须再拆一刀）")
-    # region agent log
-    try:
-        import json as _json
-        import time as _time
-        with open("/Users/shaneson/AiVideo/.cursor/debug-d078f2.log", "a", encoding="utf-8") as handle:
-            handle.write(_json.dumps({
-                "sessionId": "d078f2",
-                "runId": "feed-overlap",
-                "hypothesisId": "A,B,E",
-                "location": "validate_prompt.py:validate_h3",
-                "message": "h3 cuts in this body",
-                "data": {
-                    "cuts": [[number, stamp] for number, stamp in cuts[:16]],
-                    "clock_fails": [
-                        item for item in issues
-                        if "不得带时间戳" in item or "未严格递增" in item or "最后切点" in item
-                    ],
-                },
-                "timestamp": int(_time.time() * 1000),
-            }, ensure_ascii=False) + "\n")
-    except OSError:
-        pass
-    # endregion
 
     # H3 时长声明
     decl = None
@@ -5560,23 +5537,6 @@ def _split_feed_segments(text):
             body = text[pos:end].strip()
             if body:
                 segs.append((f"段{number}", body))
-    # region agent log
-    try:
-        import json as _json
-        import time as _time
-        with open("/Users/shaneson/AiVideo/.cursor/debug-d078f2.log", "a", encoding="utf-8") as handle:
-            handle.write(_json.dumps({
-                "sessionId": "d078f2",
-                "runId": "feed-overlap",
-                "hypothesisId": "D",
-                "location": "validate_prompt.py:_split_feed_segments",
-                "message": "feed segment split",
-                "data": {"segments": len(segs), "labels": [item[0] for item in segs[:8]]},
-                "timestamp": int(_time.time() * 1000),
-            }, ensure_ascii=False) + "\n")
-    except OSError:
-        pass
-    # endregion
     return segs
 
 

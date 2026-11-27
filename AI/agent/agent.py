@@ -197,23 +197,6 @@ class Agent(object):
             truncated = True
         except ValueError:
             spec = None
-        # region agent log
-        if spec is None:
-            from AI.script import _debug_log
-
-            reply_head = _reply_text(result)[:80]
-            _debug_log(
-                "C",
-                "AI/agent/agent.py:_read_write",
-                "first reply missed spec keys",
-                {
-                    "step": brief.split("剧本步：", 1)[-1][:1] if "剧本步：" in brief else "",
-                    "asksForText": "放在 text" in (skill_pack or "") or "放在 text" in brief,
-                    "replyStartsWithText": reply_head.lstrip().startswith('{"text"'),
-                    "replyHead": reply_head,
-                },
-            )
-        # endregion
         if spec is not None:
             if debug_dir:
                 write_llm_debug(debug_dir, brief, skill_pack, result=result, template=state.get("template"))
@@ -258,22 +241,6 @@ class Agent(object):
         template = self._template(state)
         brief = state.get("brief") or ""
         shape = repair_lead(template) + "\n" + json_shape(template, brief)
-        # region agent log
-        from AI.script import _debug_log
-
-        _debug_log(
-            "B",
-            "AI/agent/agent.py:_rewrite_request",
-            "rewrite contract",
-            {
-                "step": brief.split("剧本步：", 1)[-1][:1] if "剧本步：" in brief else "",
-                "shapeAsksText": "放在 text" in shape,
-                "shapeAsksScript": "放在 script" in shape,
-                "shapeListsSpecFields": "assets 数组" in shape,
-                "replyStartsWithText": str(reply or "").lstrip().startswith('{"text"'),
-            },
-        )
-        # endregion
         return {
             "kind": "write",
             "messages": [

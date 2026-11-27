@@ -1,8 +1,12 @@
 """Project locks live in locks.json. The model does not choose them and cannot rewrite them."""
 
 import json
+import logging
 import re
+import time
 from pathlib import Path
+
+log = logging.getLogger(__name__)
 
 ASPECTS = ("16:9", "9:16", "21:9")
 RENDER_COMMANDS = ("出图出片", "生成图片", "跑图", "出片", "出图")
@@ -124,25 +128,50 @@ def locks_path(folder):
     return Path(folder) / "locks.json"
 
 
+def _quarantine_corrupt_locks(path, error):
+    """Preserve a corrupt locks.json for recovery; never silently reset user locks."""
+    try:
+        target = path.with_name(path.name + ".corrupt-" + time.strftime("%Y%m%d-%H%M%S"))
+        path.replace(target)
+        log.error(
+            "locks.json 损坏（%s），已隔离到 %s。本次按空锁继续，用户已确认的锁定项需要重新选择；"
+            "原文件保留可供恢复。",
+            error,
+            target,
+        )
+    except OSError as rename_error:
+        log.error(
+            "locks.json 损坏（%s）且隔离失败（%s）。本次按空锁继续，用户已确认的锁定项需要重新选择。",
+            error,
+            rename_error,
+        )
+    return blank_locks()
+
+
 def read_locks(folder):
     path = locks_path(folder)
     if not path.is_file():
         return blank_locks()
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return blank_locks()
+    except (OSError, json.JSONDecodeError) as error:
+        return _quarantine_corrupt_locks(path, error)
     if not isinstance(data, dict):
-        return blank_locks()
+        return _quarantine_corrupt_locks(path, ValueError("locks.json 不是 JSON 对象"))
     return copy_locks(data)
 
 
 def write_locks(folder, locks):
-    """Persist locks chosen by the user. Callers must not pass model output here."""
+    """Persist locks chosen by the user. Callers must not pass model output here.
+
+    Atomic tmp+rename: a crash mid-write must not truncate the user's locks.
+    """
     path = locks_path(folder)
     path.parent.mkdir(parents=True, exist_ok=True)
     stored = copy_locks(locks)
-    path.write_text(json.dumps(stored, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    temporary = path.with_suffix(".json.tmp")
+    temporary.write_text(json.dumps(stored, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    temporary.replace(path)
     return read_locks(folder)
 
 

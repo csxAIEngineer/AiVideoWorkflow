@@ -20,7 +20,6 @@ import subprocess
 import sys
 import tempfile
 import threading
-import time
 import traceback
 import uuid
 from collections import OrderedDict
@@ -947,43 +946,47 @@ def run_lock_turn(project_id):
     project = read_project(project_id)
     if project is None:
         return
-    folder, locks = _lock_inputs(project)
-    write_locks(folder, locks)
-    if not ready_to_write(locks):
-        _ask_lock(project, _open_question(locks, project.get("brief") or ""))
-        return
-    _begin_writing(project)
+    # Read-modify-write of locks.json must be serialized with other lock writers.
+    with project_lock(project_id):
+        folder, locks = _lock_inputs(project)
+        write_locks(folder, locks)
+        if not ready_to_write(locks):
+            _ask_lock(project, _open_question(locks, project.get("brief") or ""))
+            return
+        _begin_writing(project)
 
 
 def answer_lock(project, text):
-    folder, locks = _lock_inputs(project)
-    question = (project.get("progress") or {}).get("question") or pending_question(locks)
-    if question and question.get("id") == "style" and not question.get("cards"):
-        question = style_question(load_style_cards(project.get("brief") or ""))
-    if (question or {}).get("id") in ("model", "reference_mode"):
-        updated = copy_locks(locks)
-        updated["model"] = "h3"
-        updated["reference_mode"] = ""
-        error = ""
-    else:
-        updated, error = apply_selection(locks, question, text, cards=(question or {}).get("cards"))
-    if error:
-        refused = dict(question or {})
-        refused["reply"] = error
-        return _ask_lock(project, refused)
-    brief = project.get("brief") or ""
-    updated = prepare_locks(
-        updated,
-        brief,
-        material_text=corpus(brief, project.get("messages")),
-        has_images=bool(load_intake(folder)),
-    )
-    write_locks(folder, updated)
-    absorb_model_output(folder, {"ignored": True})
-    project = read_project(project["id"]) or project
-    if not ready_to_write(updated):
-        return _ask_lock(project, _open_question(updated, brief))
-    return _begin_writing(project)
+    # A double-clicked answer must not interleave read-modify-write on locks.json.
+    with project_lock(project["id"]):
+        folder, locks = _lock_inputs(project)
+        question = (project.get("progress") or {}).get("question") or pending_question(locks)
+        if question and question.get("id") == "style" and not question.get("cards"):
+            question = style_question(load_style_cards(project.get("brief") or ""))
+        if (question or {}).get("id") in ("model", "reference_mode"):
+            updated = copy_locks(locks)
+            updated["model"] = "h3"
+            updated["reference_mode"] = ""
+            error = ""
+        else:
+            updated, error = apply_selection(locks, question, text, cards=(question or {}).get("cards"))
+        if error:
+            refused = dict(question or {})
+            refused["reply"] = error
+            return _ask_lock(project, refused)
+        brief = project.get("brief") or ""
+        updated = prepare_locks(
+            updated,
+            brief,
+            material_text=corpus(brief, project.get("messages")),
+            has_images=bool(load_intake(folder)),
+        )
+        write_locks(folder, updated)
+        absorb_model_output(folder, {"ignored": True})
+        project = read_project(project["id"]) or project
+        if not ready_to_write(updated):
+            return _ask_lock(project, _open_question(updated, brief))
+        return _begin_writing(project)
 
 
 def _ask_script_revise(project, pipeline):
@@ -1438,29 +1441,6 @@ def answer_gate(project, text):
         pipeline["repairs"] = 0
         pipeline["auto_retries"] = 0
         pipeline["machine_repairs"] = 0
-        # region agent log
-        try:
-            import json as _json
-            import time as _time
-
-            with open("/Users/shaneson/AiVideo/.cursor/debug-ee5fa7.log", "a", encoding="utf-8") as handle:
-                handle.write(
-                    _json.dumps(
-                        {
-                            "sessionId": "ee5fa7",
-                            "hypothesisId": "H9",
-                            "location": "end/server.py:answer_gate",
-                            "message": "retry unfinished write",
-                            "data": {"current": current, "action": "write"},
-                            "timestamp": int(_time.time() * 1000),
-                        },
-                        ensure_ascii=False,
-                    )
-                    + "\n"
-                )
-        except OSError:
-            pass
-        # endregion
         _enqueue_stage(project, pipeline, project.get("stage") or "再写这一段")
         return public_view(read_project(project["id"]) or project)
     if body == STORYBOARD_KEEP and current == "storyboard" and not passed:
@@ -2064,15 +2044,6 @@ def _store_aspect(project, aspect):
     else:
         brief = (brief.rstrip() + "\n画幅：" + aspect).strip()
     project["brief"] = brief
-    # #region agent log
-    try:
-        _kept = re.search(r"画幅\s*[:：]\s*(\S+)", brief)
-        _line = json.dumps({"sessionId": "77976e", "runId": "post-fix", "hypothesisId": "G", "location": "end/server.py:_store_aspect", "message": "aspect stored", "data": {"aspect": aspect, "kept": _kept.group(1) if _kept else ""}, "timestamp": int(time.time() * 1000)}, ensure_ascii=False)
-        with open("/Users/shaneson/AiVideo/.cursor/debug-77976e.log", "a", encoding="utf-8") as _handle:
-            _handle.write(_line + "\n")
-    except Exception:
-        pass
-    # #endregion
     write_project(project)
     spec = load_spec(project["id"]) or {}
     spec["aspect_ratio"] = aspect
