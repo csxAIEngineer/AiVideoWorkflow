@@ -74,10 +74,73 @@ def _asset_pieces(text):
     return pieces
 
 
-def keep_missing_asset_blocks(previous, new):
-    """A repair that omits a 图N must not delete that block."""
+def _skeleton_figure_numbers(skeleton):
+    """The locked 图 numbers, or None when the skeleton locks nothing.
+
+    An empty skeleton (script without 出场) must never delete blocks: the gate
+    fails closed on 剧本缺出场 instead.
+    """
+    assets = list((skeleton or {}).get("assets") or [])
+    if not assets:
+        return None
+    numbers = set()
+    for item in assets:
+        match = re.search(r"(\d+)", str(item.get("id") or ""))
+        if match:
+            numbers.add(int(match.group(1)))
+    return numbers or None
+
+
+def _skeleton_drops_previous(previous, skeleton):
+    """True when a skeleton shrink/subject change deletes or replaces old blocks.
+
+    Used to decide whether the old assets.md must be archived before saving.
+    """
+    allowed = _skeleton_figure_numbers(skeleton)
+    if allowed is None:
+        return False
+    from Agents.workers.asset_skeleton import _SCENE_KINDS, _heading_identity, _same_subject
+
+    items = {}
+    for item in (skeleton or {}).get("assets") or []:
+        match = re.search(r"(\d+)", str(item.get("id") or ""))
+        if match:
+            items[int(match.group(1))] = item
+    for number, body in _asset_pieces(previous):
+        if number not in allowed:
+            return True
+        item = items.get(number)
+        if item and item.get("kind") not in _SCENE_KINDS:
+            got_title, got_kind = _heading_identity(body.splitlines()[0] if body else "")
+            if got_title and not _same_subject(got_title, got_kind, item.get("title") or "", item.get("kind") or ""):
+                return True
+    return False
+
+
+def keep_missing_asset_blocks(previous, new, skeleton=None):
+    """A repair that omits a 图N must not delete that block.
+
+    AL-2: when the program-owned skeleton is known, 图N outside the skeleton
+    (the script dropped that subject) are deleted instead of resurrected. The
+    caller archives the old draft before saving the pruned text. Without a
+    skeleton the historical keep-everything behavior is unchanged.
+    """
     old = _asset_pieces(previous)
     fresh = _asset_pieces(new)
+    allowed = _skeleton_figure_numbers(skeleton)
+    pruned = False
+    if allowed is not None:
+        old_kept = [(number, body) for number, body in old if number in allowed]
+        fresh_kept = [(number, body) for number, body in fresh if number in allowed]
+        if len(old_kept) != len(old) or len(fresh_kept) != len(fresh):
+            pruned = True
+            if not old_kept and not fresh_kept:
+                return ""
+            if not fresh_kept:
+                return "\n\n".join(body.strip() for _number, body in old_kept) + "\n"
+            if not old_kept:
+                return "\n\n".join(body.strip() for _number, body in fresh_kept) + "\n"
+            old, fresh = old_kept, fresh_kept
     if not old:
         return new
     if not fresh:
@@ -91,6 +154,8 @@ def keep_missing_asset_blocks(previous, new):
     fresh_ids = {number for number, _body in fresh}
     missing = [number for number in old_ids if number not in fresh_ids]
     if not missing:
+        if pruned:
+            return "\n\n".join(body.strip() for _number, body in fresh) + "\n"
         return new
     new_by_id = {}
     for number, body in fresh:
@@ -105,6 +170,52 @@ def keep_missing_asset_blocks(previous, new):
             seen.add(number)
             parts.append(body)
     return "\n\n".join(part.strip() for part in parts if part.strip()) + "\n"
+
+
+def _scene_lock_mode(folder, locks):
+    """AL-3: the structured slot on disk wins; in-memory locks are the fallback."""
+    from locks import normalize_scene_lock_mode, read_locks
+
+    mode = normalize_scene_lock_mode(read_locks(folder).get("scene_lock_mode"))
+    return mode or normalize_scene_lock_mode((locks or {}).get("scene_lock_mode"))
+
+
+def _record_scene_lock_mode(folder, locks, asset_text, choices):
+    """AL-3: a user choice or unambiguous rule inference writes the single slot.
+
+    Inference never contradicts an already-selected mode; only an explicit user
+    choice (a lock-mode button) may change a selected mode. Persists locks.json
+    under the project lock so a concurrent answer_lock cannot lose the update.
+    """
+    from end.repair_units import MODE_OPTIONS
+    from locks import infer_scene_lock_mode, normalize_scene_lock_mode, read_locks, write_locks
+
+    locks = dict(locks or {})
+    current = normalize_scene_lock_mode(read_locks(folder).get("scene_lock_mode"))
+    current = current or normalize_scene_lock_mode(locks.get("scene_lock_mode"))
+    picked = ""
+    for choice in (choices or {}).values():
+        if not isinstance(choice, dict):
+            continue
+        phrase = " ".join(str(choice.get("phrase") or "").split())
+        if phrase in MODE_OPTIONS:
+            picked = "A" if phrase == MODE_OPTIONS[0] else "B"
+    mode = picked
+    if not mode and not current:
+        mode = infer_scene_lock_mode(asset_text)
+    if not mode:
+        if current:
+            locks["scene_lock_mode"] = current
+        return locks
+    if mode != current:
+        from end.render_loop import project_lock
+
+        with project_lock(Path(folder).name):
+            stored = read_locks(folder)
+            stored["scene_lock_mode"] = mode
+            write_locks(folder, stored)
+    locks["scene_lock_mode"] = mode
+    return locks
 
 
 def _repair_with_graph(
@@ -136,14 +247,23 @@ def _repair_with_graph(
     if _passed:
         return _saved_stage(stage, asset, previs, storyboard, feed)
     repair = fresh or repair
-    units = units_for(stage, repair, asset=asset, previs=previs, feed=feed)
+    skeleton = None
+    mode = ""
+    if stage == "asset":
+        from Agents.workers.asset_skeleton import asset_skeleton
+        from locks import normalize_scene_lock_mode
+
+        locks = _record_scene_lock_mode(folder, locks, asset, choices)
+        mode = normalize_scene_lock_mode((locks or {}).get("scene_lock_mode"))
+        skeleton = asset_skeleton({"script": _read(internal / "剧本.md"), "locks": locks or {}})
+    units = units_for(stage, repair, asset=asset, previs=previs, feed=feed, skeleton=skeleton)
     chosen = dict(choices) if isinstance(choices, dict) else {}
     if stage == "asset" and chosen:
         asset, indexes, units = apply_repair_choices(asset, units, chosen)
         if not units:
             return {"image_prompts": asset, "_figure_repair": True, "_figure_indexes": indexes}
     elif stage == "asset" and units:
-        asset, indexes, units = prepare_asset_repair(asset, units)
+        asset, indexes, units = prepare_asset_repair(asset, units, mode=mode, skeleton=skeleton)
         if not units:
             return {"image_prompts": asset, "_figure_repair": True, "_figure_indexes": indexes}
     if not units:
@@ -183,6 +303,7 @@ def _repair_with_graph(
         previs=previs,
         storyboard=storyboard,
         feed=feed,
+        scene_lock_mode=mode,
     )
     if stage == "feed" and isinstance(applied, dict):
         applied = dict(applied)
@@ -543,8 +664,16 @@ def _classify_asset_kinds(pieces, model=None, classify=None):
     return out
 
 
-def _infer_grid_lock_line(text):
-    """Pick A/B lock sentence from already-written 模式A/B; empty if ambiguous."""
+def _infer_grid_lock_line(text, mode=""):
+    """Pick A/B lock sentence. AL-3: the structured slot decides when both modes
+    coexist; without a slot, already-written 模式A/B decides; empty if ambiguous."""
+    from locks import normalize_scene_lock_mode
+
+    mode = normalize_scene_lock_mode(mode)
+    if mode == "B":
+        return _GRID_LOCK_B
+    if mode == "A":
+        return _GRID_LOCK_A
     body = str(text or "")
     has_a = bool(re.search(r"模式\s*A|模式A", body))
     has_b = bool(re.search(r"模式\s*B|模式B", body))
@@ -555,8 +684,15 @@ def _infer_grid_lock_line(text):
     return ""
 
 
-def _patch_grid_block(text):
-    """Hardcode A3 phrases the model routinely drops on 九宫格."""
+def _patch_grid_block(text, mode=""):
+    """Hardcode A3 phrases the model routinely drops on 九宫格.
+
+    AL-3: a selected scene_lock_mode decides the sentence even when the block
+    mentions both modes; the other mode's program-owned lock line is dropped.
+    """
+    from locks import SCENE_LOCK_PHRASES, normalize_scene_lock_mode
+
+    mode = normalize_scene_lock_mode(mode)
     out = _CROSS_REF_PARENS.sub("", str(text or ""))
     added = []
     if not re.search(r"全图共\s*9\s*格", out):
@@ -566,7 +702,10 @@ def _patch_grid_block(text):
         out += "\n整板固定 16:9。\n"
         added.append("16:9")
     lock = ""
-    if "仅允许摄影机移动" not in out and "允许按子区域切换机位" not in out:
+    if mode:
+        if SCENE_LOCK_PHRASES[mode] not in out:
+            lock = _infer_grid_lock_line(out, mode)
+    elif "仅允许摄影机移动" not in out and "允许按子区域切换机位" not in out:
         lock = _infer_grid_lock_line(out)
     for field in _GRID_FIELDS:
         if re.search(re.escape(field[:-1]) + r"[^】]*】", out):
@@ -578,6 +717,13 @@ def _patch_grid_block(text):
         added.append(field)
     if lock:
         out = re.sub(r"(?m)^【参考场景锁定模式】\s*$", "", out)
+        if mode:
+            other = SCENE_LOCK_PHRASES["A" if mode == "B" else "B"]
+            out = "\n".join(
+                line
+                for line in out.splitlines()
+                if not (line.strip().startswith("【参考场景锁定模式】") and other in line)
+            )
         out += "\n%s\n" % lock
         added.append("lock")
     if not re.search(r"1\s*[~～-]\s*9", out) or "对照表" not in out:
@@ -586,7 +732,7 @@ def _patch_grid_block(text):
     return out
 
 
-def _patch_asset_block(body, kind=""):
+def _patch_asset_block(body, kind="", mode=""):
     text = str(body or "")
     heading = text.splitlines()[0] if text else ""
     kind = kind or _rule_asset_kind(heading, text)
@@ -594,7 +740,7 @@ def _patch_asset_block(body, kind=""):
     is_prop = kind == "道具"
     is_grid = kind == "九宫格"
     if is_grid:
-        return _patch_grid_block(text)
+        return _patch_grid_block(text, mode)
     if is_role and not _VOICE_MARK.search(text):
         if "音色速览" in text:
             text = text.replace("音色速览", "≤8 词音色速览", 1)
@@ -611,10 +757,12 @@ def _patch_asset_block(body, kind=""):
     return text
 
 
-def patch_asset_phrases(text, model=None, classify=None):
+def patch_asset_phrases(text, model=None, classify=None, scene_lock_mode=""):
     """Add the checker's required phrases without dropping a block.
 
     Kind comes from LLM when possible; 女主/男主 rules fill gaps. Role negatives are fixed.
+    AL-3: scene_lock_mode is the structured A3 slot; it decides the lock sentence
+    when the block mentions both modes.
     """
     pieces = _asset_pieces(text)
     if not pieces:
@@ -622,7 +770,7 @@ def patch_asset_phrases(text, model=None, classify=None):
     kinds = _classify_asset_kinds(pieces, model=model, classify=classify)
     return (
         "\n\n".join(
-            _patch_asset_block(body, kinds[index] if index < len(kinds) else "").strip()
+            _patch_asset_block(body, kinds[index] if index < len(kinds) else "", scene_lock_mode).strip()
             for index, (_number, body) in enumerate(pieces)
         )
         + "\n"
@@ -941,6 +1089,20 @@ def stage_instruction(stage, locks=None, known_ids=None):
     """Wan 3.0 feed uses the official formula. Seedance keeps the seven-section sheet."""
     if stage == "storyboard":
         return storyboard_instruction(known_ids)
+    if stage == "asset":
+        from locks import SCENE_LOCK_SENTENCES, normalize_scene_lock_mode
+
+        mode = normalize_scene_lock_mode((locks or {}).get("scene_lock_mode"))
+        if mode:
+            # AL-3: a selected mode is not a menu. The writer pastes that one sentence.
+            other = "B" if mode == "A" else "A"
+            return "\n".join((
+                _INSTRUCTION["asset"].splitlines()[0],
+                "九宫格【参考场景锁定模式】已锁定为模式%s档：只写「%s」整句原样保留。"
+                "禁止意译、近义改写、拆字、加空格。不要写模式%s档，也不要两句都写。"
+                % (mode, SCENE_LOCK_SENTENCES[mode], other),
+            ))
+        return _INSTRUCTION["asset"]
     if stage != "feed":
         return _INSTRUCTION.get(stage, "")
     model = str((locks or {}).get("model") or "h3").lower()
@@ -1346,9 +1508,11 @@ def check_stage(folder, stage, locks, title=""):
         code, report = check_asset_blocks(path)
         from Agents.workers.asset_skeleton import asset_skeleton, asset_skeleton_failures
 
+        asset_locks = dict(locks or {})
+        asset_locks["scene_lock_mode"] = _scene_lock_mode(folder, locks)
         skeleton_errors = asset_skeleton_failures(
             text,
-            asset_skeleton({"script": _read(internal / "剧本.md")}),
+            asset_skeleton({"script": _read(internal / "剧本.md"), "locks": asset_locks}),
         )
         if code != 0 or skeleton_errors:
             parts = []
@@ -3579,10 +3743,10 @@ def _script_brief(project, folder, locks, only, pipeline, step_id, previous):
 
 
 
-def _with_asset_skeleton(brief, script):
+def _with_asset_skeleton(brief, script, locks=None):
     from Agents.workers.asset_skeleton import asset_skeleton, format_asset_skeleton
 
-    skeleton = format_asset_skeleton(asset_skeleton({"script": script}))
+    skeleton = format_asset_skeleton(asset_skeleton({"script": script, "locks": locks or {}}))
     body = str(brief or "").strip()
     if not skeleton:
         return body
@@ -3593,14 +3757,14 @@ def _with_asset_skeleton(brief, script):
     return "%s\n\n%s" % (body, skeleton.strip())
 
 
-def _restore_asset_result(result, script):
+def _restore_asset_result(result, script, locks=None):
     from Agents.workers.asset_skeleton import (
         asset_skeleton,
         restore_asset_locks,
     )
 
     result = dict(result or {})
-    skeleton = asset_skeleton({"script": script})
+    skeleton = asset_skeleton({"script": script, "locks": locks or {}})
     text = str(result.get("image_prompts") or result.get("draft") or "")
     if not text.strip() and not skeleton.get("assets"):
         return result
@@ -4016,6 +4180,11 @@ def _produce(project, folder, stage, locks, only, write_model, load_pack):
     pipeline = (project.get("progress") or {}).get("pipeline") or {}
     if stage == "script":
         return _produce_script(project, folder, locks, only, write_model, load_pack, pipeline)
+    if stage == "asset":
+        # AL-3: resolve the structured A3 slot once; instruction, skeleton, and
+        # restore below all read this same value.
+        locks = dict(locks or {})
+        locks["scene_lock_mode"] = _scene_lock_mode(folder, locks)
     carried = carried_text(folder, stage)
     header = mount_header(stage, locks, carried, only)
     story = enrich_brief(project.get("brief") or "", load_intake(folder))
@@ -4093,6 +4262,7 @@ def _produce(project, folder, stage, locks, only, write_model, load_pack):
         brief = _with_asset_skeleton(
             brief,
             _read(Path(folder) / "_内部_" / "剧本.md"),
+            locks,
         )
     pack = _loaded_pack(load_pack, project, brief, stage)
     from end.trace import begin_trace
@@ -4117,6 +4287,7 @@ def _produce(project, folder, stage, locks, only, write_model, load_pack):
         result = _restore_asset_result(
             result,
             _read(Path(folder) / "_内部_" / "剧本.md"),
+            locks,
         )
     return result
 
@@ -4513,11 +4684,33 @@ def execute(project, folder, locks, write_model, load_pack):
                 image = markdown_from_asset_items(
                     (result or {}).get("assets") or spec.get("assets")
                 )
-            kept = keep_missing_asset_blocks(previous_assets, image)
+            from Agents.workers.asset_skeleton import asset_skeleton
+
+            asset_locks = dict(locks or {})
+            asset_locks["scene_lock_mode"] = _scene_lock_mode(folder, locks)
+            skeleton = asset_skeleton({
+                "script": _read(Path(folder) / "_内部_" / "剧本.md"),
+                "locks": asset_locks,
+            })
+            # AL-2: skeleton shrink deletes the dropped subjects' blocks instead
+            # of resurrecting them. Archive the old draft first; a failed
+            # snapshot forbids the deletion (history_keep contract).
+            if _skeleton_drops_previous(previous_assets, skeleton):
+                from end.history_keep import ArchiveError, archive_file
+
+                try:
+                    archive_file(folder, Path(folder) / "_内部_" / "assets.md", "asset-skeleton-shrink")
+                except ArchiveError:
+                    skeleton = None
+            kept = keep_missing_asset_blocks(previous_assets, image, skeleton=skeleton)
             patched = (
                 kept
                 if figure_repair
-                else patch_asset_phrases(kept, model=project.get("model"))
+                else patch_asset_phrases(
+                    kept,
+                    model=project.get("model"),
+                    scene_lock_mode=asset_locks["scene_lock_mode"],
+                )
             )
             kept = patched
             if figure_repair:

@@ -71,16 +71,96 @@ def repair_brief(stage, units):
     return brief
 
 
-def units_for(stage, report, asset="", previs="", feed=""):
-    """One dict per failed item. Empty when this report names nothing we can edit."""
+def units_for(stage, report, asset="", previs="", feed="", skeleton=None):
+    """One dict per failed item. Empty when this report names nothing we can edit.
+
+    AL-2: with the program-owned asset skeleton, a missing locked 图N also gets
+    an executable append unit, so skeleton growth/shrink no longer dead-ends.
+    """
     stage = str(stage or "")
     if stage == "asset":
-        return trim_repair_units(_asset_units(report, asset))
+        units = trim_repair_units(_asset_units(report, asset))
+        if skeleton is not None:
+            units = _merge_skeleton_units(units, skeleton, asset)
+        return units
     if stage == "storyboard":
         return trim_repair_units(_segment_units("段", report, previs, whole_when_empty=True))
     if stage == "feed":
         return trim_repair_units(_feed_units(report, feed))
     return []
+
+
+def _merge_skeleton_units(units, skeleton, text):
+    """Append skeleton units the checker report cannot name, without duplicate ids."""
+    existing = {str(unit.get("id") or "") for unit in units}
+    extra = [
+        unit for unit in skeleton_repair_units(skeleton, text)
+        if str(unit.get("id") or "") not in existing
+    ]
+    return units + extra
+
+
+def skeleton_repair_units(skeleton, text):
+    """AL-2: executable units for skeleton failures the checker cannot name.
+
+    A locked 图N missing from the draft becomes one append unit carrying the
+    locked skeleton block (slots stay 【填写】 for the model to fill). A locked
+    图N whose written subject is no longer in the script becomes one rewrite
+    unit. Extra 图N outside the skeleton are deleted programmatically by
+    stage_runner.keep_missing_asset_blocks, not rewritten here.
+    """
+    assets = list((skeleton or {}).get("assets") or [])
+    if not assets:
+        return []
+    from Agents.workers.asset_skeleton import (
+        _SCENE_KINDS,
+        _heading_identity,
+        _locked_heading,
+        _locked_lines,
+        _same_subject,
+    )
+
+    mode = str((skeleton or {}).get("scene_lock_mode") or "")
+    pieces = asset_pieces(text)
+    by_number = {}
+    for index, (number, body) in enumerate(pieces):
+        by_number.setdefault(number, (index, body))
+    units = []
+    for item in assets:
+        match = re.search(r"(\d+)", str(item.get("id") or ""))
+        if not match:
+            continue
+        number = int(match.group(1))
+        lines = [_locked_heading(item)] + _locked_lines(item, mode)
+        lines.extend("%s：【填写】" % slot for slot in item.get("slots") or [])
+        if number not in by_number:
+            units.append(_unit(
+                "图-add-%d" % number,
+                "图%d · %s" % (number, item.get("title") or ""),
+                "锁定图号缺失：图%d。按骨架补写这一块：图号、种类、格位、场景名称照抄，只填各格描述。" % number,
+                "\n".join(lines),
+                index=None,
+                number=number,
+            ))
+            continue
+        if item.get("kind") in _SCENE_KINDS:
+            # Scene identity is the program-owned 场景名称 line; restore owns it.
+            continue
+        index, body = by_number[number]
+        heading = body.splitlines()[0] if body else ""
+        got_title, got_kind = _heading_identity(heading)
+        if not got_title or _same_subject(got_title, got_kind, item.get("title") or "", item.get("kind") or ""):
+            continue
+        units.append(_unit(
+            "图-%d" % index,
+            "图%d · %s" % (number, item.get("title") or ""),
+            "图号锁被改写：图%d 应是 %s。旧主体已不在剧本里，按下面骨架重写这一块，只填各格描述：\n%s"
+            % (number, item.get("title") or "", "\n".join(lines)),
+            body,
+            index=index,
+            number=number,
+        ))
+    return units
 
 
 def trim_repair_units(units):
@@ -99,14 +179,18 @@ def trim_repair_units(units):
     return kept
 
 
-def apply_repairs(stage, units, repairs, asset="", previs="", storyboard="", feed=""):
-    """Return the stage fields with only the named units replaced."""
+def apply_repairs(stage, units, repairs, asset="", previs="", storyboard="", feed="", scene_lock_mode=""):
+    """Return the stage fields with only the named units replaced.
+
+    AL-2: asset append units (a locked 图N missing from the draft) add the
+    repaired block; AL-3: scene_lock_mode decides the A3 lock sentence.
+    """
     found = {}
     for item in repairs or []:
         if isinstance(item, dict) and item.get("id"):
             found[str(item.get("id"))] = str(item.get("text") or "")
     if stage == "asset":
-        return _apply_asset(units, found, asset)
+        return _apply_asset(units, found, asset, mode=scene_lock_mode)
     if stage == "storyboard":
         previs_text = _apply_segments(previs, units, found, _BOARD_SEG)
         previs_text = _apply_loose(previs_text, previs, units, found, "previs")
@@ -163,14 +247,20 @@ def _asset_fallback(report, pieces):
     return targets
 
 
-def prepare_asset_repair(text, units):
-    """Insert missing checker phrases, then keep only blocks that still fail."""
-    patched, indexes = fill_failed_blocks(text, units)
+def prepare_asset_repair(text, units, mode="", skeleton=None):
+    """Insert missing checker phrases, then keep only blocks that still fail.
+
+    AL-2: skeleton append units survive the refresh — the checker report cannot
+    name a block that does not exist yet.
+    """
+    patched, indexes = fill_failed_blocks(text, units, mode=mode)
     refreshed = units_for("asset", _check_asset_text(patched), asset=patched)
+    if skeleton is not None:
+        refreshed = _merge_skeleton_units(refreshed, skeleton, patched)
     return patched, indexes, refreshed
 
 
-def fill_failed_blocks(text, units):
+def fill_failed_blocks(text, units, mode=""):
     """Return the asset text with mechanical gaps filled on the named blocks only."""
     pieces = asset_pieces(text)
     bodies = [body for _number, body in pieces]
@@ -179,7 +269,7 @@ def fill_failed_blocks(text, units):
         index = unit.get("index")
         if not isinstance(index, int) or index < 0 or index >= len(bodies):
             continue
-        filled = fill_block_gaps(bodies[index])
+        filled = fill_block_gaps(bodies[index], mode=mode)
         if filled != bodies[index]:
             bodies[index] = filled.strip()
             indexes.append(index)
@@ -191,12 +281,12 @@ def fill_failed_blocks(text, units):
     return joined, indexes
 
 
-def fill_block_gaps(body):
+def fill_block_gaps(body, mode=""):
     """Append the phrases this block's own FAIL lines name. Other blocks stay untouched."""
     text = str(body or "")
     if not text.strip():
         return text
-    extra = _gap_lines(text, "\n".join(_block_fail_lines(text)))
+    extra = _gap_lines(text, "\n".join(_block_fail_lines(text)), mode)
     if not extra:
         return text
     return text.rstrip() + "\n" + "\n".join(extra) + "\n"
@@ -211,9 +301,19 @@ MODE_OPTIONS = ("仅允许摄影机移动", "允许按子区域切换机位")
 MODEL_OPTION = "交给模型改这一块"
 
 
-def _infer_lock_mode_phrase(text):
-    """When 模式A/B is already written, pick the matching lock sentence."""
+def _infer_lock_mode_phrase(text, mode=""):
+    """When 模式A/B is already written, pick the matching lock sentence.
+
+    AL-3: a selected scene_lock_mode decides even when both modes coexist;
+    without a slot the historical lone-marker inference applies.
+    """
+    from locks import normalize_scene_lock_mode
+
     body = str(text or "")
+    mode = normalize_scene_lock_mode(mode)
+    if mode:
+        phrase = MODE_OPTIONS[0] if mode == "A" else MODE_OPTIONS[1]
+        return "" if _phrase_present(body, phrase) else phrase
     if any(_phrase_present(body, phrase) for phrase in MODE_OPTIONS):
         return ""
     has_a = bool(re.search(r"模式\s*A|模式A", body))
@@ -225,11 +325,12 @@ def _infer_lock_mode_phrase(text):
     return ""
 
 
-def _gap_lines(text, blob):
+def _gap_lines(text, blob, mode=""):
     """Phrases named by this block's own missing-field lines.
 
     A1/A5/A7 lines are not inserts. Lock-mode sentences are auto-picked when
-    模式A/B is already in the block; otherwise left for the user to choose.
+    模式A/B is already in the block (or the structured slot is selected);
+    otherwise left for the user to choose.
     """
     extra = []
     for line in str(blob or "").splitlines():
@@ -261,7 +362,7 @@ def _gap_lines(text, blob):
         if MODE_MARK in line or (
             "缺模板字段" in line and "参考场景锁定模式" in line
         ):
-            inferred = _infer_lock_mode_phrase(text)
+            inferred = _infer_lock_mode_phrase(text, mode)
             if inferred:
                 _add_phrase(text, extra, inferred)
     return extra
@@ -302,8 +403,12 @@ def _block_reason_lines(body):
     return [line.strip() for line in _check_asset_text(body).splitlines() if "FAIL" in line.strip()]
 
 
-def direction_labels(body, lines=None):
-    """Buttons for one failed block. Lock-mode sentences stay as themselves."""
+def direction_labels(body, lines=None, mode=""):
+    """Buttons for one failed block. Lock-mode sentences stay as themselves.
+
+    AL-3: with a selected scene_lock_mode there is no A/B menu — the slot's own
+    sentence is the only insert offered.
+    """
     text = str(body or "")
     rows = list(lines if lines is not None else _block_reason_lines(text))
     blob = "\n".join(rows)
@@ -311,10 +416,10 @@ def direction_labels(body, lines=None):
     if (
         MODE_MARK in blob
         and not any(_phrase_present(text, phrase) for phrase in MODE_OPTIONS)
-        and not _infer_lock_mode_phrase(text)
+        and not _infer_lock_mode_phrase(text, mode)
     ):
         labels.extend(MODE_OPTIONS)
-    for phrase in _gap_lines(text, blob):
+    for phrase in _gap_lines(text, blob, mode):
         label = "补上「%s」" % phrase
         if label not in labels:
             labels.append(label)
@@ -382,9 +487,14 @@ def apply_repair_choices(text, units, choices):
     chosen = {str(key): value for key, value in dict(choices or {}).items()}
     for unit in units or []:
         choice = chosen.get(str(unit.get("id") or ""))
+        index = unit.get("index")
+        # AL-2: an append unit names a block that does not exist yet; there is
+        # nothing to phrase-fill, so it always goes to the model rewrite.
+        if index is None and int(unit.get("number") or 0) > 0:
+            model_units.append(dict(unit))
+            continue
         if not isinstance(choice, dict):
             continue
-        index = unit.get("index")
         if not isinstance(index, int) or index < 0 or index >= len(bodies):
             continue
         if choice.get("model"):
@@ -503,21 +613,33 @@ def _line_hits_piece(line, body):
     return any(marker and marker in blob for marker in markers)
 
 
-def _apply_asset(units, found, text):
+def _apply_asset(units, found, text, mode=""):
     from end.stage_runner import _patch_asset_block
 
     pieces = asset_pieces(text)
     bodies = [body for _number, body in pieces]
+    present = {number for number, _body in pieces}
     indexes = []
+    appended = []
     for unit in units:
         index = unit.get("index")
         if not isinstance(index, int) or index < 0 or index >= len(bodies):
+            # AL-2: an append unit names a locked 图N the draft does not have yet.
+            number = int(unit.get("number") or 0)
+            fresh = found.get(unit["id"], "")
+            if number <= 0 or number in present or not str(fresh or "").strip():
+                continue
+            replacement = _replacement_block(fresh, number, unit.get("body") or "")
+            if replacement:
+                appended.append(_patch_asset_block(replacement, mode=mode).strip())
+                present.add(number)
             continue
         indexes.append(index)
         fresh = found.get(unit["id"], "")
         replacement = _replacement_block(fresh, int(unit.get("number") or 0), unit.get("body") or "")
         if replacement and replacement.strip() != str(unit.get("body") or "").strip():
-            bodies[index] = _patch_asset_block(replacement).strip()
+            bodies[index] = _patch_asset_block(replacement, mode=mode).strip()
+    bodies.extend(appended)
     joined = "\n\n".join(body.strip() for body in bodies if body.strip())
     if joined:
         joined += "\n"

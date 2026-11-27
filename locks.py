@@ -54,7 +54,46 @@ _LOCK_KEYS = (
     "combat",
     "material_mode",
     "intel_confirmed",
+    "scene_lock_mode",
 )
+
+# AL-3: the A3 参考场景锁定模式 is one program-owned slot. "" means unselected;
+# skeleton/restore/stage_instruction/checker all resolve through this slot.
+SCENE_LOCK_MODES = ("A", "B")
+SCENE_LOCK_PHRASES = {"A": "仅允许摄影机移动", "B": "允许按子区域切换机位"}
+SCENE_LOCK_SENTENCES = {"A": "仅允许摄影机移动。", "B": "允许按子区域切换机位与视角。"}
+
+
+def normalize_scene_lock_mode(value):
+    """Only A/B are valid. Anything else (including None) is the unselected slot."""
+    text = str(value or "").strip().upper()
+    return text if text in SCENE_LOCK_MODES else ""
+
+
+def infer_scene_lock_mode(text):
+    """Rule fallback for old locks.json without the slot. Never contradicts a choice.
+
+    One canonical lock phrase wins; otherwise a lone 模式A/模式B marker decides.
+    Ambiguous text (both modes, or neither) stays unselected.
+    """
+    body = str(text or "")
+    present = [mode for mode, phrase in SCENE_LOCK_PHRASES.items() if phrase in body]
+    if len(present) == 1:
+        return present[0]
+    if not present:
+        has_a = bool(re.search(r"模式\s*A", body))
+        has_b = bool(re.search(r"模式\s*B", body))
+        if has_a and not has_b:
+            return "A"
+        if has_b and not has_a:
+            return "B"
+    return ""
+
+
+def resolve_scene_lock_mode(locks, text=""):
+    """The single source of truth: the structured slot first, rule inference second."""
+    mode = normalize_scene_lock_mode((locks or {}).get("scene_lock_mode"))
+    return mode or infer_scene_lock_mode(text)
 
 
 def locked_aspect(text):
@@ -110,6 +149,7 @@ def blank_locks():
         "combat": "",
         "material_mode": "M1",
         "intel_confirmed": False,
+        "scene_lock_mode": "",
     }
 
 
