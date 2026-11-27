@@ -9,7 +9,7 @@ from pathlib import Path
 
 from end.history_keep import ArchiveError, snapshot_project
 from end.render_loop import project_lock
-from end.script_review import content_hash, issue_fingerprint, load_reviews, save_reviews, story_context
+from end.script_review import content_hash, issue_fingerprint, load_reviews, row_context_hash, save_reviews, story_context
 
 _ACCEPT_NAME = "按稿继续幂等.json"
 _SOURCES = ("official", "draft", "opinion", "editor")
@@ -86,7 +86,7 @@ def _review_for(folder, script_hash, context_hash):
     row = state.get("script") if isinstance(state.get("script"), dict) else {}
     if not row:
         return "missing", "", []
-    if row.get("script_hash") != script_hash or row.get("context_hash") != context_hash:
+    if row.get("script_hash") != script_hash or row_context_hash(row) != context_hash:
         return "other", row.get("reason") or "", []
     status = row.get("status") or "none"
     issues = [_public_issue(item) for item in (row.get("issues") or []) if isinstance(item, dict)]

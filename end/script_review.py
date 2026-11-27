@@ -374,6 +374,20 @@ def _run(kind, messages, previous, cache_key, force, complete):
     return row, True
 
 
+def row_context_hash(row):
+    """Story-context basis of a review row, for confirm/accept comparisons.
+
+    A review row's ``context_hash`` includes the confirmed user intent
+    (``script_review_context``); confirm/accept paths compare against the
+    plain ``story_context`` basis. Rows store that basis separately. Legacy
+    rows without the field fall back to ``context_hash`` (which equals the
+    basis whenever no intent was attached).
+    """
+    row = row if isinstance(row, dict) else {}
+    base = row.get("base_context_hash")
+    return base if base is not None else (row.get("context_hash") or "")
+
+
 def script_is_settled(folder, script_hash, context_hash):
     """True when a human already accepted this exact script and requirements context."""
     state = load_reviews(folder)
@@ -488,7 +502,7 @@ def review_script(folder, spec=None, brief="", force=False, complete=None):
         base_hash = content_hash(story_context(folder, brief))
         if script_is_settled(folder, content_hash(script), base_hash):
             row = state.get("script") if isinstance(state.get("script"), dict) else {}
-            if row.get("script_hash") == content_hash(script) and row.get("context_hash") == base_hash:
+            if row.get("script_hash") == content_hash(script) and row_context_hash(row) == base_hash:
                 kept = dict(row)
             else:
                 kept = {
@@ -516,6 +530,7 @@ def review_script(folder, spec=None, brief="", force=False, complete=None):
         previous=state.get("script"),
         force=force,
     )
+    row["base_context_hash"] = content_hash(story_context(folder, brief))
     state = load_reviews(folder)
     state["script"] = row
     save_reviews(folder, state)
@@ -534,7 +549,7 @@ def confirm_script(folder, accept_suspects=False, spec=None, brief=""):
     row = state.get("script") or {}
     script_hash = content_hash(script)
     context_hash = content_hash(story_context(folder, brief))
-    if row.get("script_hash") != script_hash or row.get("context_hash") != context_hash:
+    if row.get("script_hash") != script_hash or row_context_hash(row) != context_hash:
         return False, "剧本或上下文已变化，旧审查失效，需要重新审查"
     status = row.get("status")
     if status == "passed":
@@ -581,7 +596,7 @@ def downstream_allowed(folder, spec=None, brief=""):
     if state.get("confirmed_script_hash") != script_hash or state.get("confirmed_context_hash") != context_hash:
         return False, "剧本尚未人工确认，或确认后正文/上下文已变"
     row = state.get("script") or {}
-    if row.get("script_hash") != script_hash or row.get("context_hash") != context_hash:
+    if row.get("script_hash") != script_hash or row_context_hash(row) != context_hash:
         return False, "剧本审查与当前正文不一致"
     if row.get("status") == "passed":
         return True, ""
@@ -1135,7 +1150,7 @@ def public_semantic(folder, spec=None, brief=""):
     delivery = state.get("delivery") or {}
     confirmed = state.get("confirmed_script_hash") or ""
     allowed, allow_reason = downstream_allowed(folder, spec, brief) if script and not clash else (False, clash or "还没有剧本")
-    script_fresh = bool(row) and row.get("script_hash") == script_hash and row.get("context_hash") == context_hash
+    script_fresh = bool(row) and row.get("script_hash") == script_hash and row_context_hash(row) == context_hash
     return {
         "script_status": (row.get("status") if script_fresh else "") or ("failed" if clash else "pending"),
         "script_reason": clash or (row.get("reason") if script_fresh else "还没有对当前剧本的语义审查"),
@@ -1178,6 +1193,7 @@ def store_prepared_script_review(folder, spec, brief, prepared):
         "issues": list(prepared.get("issues") or []),
         "script_hash": script_hash,
         "context_hash": context_hash,
+        "base_context_hash": content_hash(story_context(folder, brief)),
     }
     if prepared.get("cache_key"):
         row["cache_key"] = prepared.get("cache_key")
