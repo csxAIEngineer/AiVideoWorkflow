@@ -344,26 +344,6 @@ def _loads_json_text(blob):
         return json.loads(repaired)
 
 
-def _debug_log(hypothesis, location, message, data):
-    # region agent log
-    try:
-        import time
-
-        payload = {
-            "sessionId": "ee5fa7",
-            "hypothesisId": hypothesis,
-            "location": location,
-            "message": message,
-            "data": data,
-            "timestamp": int(time.time() * 1000),
-        }
-        with open("/Users/shaneson/AiVideo/.cursor/debug-ee5fa7.log", "a", encoding="utf-8") as handle:
-            handle.write(json.dumps(payload, ensure_ascii=False) + "\n")
-    except OSError:
-        pass
-    # endregion
-
-
 def _loads_spec(blob, brief=""):
     data = _loads_json_text(blob)
     step = script_step_id(brief)
@@ -371,20 +351,6 @@ def _loads_spec(blob, brief=""):
     if step and step != "5" and text:
         return data
     if not isinstance(data, dict) or not any(data.get(key) for key in _SPEC_KEYS):
-        # region agent log
-        keys = [str(key) for key in list(data)[:12]] if isinstance(data, dict) else []
-        _debug_log(
-            "A",
-            "AI/script.py:_loads_spec",
-            "parsed json rejected",
-            {
-                "isDict": isinstance(data, dict),
-                "keys": keys,
-                "textLen": len(str(data.get("text") or "")) if isinstance(data, dict) else 0,
-                "specKeyHits": [key for key in _SPEC_KEYS if isinstance(data, dict) and data.get(key)],
-            },
-        )
-        # endregion
         error = ValueError("模型没有返回 JSON")
         error.spec_data = data
         raise error

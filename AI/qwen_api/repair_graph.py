@@ -77,35 +77,8 @@ def repair_job_nodes(brief):
 def run_repair(brief, model, model_name=None, trace_path="", kind="write", job_id=""):
     """Run the repair graph and return the collected blocks."""
     units = repair_units_in(brief)
-    # #region agent log
-    from AI.qwen_api.graph import _burst_log
-
-    _burst_log(
-        "C",
-        "repair_graph.py:run_repair",
-        "repair fan size",
-        {"units": len(units), "ids": [unit.get("id") for unit in units]},
-    )
-    # #endregion
     tokens, retry_tokens, timeout = _repair_budget(brief)
     app = compile_repair_graph(units, model, kind, tokens, retry_tokens, timeout)
-    # region agent log
-    try:
-        import time
-        payload = {
-            "sessionId": "ee5fa7",
-            "runId": "post-fix",
-            "hypothesisId": "H-graph",
-            "location": "AI/qwen_api/repair_graph.py",
-            "message": "repair graph compiled",
-            "data": {"nodes": len(units) + 1, "units": [unit.get("id") for unit in units]},
-            "timestamp": int(time.time() * 1000),
-        }
-        with open("/Users/shaneson/AiVideo/.cursor/debug-ee5fa7.log", "a", encoding="utf-8") as handle:
-            handle.write(json.dumps(payload, ensure_ascii=False) + "\n")
-    except OSError:
-        pass
-    # endregion
     state = app.invoke({
         "kind": kind,
         "brief": str(brief or ""),

@@ -20,7 +20,6 @@ import subprocess
 import sys
 import tempfile
 import threading
-import time
 import traceback
 import uuid
 from collections import OrderedDict
@@ -1438,29 +1437,6 @@ def answer_gate(project, text):
         pipeline["repairs"] = 0
         pipeline["auto_retries"] = 0
         pipeline["machine_repairs"] = 0
-        # region agent log
-        try:
-            import json as _json
-            import time as _time
-
-            with open("/Users/shaneson/AiVideo/.cursor/debug-ee5fa7.log", "a", encoding="utf-8") as handle:
-                handle.write(
-                    _json.dumps(
-                        {
-                            "sessionId": "ee5fa7",
-                            "hypothesisId": "H9",
-                            "location": "end/server.py:answer_gate",
-                            "message": "retry unfinished write",
-                            "data": {"current": current, "action": "write"},
-                            "timestamp": int(_time.time() * 1000),
-                        },
-                        ensure_ascii=False,
-                    )
-                    + "\n"
-                )
-        except OSError:
-            pass
-        # endregion
         _enqueue_stage(project, pipeline, project.get("stage") or "再写这一段")
         return public_view(read_project(project["id"]) or project)
     if body == STORYBOARD_KEEP and current == "storyboard" and not passed:
@@ -2064,15 +2040,6 @@ def _store_aspect(project, aspect):
     else:
         brief = (brief.rstrip() + "\n画幅：" + aspect).strip()
     project["brief"] = brief
-    # #region agent log
-    try:
-        _kept = re.search(r"画幅\s*[:：]\s*(\S+)", brief)
-        _line = json.dumps({"sessionId": "77976e", "runId": "post-fix", "hypothesisId": "G", "location": "end/server.py:_store_aspect", "message": "aspect stored", "data": {"aspect": aspect, "kept": _kept.group(1) if _kept else ""}, "timestamp": int(time.time() * 1000)}, ensure_ascii=False)
-        with open("/Users/shaneson/AiVideo/.cursor/debug-77976e.log", "a", encoding="utf-8") as _handle:
-            _handle.write(_line + "\n")
-    except Exception:
-        pass
-    # #endregion
     write_project(project)
     spec = load_spec(project["id"]) or {}
     spec["aspect_ratio"] = aspect

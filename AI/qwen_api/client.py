@@ -295,27 +295,6 @@ class QwenClient(object):
 
     def _open_request(self, request, timeout):
         opener = self._opener or urllib.request.urlopen
-        # region agent log
-        try:
-            body = getattr(request, "data", None)
-            payload = {
-                "sessionId": "eab7ec",
-                "runId": "post-fix",
-                "hypothesisId": "A",
-                "location": "AI/qwen_api/client.py:_open_request",
-                "message": "request body before urlopen",
-                "data": {
-                    "bodyType": type(body).__name__,
-                    "timeout": timeout if isinstance(timeout, (int, float)) else type(timeout).__name__,
-                    "method": request.get_method(),
-                },
-                "timestamp": int(__import__("time").time() * 1000),
-            }
-            with open("/Users/shaneson/AiVideo/.cursor/debug-eab7ec.log", "a", encoding="utf-8") as handle:
-                handle.write(json.dumps(payload, ensure_ascii=False) + "\n")
-        except OSError:
-            pass
-        # endregion
         return opener(request, timeout=timeout)
 
     @staticmethod

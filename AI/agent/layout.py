@@ -47,21 +47,6 @@ class AgentLayout(object):
 
     def write(self, brief, skill_pack, debug_dir=None, model=None, template=None, job_id=""):
         task = suite_task_for(brief)
-        # #region agent log
-        from AI.qwen_api.graph import _burst_log
-
-        _burst_log(
-            "D",
-            "layout.py:write",
-            "write path",
-            {
-                "task": task or "single",
-                "briefChars": len(brief or ""),
-                "feed": "任务：提示词封装" in (brief or ""),
-                "repair": task == "repair",
-            },
-        )
-        # #endregion
         if task == "repair":
             from AI.qwen_api.repair_graph import run_repair
 

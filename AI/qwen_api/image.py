@@ -119,30 +119,6 @@ class QwenImageClient(object):
             "input": {"messages": [{"role": "user", "content": content}]},
             "parameters": parameters,
         }
-        # region agent log
-        try:
-            import json
-            import time
-            payload = {
-                "sessionId": "eab7ec",
-                "runId": "post-fix",
-                "hypothesisId": "M",
-                "location": "AI/qwen_api/image.py:submit_image",
-                "message": "image submit model",
-                "data": {
-                    "model": IMAGE_MODEL,
-                    "hasImage": bool(urls),
-                    "size": parameters.get("size") or "",
-                    "thinkingMode": parameters.get("thinking_mode"),
-                    "promptExtend": "prompt_extend" in parameters,
-                },
-                "timestamp": int(time.time() * 1000),
-            }
-            with open("/Users/shaneson/AiVideo/.cursor/debug-eab7ec.log", "a", encoding="utf-8") as handle:
-                handle.write(json.dumps(payload, ensure_ascii=False) + "\n")
-        except OSError:
-            pass
-        # endregion
         data = self.client.request("POST", IMAGE_PATH, body, timeout=timeout, headers=ASYNC_HEADER)
         task = ImageTask(data)
         if not task.id:

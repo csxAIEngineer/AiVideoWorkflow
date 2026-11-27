@@ -218,29 +218,6 @@ def merge_specs(parts):
     title = _first_title(parts)
     if title:
         merged["title"] = title
-    # region agent log
-    try:
-        import time
-
-        payload = {
-            "sessionId": "ee5fa7",
-            "runId": "post-fix",
-            "hypothesisId": "D",
-            "location": "AI/agent/batch.py:merge_specs",
-            "message": "merged batch fields",
-            "data": {
-                "keys": [key for key in list(merged)[:12]],
-                "textLen": len(str(merged.get("text") or "")),
-                "internalLen": len(str(merged.get("internal") or "")),
-                "scriptLen": len(str(merged.get("script") or "")),
-            },
-            "timestamp": int(time.time() * 1000),
-        }
-        with open("/Users/shaneson/AiVideo/.cursor/debug-ee5fa7.log", "a", encoding="utf-8") as handle:
-            handle.write(json.dumps(payload, ensure_ascii=False) + "\n")
-    except OSError:
-        pass
-    # endregion
     if not any(merged.get(key) for key in TEXT_KEYS + LIST_KEYS):
         raise RuntimeError("分批没有写出规格字段。")
     return merged
