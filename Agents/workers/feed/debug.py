@@ -1,7 +1,9 @@
 """Packing debug sidecars written beside the project."""
 
 import json
+import os
 import re
+import tempfile
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -31,6 +33,13 @@ from Agents.workers.feed.skeleton import (
 # Packing diagnosis. This log is written on every generate attempt, including
 # when AIVIDEO_DEBUG_TRACE is off. It does not change the draft.
 _INLINE_CHARS = 4000
+
+# ER-04: folder-less writes are opt-in. Without AIVIDEO_FEED_DEBUG_DIR the log
+# goes to a per-user temp dir, never the repo data/ root. The jsonl rolls one
+# backup at the size cap and sidecars are capped so runs cannot grow forever.
+_FEED_DEBUG_DIR_ENV = "AIVIDEO_FEED_DEBUG_DIR"
+_MAX_JSONL_BYTES = 4 * 1024 * 1024
+_MAX_SIDECARS = 200
 
 
 _DEBUG_LOCK = threading.Lock()
@@ -72,12 +81,17 @@ _META_INT_KEYS = ("input_tokens", "output_tokens", "reasoning_tokens")
 
 
 def resolve_feed_debug_dir(folder):
-    """Project ``debug/`` when a folder was passed, otherwise the repo ``data/`` dir."""
+    """Project ``debug/`` when a folder was passed, otherwise opt-in.
+
+    A folder-less call only writes to an explicit ``AIVIDEO_FEED_DEBUG_DIR``;
+    the default is a temp dir so tests and ad-hoc runs never fill repo ``data/``.
+    """
     if str(folder or "").strip():
         return Path(folder) / "debug"
-    from end.db import ROOT
-
-    return Path(ROOT) / "data"
+    opt_in = str(os.environ.get(_FEED_DEBUG_DIR_ENV) or "").strip()
+    if opt_in:
+        return Path(opt_in)
+    return Path(tempfile.gettempdir()) / "aivideo-feed-debug"
 
 
 def _redact_debug(text):
@@ -186,6 +200,28 @@ def _store_debug_text(directory, folder, attempt, label, text):
     if len(stored) <= _INLINE_CHARS:
         ref["text"] = stored
     return ref
+
+
+def _rotate_debug_log(path):
+    """Bound feed-debug.jsonl: roll one backup once the size cap is reached."""
+    try:
+        if path.exists() and path.stat().st_size >= _MAX_JSONL_BYTES:
+            os.replace(path, path.parent / (path.name + ".1"))
+    except OSError:
+        pass
+
+
+def _prune_sidecars(directory):
+    """Keep at most _MAX_SIDECARS feed-attempt sidecars, oldest first."""
+    try:
+        files = sorted(
+            directory.glob("feed-attempt-*.txt"),
+            key=lambda item: item.stat().st_mtime,
+        )
+        for old in files[: max(len(files) - _MAX_SIDECARS, 0)]:
+            old.unlink()
+    except OSError:
+        pass
 
 
 def _materialize_decision(text, state):
@@ -325,8 +361,10 @@ def write_feed_debug(
     path = directory / "feed-debug.jsonl"
     line = json.dumps(record, ensure_ascii=False) + "\n"
     with _DEBUG_LOCK:
+        _rotate_debug_log(path)
         with path.open("a", encoding="utf-8") as handle:
             handle.write(line)
+        _prune_sidecars(directory)
     return path
 
 

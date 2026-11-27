@@ -65,7 +65,8 @@ _LOCKED = (
     "AI/skills/manju-laoli-skill/sd-feed-engine/scripts/gate_check.py",
     "AI/skills/manju-laoli-skill/short-drama-director/scripts/validate_prompt.py",
     "AI/skills/manju-laoli-skill/short-drama-director/scripts/build_board_lite.py",
-    "AI/skills/manju-laoli-skill/short-drama-director/scripts/compile_feed.py",
+    # compile_feed.py 已随 SK-10 归档至 AI/skills/_archive/（冻结历史快照，
+    # 唯一引用方 check_package 同被归档）；词汇锁只守护活体代码。
     "AI/skills/manju-laoli-skill/short-drama-director/scripts/audit_contract.py",
 )
 

@@ -209,20 +209,95 @@ class FeedDebugLogTest(unittest.TestCase):
         self.assertEqual(record["selected_nodes"], [named])
         self.assertEqual(record["machine_errors"], "画风锁：第一行不是锁定句")
 
-    def test_missing_folder_uses_repo_data_dir(self):
-        self.assertEqual(resolve_feed_debug_dir(""), ROOT / "data")
-        self.assertEqual(resolve_feed_debug_dir("/tmp/proj"), Path("/tmp/proj/debug"))
+    def test_missing_folder_defaults_to_temp_not_repo_data(self):
+        # ER-04: without an explicit opt-in the folder-less log must never
+        # land in the repo data/ root; the default is a per-user temp dir.
         with tempfile.TemporaryDirectory() as tmp:
-            with patch("end.db.ROOT", Path(tmp)):
+            with patch.dict(os.environ), patch(
+                "Agents.workers.feed.debug.tempfile.gettempdir", return_value=tmp
+            ):
+                os.environ.pop("AIVIDEO_FEED_DEBUG_DIR", None)
+                default = resolve_feed_debug_dir("")
+                self.assertEqual(default, Path(tmp) / "aivideo-feed-debug")
+                self.assertNotEqual(default, ROOT / "data")
                 path = write_feed_debug(
                     {"project_id": "no-folder", "project_folder": ""},
                     1,
                     "简报",
                     [],
                 )
-            self.assertEqual(path, Path(tmp) / "data" / "feed-debug.jsonl")
+            self.assertEqual(path, Path(tmp) / "aivideo-feed-debug" / "feed-debug.jsonl")
             record = json.loads(path.read_text(encoding="utf-8"))
             self.assertEqual(record["project_id"], "no-folder")
+
+    def test_missing_folder_opt_in_env_writes_explicit_dir(self):
+        self.assertEqual(resolve_feed_debug_dir("/tmp/proj"), Path("/tmp/proj/debug"))
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.dict(os.environ, {"AIVIDEO_FEED_DEBUG_DIR": tmp}):
+                self.assertEqual(resolve_feed_debug_dir(""), Path(tmp))
+                path = write_feed_debug(
+                    {"project_id": "opt-in", "project_folder": ""},
+                    1,
+                    "简报",
+                    [],
+                )
+            self.assertEqual(path, Path(tmp) / "feed-debug.jsonl")
+            record = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(record["project_id"], "opt-in")
+
+    def test_folderless_loop_does_not_touch_repo_data(self):
+        # ER-04 acceptance: the unsealed path used by loop tests without a
+        # project_folder (e.g. test_worker_complete) must leave data/ intact.
+        data_root = ROOT / "data"
+        jsonl = data_root / "feed-debug.jsonl"
+        before = {p.name for p in data_root.glob("feed-attempt-*.txt")}
+        before_size = jsonl.stat().st_size if jsonl.exists() else None
+        feed = unit_heading(1, 1) + "\n第一版封装正文。\n"
+
+        def complete(role, messages, return_meta=False):
+            if role == "critic":
+                return ACCEPT
+            if role == "director":
+                return json.dumps({"feed": feed}, ensure_ascii=False)
+            return json.dumps({"text": "节点"}, ensure_ascii=False)
+
+        with patch.dict(os.environ, {"AIVIDEO_DEBUG_TRACE": "0"}):
+            os.environ.pop("AIVIDEO_FEED_DEBUG_DIR", None)
+            result = run_feed_loop(
+                "分镜正文",
+                opening="任务：提示词封装\n分镜：\n她推门。",
+                max_attempts=1,
+                complete=complete,
+                checker=lambda text, state: dict(PASS),
+            )
+        self.assertEqual(result["status"], "pass", result)
+        after = {p.name for p in data_root.glob("feed-attempt-*.txt")}
+        self.assertEqual(after, before)
+        after_size = jsonl.stat().st_size if jsonl.exists() else None
+        self.assertEqual(after_size, before_size)
+
+    def test_jsonl_rotates_when_over_cap(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            state = {"project_id": "rotate", "project_folder": str(folder)}
+            with patch("Agents.workers.feed.debug._MAX_JSONL_BYTES", 200):
+                for attempt in range(1, 5):
+                    path = write_feed_debug(state, attempt, "简报" * 50, [])
+            # Each record exceeds the 200-byte cap, so every write rolls the
+            # previous one into a single backup; no unbounded .2/.3 files.
+            self.assertTrue((folder / "debug" / "feed-debug.jsonl.1").is_file())
+            self.assertFalse((folder / "debug" / "feed-debug.jsonl.2").exists())
+            self.assertEqual(len(path.read_text(encoding="utf-8").splitlines()), 1)
+
+    def test_sidecar_count_is_capped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            state = {"project_id": "cap", "project_folder": str(folder)}
+            with patch("Agents.workers.feed.debug._MAX_SIDECARS", 5):
+                for attempt in range(1, 9):
+                    write_feed_debug(state, attempt, "简报", [])
+            sidecars = list((folder / "debug").glob("feed-attempt-*.txt"))
+            self.assertLessEqual(len(sidecars), 5)
 
     def test_packing_loop_writes_debug_when_trace_is_off(self):
         folder = Path(tempfile.mkdtemp())
