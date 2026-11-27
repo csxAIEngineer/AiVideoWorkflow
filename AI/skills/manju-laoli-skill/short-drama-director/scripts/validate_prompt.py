@@ -20,7 +20,8 @@
         不跑稿件级判据——见 _looks_like_feed 注）
 
   • --model 2.5 / 2.0 → C1~C26（Seedance 侧，本文件主体；另含增量主码 C27a~d / C28a~c / C29 / C30a~d · 编号不重排）
-  • --model h3        → H1~H12（MiniMax H3 格式支线，时长 4–15s，规程见 references/h3-adapter.md）
+  • --model h3        → H1~H12（MiniMax H3 格式支线，时长 4–15s，规程见 references/h3-adapter.md，
+                        该文件已归档至 AI/skills/_archive/；h3 视频现走万相 3.0，见 references/wan-adapter.md）
   • --model wan       → H1~H12 结构判据 + 万相 2–30s 时长窗（H3 格式稿走万相通道时用；
                         万相官方公式稿的七栏机检在 end/gates.py，规程见 references/wan-adapter.md）
   • --track 1|2|3|4   → 赛道分流（〇·0 强制分流锁：1 国内剧 / 2 海外剧 / 3 解说叙事 /
@@ -3790,6 +3791,13 @@ def validate(text, model="2.5", mode="new", track="1", combat="auto", c23="auto"
             _sdir = _os.path.dirname(_os.path.abspath(__file__))
             if _sdir not in _sys.path:
                 _sys.path.insert(0, _sdir)
+            # SK-10: sd_core.py 已随开发脚本归档到 AI/skills/_archive/（运行态不传 --state）。
+            # 归档目录同步进 sys.path，--state 对账仍可用；缺失时下方 except 降级为 WARN。
+            _arch_sdir = _os.path.normpath(_os.path.join(
+                _sdir, "..", "..", "..", "_archive", "manju-laoli-skill",
+                "short-drama-director", "scripts"))
+            if _os.path.isdir(_arch_sdir) and _arch_sdir not in _sys.path:
+                _sys.path.insert(0, _arch_sdir)
             import sd_core as _sdc
             _st_iss, _st_wrn = _sdc.verify_feed_against_state(_raw_text_for_c30, state_data)
             issues.extend(_st_iss)

@@ -210,8 +210,10 @@ def _header(context):
 
 def parse_route(context, stage="P4"):
     header = _header(context)
+    # SK-09: 兜底正则同时认简写（模型：2.5/2.0/h3）。简报头部被非路由键（如「素材来源」）
+    # 截断时，_header 拿不到模型行，简写也必须能识别，否则会误落兜底。
     model = _model_code(header.get("模型")) or _model_code(
-        _search(r"模型\s*[:：]\s*(Seedance 2\.5|Seedance 2\.0|MiniMax H3)", context)
+        _search(r"模型\s*[:：]\s*(Seedance 2\.5|Seedance 2\.0|MiniMax H3|2\.5|2\.0|[Hh]3)", context)
     )
     combat = header.get("动作档") or _search(r"动作强度\s*[:：]\s*(R[1-3])", context) or "none"
     return {
@@ -219,7 +221,9 @@ def parse_route(context, stage="P4"):
         "track": header.get("赛道") or _search(r"赛道\s*[:：]\s*([1-4])", context) or "1",
         "source": header.get("来源") or _search(r"素材来源\s*[:：]\s*([1-4])", context) or "1",
         "combat": combat or "none",
-        "model": model or "2.5",
+        # SK-09: 缺模型行时兜底产品默认 h3（locks 默认 h3、mount_header 恒带模型行，
+        # 视频走万相 3.0）。旧兜底 "2.5" 会让缺行简报误加载 Seedance 全包并出 [Shot N] At 语法。
+        "model": model or "h3",
         "mode": header.get("素材形态") or "M1",
         "only": header.get("只加载") or "",
         "previs": header.get("预演") in ("1", "true", "是"),
