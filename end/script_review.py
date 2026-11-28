@@ -82,13 +82,61 @@ def set_reviewer(fn):
     _REVIEWER = fn
 
 
+# Critic/generator budgets from Agents/text.py _BUDGET (CRITIC_TOKENS /
+# GENERATOR_TOKENS / CRITIC_TIMEOUT). A long issues report must not be cut
+# at the old 1800-token short-ask cap: a cut report parses as non-JSON and
+# burns a whole repair round. Kept as literals so this module adds no new
+# cross-layer import edge (tests/test_import_contract.py).
+_REVIEW_TOKENS = 4000
+_REVIEW_RETRY_TOKENS = 16000
+_REVIEW_TIMEOUT = 180
+
+
+def _review_cut(meta, text):
+    """True when the output budget cut this reply. Diagnostics only, never a pass.
+
+    Stop metadata decides when the backend sends it (``ask_text`` with
+    ``return_meta=True``, SF-03). A ``text.ask`` backend that sends no
+    metadata falls back to the shared truncation classifier (SF-05).
+    """
+    meta = meta if isinstance(meta, dict) else {}
+    if str(meta.get("finish_reason") or "") == "length":
+        return True
+    if str(meta.get("incomplete_reason") or "") == "max_output_tokens":
+        return True
+    from json_object import json_failure_kind
+
+    return json_failure_kind(text) == "truncated"
+
+
 def complete_review(messages):
-    """One review completion. Tests inject this. Production uses ``text.ask``."""
+    """One review completion. Tests inject this. Production uses ``text.ask``.
+
+    Returns the raw report text for ``parse_issues`` (the ``_REVIEWER`` seam
+    still returns str). The critic budget replaces the old 1800 cap; a report
+    that is still cut is retried once with the generator budget inside this
+    same sync call. Still cut after the retry raises, so the row records a
+    truncation reason instead of a misleading bad-JSON failure.
+    """
     if _REVIEWER is not None:
         return _REVIEWER(messages)
     from end.ai_client import ask_text
 
-    return ask_text(messages, timeout=90, max_output_tokens=1800)
+    meta = ask_text(
+        messages, timeout=_REVIEW_TIMEOUT, max_output_tokens=_REVIEW_TOKENS, return_meta=True
+    )
+    text = str(meta.get("text") or "") if isinstance(meta, dict) else str(meta or "")
+    if parse_issues(text) is None and _review_cut(meta, text):
+        meta = ask_text(
+            messages,
+            timeout=_REVIEW_TIMEOUT,
+            max_output_tokens=_REVIEW_RETRY_TOKENS,
+            return_meta=True,
+        )
+        text = str(meta.get("text") or "") if isinstance(meta, dict) else str(meta or "")
+        if parse_issues(text) is None and _review_cut(meta, text):
+            raise RuntimeError("语义审查报告被 token 预算截断，加大预算重试后仍不完整")
+    return text
 
 
 def content_hash(text):
