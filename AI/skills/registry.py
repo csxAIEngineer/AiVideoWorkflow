@@ -350,7 +350,13 @@ def _script_step_body(step, engine, doctor, refine):
             )
         return "\n\n".join(parts)
     if step == "6":
-        return _read_original(engine / "roundtable-review.md")
+        # SK-03: 审核机制（第一部分 §1.1–1.11）拆到 roundtable-review-protocol.md；
+        # roundtable-review.md 只保留 §1.12 台词七维诊断与第二三四部分写稿规则。
+        # 剧本审核步仍挂载全文：两份拼接与拆分前原文逐字一致。
+        return "\n\n".join((
+            _read_original(engine / "roundtable-review-protocol.md"),
+            _read_original(engine / "roundtable-review.md"),
+        ))
     raise RuntimeError("没有这一步剧本")
 
 
@@ -403,6 +409,10 @@ LOCK_FILES = (
 )
 # Story bible and episode planning stay in the skill pack. The script
 # generator does not dispatch them.
+# SK-03: roundtable-review.md 在此只含写稿侧内容（§1.12 台词七维诊断 +
+# 第二三四部分连续性/过桥/深读规则）；五席审核机制在 roundtable-review-protocol.md，
+# 仅由 script_step_pack("6") 挂载。路径不可改名：end/stage_runner._SCRIPT_CHAIN
+# 按此路径落盘 06-圆桌.md，既有测试也钉住该路径。
 SCRIPT_FILES = (
     "sd-script-engine/references/formal-script.md",
     "sd-script-engine/references/dialogue-naturalization.md",

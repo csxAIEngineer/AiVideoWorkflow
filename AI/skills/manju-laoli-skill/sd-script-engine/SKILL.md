@@ -128,7 +128,7 @@ B. 完整执行：自动完成IP、全局开发、分集与剧本；每批剧本
 → ③全剧开发圣经           → references/story-bible-and-ip.md（圣经部分）
 → ④分集规划【分集选择门】  → references/episode-planning.md
 → ⑤正式剧本【按批生产】    → references/six-stage-pipeline.md 第⑤阶段（★ 第 8 道工序「台词改写」前必过**台词拟人化过站** → references/dialogue-naturalization.md）
-→ ⑥五席圆桌审核【用户决策门】→ references/roundtable-review.md
+→ ⑥五席圆桌审核【用户决策门】→ references/roundtable-review-protocol.md + references/roundtable-review.md
 → 用户决定：接受 → 下一批或完成剧本包；修改 → 一次精修/重写 → 回到⑥
 
 ※ 赛道② 海外剧：以上全链**全程叠加 `sd-overseas-engine`**
@@ -168,7 +168,7 @@ B. 完整执行：自动完成IP、全局开发、分集与剧本；每批剧本
 - 回复：2
 ```
 
-`B/NOT_READY` 选择 1 时必须明确记录 `USER_ACCEPTED_QUALITY_RISK`，等级保持原值。没有用户选择时不得自动修改、写下一批或宣布项目通过。详见 [roundtable-review.md](references/roundtable-review.md)。
+`B/NOT_READY` 选择 1 时必须明确记录 `USER_ACCEPTED_QUALITY_RISK`，等级保持原值。没有用户选择时不得自动修改、写下一批或宣布项目通过。详见 [roundtable-review-protocol.md](references/roundtable-review-protocol.md)。
 
 ### 精修与复审
 
@@ -195,7 +195,8 @@ B. 完整执行：自动完成IP、全局开发、分集与剧本；每批剧本
 | [references/external-script-polish.md](references/external-script-polish.md) | **外来剧本润色层（★ 2026-10-13 新增）：触发条件五条检测 + 润色边界三禁（不改台词/事件/人物）+ 六件产出物 + 回签流程 + 落点命名** —— 外部标准剧本 → 适配本包分镜的剧本 |
 | [references/story-bible-and-ip.md](references/story-bible-and-ip.md) | 阶段② IP 与角色开发（工作表/喜爱路径/记忆点/视觉包装/类型适配/IP质量门）+ 阶段③全剧开发圣经（三遍通读/系列架构/改编蓝图/容量诊断） |
 | [references/episode-planning.md](references/episode-planning.md) | 阶段④分集规划（观众理解与留存/分集边界与长线/策划师岗位与九轮工作流/编剧室模板/短剧结构）+ **平台节奏矩阵与节奏档位四档 + 呼吸镜头合法条件 + 平台节奏红线 + R1-R6 速查（§七 · 五）** |
-| [references/roundtable-review.md](references/roundtable-review.md) | 阶段⑥五席圆桌审核制 + 叙事连续性与反碎片化 + 单集开场与相邻集过桥契约 + 全上下文深读契约 + **防捧杀硬规则与「会诊一致度过高」警报（§1.11）+ 台词七维诊断框架（§1.12）** |
+| [references/roundtable-review-protocol.md](references/roundtable-review-protocol.md) | 阶段⑥五席圆桌审核制（席位/权重/评分/硬门/市场基准/MANIFEST）+ **防捧杀硬规则与「会诊一致度过高」警报（§1.11）**；仅审核步挂载 |
+| [references/roundtable-review.md](references/roundtable-review.md) | 台词七维诊断框架（§1.12）+ 叙事连续性与反碎片化 + 单集开场与相邻集过桥契约 + 全上下文深读契约；写稿与审核步均挂载 |
 | [references/dialogue-naturalization.md](references/dialogue-naturalization.md) | **台词拟人化引擎（★ 2026-10-13 新增 · 台词语感唯一权威 · 生成侧）：称呼系统（四要素 + 变体矩阵 + 一致性铁律 + `ADDRESS_LEDGER`）+ 书面→口语**分题材**对照表（现代禁用虚词 / 古装违和现代词）+ 「撒碎屑」四法（打断·掉尾·重复·语气词）+ 机械化认症表 10 条 + 同口吻识别法 + **台词拟人化过站（阶段⑤ 第 8 道工序前的硬产出）** + 机检口径（C28a~c）** —— 治「台词机械化 / 不够拟人 / 缺称呼」 |
 
 每次只完整读取当前阶段所需的规则库文件，不一次全部加载。

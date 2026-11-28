@@ -34,7 +34,7 @@
 | ③全剧开发圣经 | ②已锁定 | `02_story/` 十件套 **+ 《世界锚卡》《人物锚卡》（★ 2026-10-12 强制，见 `story-bible-and-ip.md` §1.11）** | 故事十五项质量门全 PASS **+ 世界锚卡七铁律 PASS + 人物锚卡四铁律 PASS** | story-bible-and-ip.md |
 | ④分集规划 | ②③已锁定；分集选择门已过 | `03_episodes/` 六件套 **+ 《因果与关系表》（★ 2026-10-12 强制，见 `episode-planning.md`）** | 分集质量门全 PASS；无连续三集同公式 **+ 因果与关系表六铁律 PASS（含情节点密度下限：15 秒段 ≥1 / 单集 ≥5）** | episode-planning.md |
 | ⑤正式剧本 | ①②③④已锁定 | `04_scripts/` 干净剧本 + 审稿层 | 二十五项锁稿质量门全 PASS | 本文件第⑤节 |
-| ⑥五席圆桌审核 | 本批⑤基础校验通过 | `04_roundtable/` 批次评审包 | 六项硬门；等级+`AWAITING_USER_DECISION` | roundtable-review.md |
+| ⑥五席圆桌审核 | 本批⑤基础校验通过 | `04_roundtable/` 批次评审包 | 六项硬门；等级+`AWAITING_USER_DECISION` | roundtable-review-protocol.md + roundtable-review.md |
 | 04F 精修/重写 | 用户明确选择 `REFINE_OR_REWRITE` | `04_refinement/` 一个新版本 | 十二项回归门全 PASS；`READY_FOR_04R` | 本文件第⑦节 |
 
 ## 二、两种制作模式
@@ -487,7 +487,7 @@ quality_gates:
 
 产出：`04_roundtable/BATCH-###/` 十二件套 + 全剧 `SERIES_REVIEW_LEDGER.json`。
 
-门禁：六项硬门全过才可评 S/A；任何等级统一 `decision: AWAITING_USER_DECISION`，等待用户选择 `PROCEED_CURRENT` 或 `REFINE_OR_REWRITE`。完整规范见 [roundtable-review.md](roundtable-review.md)。
+门禁：六项硬门全过才可评 S/A；任何等级统一 `decision: AWAITING_USER_DECISION`，等待用户选择 `PROCEED_CURRENT` 或 `REFINE_OR_REWRITE`。完整规范见 [roundtable-review-protocol.md](roundtable-review-protocol.md)。
 
 ## 八、授权后精修或重写（04F）
 
@@ -641,4 +641,4 @@ quality_gates:
 如果某视角真的找不到问题 → 说明评估深度不够，需重新评估。
 ```
 
-**与圆桌审核的关系**：本节的"五视角审稿"用于**大纲/初稿阶段**；`roundtable-review.md` §1.11 的"五席圆桌 + 会诊一致度过高警报"用于**批次评审阶段**。两者**层层递进**——先五视角自审，再上圆桌。审稿阶段同样适用 §1.11 的禁用泛话清单。
+**与圆桌审核的关系**：本节的"五视角审稿"用于**大纲/初稿阶段**；`roundtable-review-protocol.md` §1.11 的"五席圆桌 + 会诊一致度过高警报"用于**批次评审阶段**。两者**层层递进**——先五视角自审，再上圆桌。审稿阶段同样适用 §1.11 的禁用泛话清单。
