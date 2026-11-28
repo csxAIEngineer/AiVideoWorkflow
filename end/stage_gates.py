@@ -17,7 +17,13 @@ from end.board_shots import (
     bind_feed_document,
     shots_are_placeholder,
 )
-from end.gates import check_asset_blocks, invented_upload_claim, unverified_claim
+from end.gates import (
+    check_asset_blocks,
+    dialogue_emotion_claim,
+    invented_upload_claim,
+    uncovered_upload_claim,
+    unverified_claim,
+)
 from end.intake import load_intake
 from end.product_names import (
     EMPTY_DRAFT,
@@ -306,9 +312,13 @@ def check_stage(folder, stage, locks, title=""):
         claim = unverified_claim(text, mode)
         if claim:
             return False, "没看见图，却写了%s" % claim
-        invented = invented_upload_claim(text, load_intake(folder))
+        items = load_intake(folder)
+        invented = invented_upload_claim(text, items)
         if invented:
             return False, invented
+        uncovered = uncovered_upload_claim(text, items, assets=_load_spec(folder).get("assets"))
+        if uncovered:
+            return False, uncovered
         code, report = check_asset_blocks(path)
         from Agents.workers.asset_skeleton import asset_skeleton, asset_skeleton_failures
 
@@ -347,6 +357,9 @@ def check_stage(folder, stage, locks, title=""):
         _shots, field_report = project_shots(text, known_ids(spec.get("assets")))
         if field_report:
             return False, field_report
+        polluted = dialogue_emotion_claim(text)
+        if polluted:
+            return False, polluted
         from Agents.workers.storyboard_skeleton import (
             storyboard_skeleton,
             storyboard_skeleton_failures,
