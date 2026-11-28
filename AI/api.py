@@ -358,7 +358,13 @@ def text_complete(params):
 
 
 def text_ask(params):
-    """Short synchronous completion for local helpers (asset kind, etc.)."""
+    """Short synchronous completion for local helpers (asset kind, etc.).
+
+    Returns the stripped ``text`` body plus stop metadata under the names
+    ``end/ai_client.py`` ``_COMPLETION_META`` forwards, so ``ask_text`` with
+    ``return_meta=True`` can hand ``finish_reason``/``incomplete_reason`` to
+    ``complete_review._review_cut`` for precise truncation detection.
+    """
     params = params or {}
     messages = list(params.get("messages") or [])
     if not messages:
@@ -367,12 +373,25 @@ def text_ask(params):
     if params.get("model"):
         provider["model"] = params.get("model")
     model = normalize_model(provider.get("model"))
-    from AI.qwen_api.graph import generate_text
+    from AI.qwen_api.graph import invoke_text
 
     timeout = float(params.get("timeout") or 45)
     tokens = int(params.get("max_output_tokens") or 400)
-    raw = generate_text(messages, model=model, timeout=timeout, max_output_tokens=tokens)
-    return {"text": str(raw or "").strip()}
+    result = invoke_text("generate", messages, model=model, timeout=timeout, max_output_tokens=tokens)
+    if not isinstance(result, dict):
+        result = {"output": result}
+    # invoke_text names the status/error fields differently; map them onto
+    # _COMPLETION_META. ``items`` is not part of that contract and stays here.
+    return {
+        "text": str(result.get("output") or "").strip(),
+        "finish_reason": str(result.get("finish_reason") or ""),
+        "incomplete_reason": str(result.get("incomplete_reason") or ""),
+        "response_status": str(result.get("status") or ""),
+        "input_tokens": int(result.get("input_tokens") or 0),
+        "output_tokens": int(result.get("output_tokens") or 0),
+        "reasoning_tokens": int(result.get("reasoning_tokens") or 0),
+        "response_error": str(result.get("error") or ""),
+    }
 
 
 def llm_status(params):
