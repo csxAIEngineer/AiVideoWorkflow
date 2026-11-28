@@ -25,6 +25,8 @@
   A2 块内未写明 16:9 整板比例                  ERROR
   A3 九宫格缺字段 / 缺 9 格声明 / 缺标注降级    ERROR
   A4 角色缺"全图共 4 格"/"五官 10 项锁定"/声纹/负向词   ERROR
+     音色速览标签行须含真实英文标签（≥1 个英文单词、≤8 词）；
+     中文指针句/裸字段名不算——图底唯一入图文字会缺失      ERROR
   A5 角色块出现旧称"主图"（易出 5 格）          ERROR
   A6 道具缺四格字段名 / 缺"道具设定图" / 未禁手持  ERROR
   A7 块类型无法判定                          WARN
@@ -62,6 +64,50 @@ CROSS_REF_PATTERNS = [
 SCENE_GRID_FIELDS = ["【场景定位】", "【九宫格内容分配】", "【参考场景锁定模式】"]
 PROP_FIELDS = ["正面视图", "45° 侧视图", "顶部俯视图", "关键细节特写"]
 PROP_FIELDS_ALT = ["正面视图", "45°侧视图", "顶部俯视图", "关键细节特写"]
+
+# A4 音色速览标签行的字段标记。与 end/stage_runner.py 的 _VOICE_LABEL_HEAD /
+# _VOICE_LABEL_FIELD 及技能 character-portrait-templates.md §四/§七 对齐：
+# 程序补丁行 = 「【≤8 词音色速览标签】图底唯一入图文字（英文 ≤8 词）：<label>」；
+# 模型也可写 「【≤8 词音色速览标签】<label>」/「Voice Description Label: <label>」等。
+VOICE_LABEL_FIELD = re.compile(
+    r"(?:【\s*≤\s*8\s*词音色速览标签\s*】|≤\s*8\s*词音色速览标签|≤\s*8\s*词音色速览"
+    r"|音色速览标签|音色速览|速览标签|音色标签|Voice\s*Description\s*Label)",
+    re.I,
+)
+VOICE_EN_WORD = re.compile(r"[A-Za-z][A-Za-z'-]*")
+# 合规整行示例（与 stage_runner._VOICE_LABEL_HEAD + _VOICE_FALLBACK_LABEL 同源）。
+# FAIL 文案的「」里引用它：repair_units._gap_lines 本地短语修补原样插入即过检
+# （非模型），AL-2「程序化删块/重写后零模型调用过门」契约不被硬机检打破。
+VOICE_LABEL_EXAMPLE = "【≤8 词音色速览标签】图底唯一入图文字（英文 ≤8 词）：medium pitch, natural voice"
+
+
+def voice_label_payload(line):
+    """提取音色速览标签行冒号后的标签本体；无冒号则取字段标记后的正文。
+
+    行内没有标签字段标记时返回 None。程序行「【≤8 词音色速览标签】图底唯一
+    入图文字（英文 ≤8 词）：medium pitch, natural voice」取冒号后的英文标签；
+    中文指针句「【≤8 词音色速览标签】沿用本块已写的音色描述。」取出纯中文，
+    由 is_real_voice_label 判不合规。
+    """
+    text = str(line or "")
+    match = VOICE_LABEL_FIELD.search(text)
+    if not match:
+        return None
+    rest = text[match.end():].strip().lstrip("*").strip()
+    colon = re.search(r"[:：]", rest)
+    if colon:
+        rest = rest[colon.end():]
+    return rest.strip().strip("*").strip()
+
+
+def is_real_voice_label(payload):
+    """真实英文标签：≥1 个英文单词且 ≤8 词（技能 §四/§七）。
+
+    程序兜底「medium pitch, natural voice」也是真实英文 → 过，首检不会死循环。
+    """
+    text = str(payload or "")
+    words = VOICE_EN_WORD.findall(text)
+    return 1 <= len(words) <= 8 and len(text.split()) <= 8
 
 
 def _heading_title(line):
@@ -176,8 +222,22 @@ def check_block(number, title, body, kind):
             errors.append(f"A4 {tag} 角色缺「五官 10 项锁定」（模板字段名，勿改写）")
         if "声纹" not in body:
             errors.append(f"A4 {tag} 角色缺图底声纹锚（图底波形，非文字）")
-        if not re.search(r"≤\s*8\s*词|8\s*词", body):
-            errors.append(f"A4 {tag} 角色缺「≤8 词音色速览标签」")
+        # A4 音色速览标签：标签行必须承载真实英文标签（≥1 个英文单词、≤8 词），
+        # 不能只查「≤8 词」字样——中文指针句/裸字段名会让图底唯一入图文字缺失。
+        # 程序补丁（含中性兜底 medium pitch, natural voice）生成的都是真实英文 → 过。
+        payloads = [voice_label_payload(line) for line in body.splitlines()]
+        payloads = [payload for payload in payloads if payload is not None]
+        if payloads:
+            if not any(is_real_voice_label(payload) for payload in payloads):
+                errors.append(
+                    f"A4 {tag} 音色速览标签行无真实英文标签（须 ≥1 个英文单词、≤8 词；中文指针句不算）"
+                    f"——图底唯一入图文字缺失，请写角色音高/质感/情绪英文核心词，如「{VOICE_LABEL_EXAMPLE}」"
+                )
+        elif not re.search(r"≤\s*8\s*词|8\s*词", body):
+            errors.append(
+                f"A4 {tag} 角色缺「{VOICE_LABEL_EXAMPLE}」"
+                "——图底唯一入图文字；须真实英文 ≤8 词，写角色音高/质感/情绪核心词，勿照抄兜底"
+            )
         if "fifth panel" not in body.lower():
             errors.append(f"A4 {tag} 角色负向词缺 fifth panel / extra panel（防第 5 格）")
         negative = body.lower()

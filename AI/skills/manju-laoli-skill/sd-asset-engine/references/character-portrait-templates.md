@@ -113,7 +113,8 @@
 - 必含要素：音色特质（音高/质感）、语速语调（可变节奏）、情绪层次（表面与内里的反差）、适用场景（anime dubbing / short drama / 配音）。
 - 参考句式：「A female voice, medium pitch, variable speed (soft and gentle shifting to sharp and mocking). Lazy, cold, and dangerous tone with an underlying aura of extreme confidence and controlled madness. Can sound sweet and innocent on the surface, but drops to a low, cutting edge when threatened or when exposing enemies. Ideal for anime dubbing or short drama.」
 - 按角色性格改写，不得逐字照抄示例。
-- **速览标签（Voice Description Label）**：另写一个 ≤8 词的英文短标签，只保留音色核心词（音高/质感/情绪），如「deep, gravelly, feigned-weak voice, sharp eyes」。**该短标签进图**（渲染于**图底部**，全图唯一入图文字）；完整版反而**不进图**。
+- **速览标签（Voice Description Label）**：**每个角色必须亲自写真实英文短标签**——≥1 个英文单词、≤8 词，承载该角色的音高/质感/情绪核心词（如「deep, gravelly, feigned-weak voice」），按角色性格撰写，禁止照抄示例或套用中性词。**该短标签进图**（渲染于**图底部**，全图唯一入图文字）；完整版反而**不进图**。**禁止中文指针句**（如「沿用本块已写的音色描述」）——那不是标签，图底会没有文字。
+- **机检硬规则（check_asset_blocks.py A4）**：标签行冒号后必须是真实英文标签（≥1 个英文单词、≤8 词）；只写「≤8 词」字样、裸字段名或中文占位 → **FAIL**。规范行格式：`【≤8 词音色速览标签】图底唯一入图文字（英文 ≤8 词）：<英文标签>`；也接受 `【≤8 词音色速览标签】<英文标签>` 或 `Voice Description Label: <英文标签>`。
 
 ### 交付形态（硬性）
 
@@ -141,7 +142,7 @@ Voice Description Label: 〔音高/质感/情绪核心词，≤8词，如：deep
 **执行规则：**
 1. 每个角色立绘提示词按①②两项输出，缺一不可；图面另加**③ 声纹波形锚**（非文字）。
 2. **音色速览标签（② ）必须渲染于图底部**（唯一允许入图的文字）；**完整版（① ）不进图**（落点与用途见上表）。
-3. 完整版 Voice Description 禁止省略、禁止翻译成中文；速览标签禁止省略；声纹波形条禁止省略。
+3. 完整版 Voice Description 禁止省略、禁止翻译成中文；速览标签禁止省略、禁止用中文指针句或裸字段名代替（机检 A4 按标签行冒号后的英文词判定）；声纹波形条禁止省略。
 4. **提示词内不得再出现**「图中文字标注（视角名 / 脸部处理 / 角色名 / 编号）」「左上角角色名」等表述——出现即违反「除音色外零文字」纪律（负向清单见 §7.10，§七 自检拦截）。**但「图底部须标注英文音色速览标签（≤8 词）」这一句必须保留，且图底声纹波形条同样必须保留。**
 
 ## 五、同一人物多造型换装生图提示词模板
@@ -320,7 +321,7 @@ text, letters, words, caption, label, subtitle, watermark, logo, signature, ui e
 4. **图上除图底音色速览标签外，有没有任何其他文字**（视角名 / 脸部处理 / 角色名 / 编号 / 边框字 / 水印 / logo）？有 → FAIL，**只留图案 + 图底一条声纹波形 + 一行 ≤8 词短标签**。
 5. **是否只有四格**？出现了「膝盖以下至鞋 / 手部 / 材质」等特写格 → FAIL，删除并把内容并入四格描述文字。
 6. 三格全身**有没有完整到鞋**？没有 → FAIL，补「头顶至鞋完整入画、不裁脚」。
-7. **图底部有没有「横向细节条」**——内含 ① **声纹波形 / 频谱（非文字）** 与 ② **英文音色速览标签（≤8 词、清晰、无乱码、无缺字）**？缺任一 → FAIL，补上（**速览标签是全图唯一允许出现的文字**；**完整版 Voice Description 不得入图**，只留文本）。
+7. **图底部有没有「横向细节条」**——内含 ① **声纹波形 / 频谱（非文字）** 与 ② **英文音色速览标签（≤8 词、清晰、无乱码、无缺字）**？缺任一 → FAIL，补上（**速览标签是全图唯一允许出现的文字**；**完整版 Voice Description 不得入图**，只留文本）。**标签行必须带真实英文标签本体（≥1 个英文单词、≤8 词，承载角色音高/质感/情绪）——中文指针句、只有字段名没有英文标签 → 机检 A4 FAIL。**
 
 ### 7.9 与总控权威的关系
 

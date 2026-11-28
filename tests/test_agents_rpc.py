@@ -301,9 +301,15 @@ class RpcContractTest(unittest.TestCase):
         self.assertIn("image_prompts", result["shape"])
 
     def test_text_ask(self):
-        with patch("AI.qwen_api.graph.generate_text", return_value="  角色  ") as fake:
+        # #2：text_ask 改走 invoke_text 并透传停止元数据（_COMPLETION_META 键名）。
+        meta = {"output": "  角色  ", "finish_reason": "stop", "incomplete_reason": "",
+                "status": "completed", "input_tokens": 3, "output_tokens": 2,
+                "reasoning_tokens": 0, "error": ""}
+        with patch("AI.qwen_api.graph.invoke_text", return_value=meta) as fake:
             result = self.rpc("text.ask", {"messages": [{"role": "user", "content": "分类"}], "model": "other"})
-        self.assertEqual(result, {"text": "角色"})
+        self.assertEqual(result["text"], "角色")
+        self.assertEqual(result["finish_reason"], "stop")
+        self.assertEqual(result["response_status"], "completed")
         self.assertEqual(fake.call_args.kwargs["model"], "qwen3.8-flash")
 
     def test_text_ask_rejects_empty_messages(self):
@@ -316,7 +322,7 @@ class RpcContractTest(unittest.TestCase):
         def explode(*_args, **_kwargs):
             raise QwenError("未配置 TOKE_PLAN_QWEN_API_KEY", status=401)
 
-        with patch("AI.qwen_api.graph.generate_text", side_effect=explode):
+        with patch("AI.qwen_api.graph.invoke_text", side_effect=explode):
             error = self.rpc_error("text.ask", {"messages": [{"role": "user", "content": "写"}]})
         self.assertEqual(error["code"], -32000)
         self.assertEqual(error["data"]["status"], 401)
