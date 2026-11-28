@@ -13,6 +13,8 @@
     python3 scripts/real_flow_check.py --preflight     # 只测真实连通
     python3 scripts/real_flow_check.py --ab 58a8ad3c2c77:storyboard
         # 针对性 A/B：用 b0285bc（SK-03 前）的技能包重跑该阶段一次
+    python3 scripts/real_flow_check.py --stage 58a8ad3c2c77:asset
+        # 当前包（修复后 registry）单阶段重跑一次，记录首检结果；不加载 prepack
 
 产物：output/real-flow-check/<pid>/
     <stage>.md          每阶段最终成稿副本
@@ -727,6 +729,225 @@ def run_ab(pid, stage, model, max_chain=12):
     return summary
 
 
+# ---------------------------------------------------------------- 当前包单阶段重跑（修复确认）
+def audit_asset_format(folder):
+    """只读抽查：资产成稿机械格式行在位 + 模型创意行保留。
+
+    对照 asset-raw-model.md（write 返回的模型原稿，程序补丁前）：
+    - 每块按「种类：」行判型，核对机检要求的机械格式行；
+    - 原稿创意行必须逐行保留（允许已知程序变换：音色速览→≤8 词音色速览、
+      九宫格跨图引用括号删除）；新增行单独列出供人工归因。
+    """
+    from end.stage_runner import _CROSS_REF_PARENS, _PROP_FIELDS, _asset_pieces
+
+    folder = Path(folder)
+    draft = folder / "_内部_" / "assets.md"
+    final_text = draft.read_text(encoding="utf-8") if draft.is_file() else ""
+    raw_path = folder / "asset-raw-model.md"
+    raw_text = raw_path.read_text(encoding="utf-8") if raw_path.is_file() else ""
+    raw_pieces = {num: body for num, body in _asset_pieces(raw_text)}
+    rows = []
+    for number, body in _asset_pieces(final_text):
+        lines = body.splitlines()
+        title = lines[0] if lines else ""
+        kind = ""
+        for line in lines:
+            if line.startswith("种类："):
+                kind = line.split("：", 1)[1].strip()
+                break
+        if not kind:
+            for marker, name in (("（角色）", "角色"), ("（道具）", "道具"),
+                                 ("（九宫格）", "九宫格"), ("（母版）", "场景母版")):
+                if marker in title:
+                    kind = name
+                    break
+        compact = body.replace(" ", "")
+        checks = {
+            "16:9": bool(re.search(r"16\s*[:：]\s*9", body)),
+            "全图共4格": bool(re.search(r"全图共\s*4\s*格", body)),
+            "声纹": "声纹" in body,
+            "道具设定图": "道具设定图" in body,
+            "PROP_FIELDS": all(f.replace(" ", "") in compact for f in _PROP_FIELDS),
+            "全图共9格": bool(re.search(r"全图共\s*9\s*格", body)),
+        }
+        if kind == "角色":
+            required = ("16:9", "全图共4格", "声纹")
+        elif kind == "道具":
+            required = ("16:9", "全图共4格", "道具设定图", "PROP_FIELDS")
+        elif kind == "九宫格":
+            required = ("16:9", "全图共9格")
+        else:
+            required = ("16:9",)
+        missing = [k for k in required if not checks[k]]
+        raw_body = raw_pieces.get(number, "")
+        final_lines = {l.strip() for l in body.splitlines() if l.strip()}
+        raw_lines = {l.strip() for l in raw_body.splitlines() if l.strip()}
+        dropped = []
+        for line in sorted(raw_lines):
+            if line in final_lines:
+                continue
+            if line.replace("音色速览", "≤8 词音色速览", 1) in final_lines:
+                continue
+            if _CROSS_REF_PARENS.sub("", line).strip() in final_lines:
+                continue
+            dropped.append(line)
+        rows.append({
+            "figure": number,
+            "title": title,
+            "kind": kind,
+            "required_missing": missing,
+            "checks": checks,
+            "creative_lines_dropped": dropped,
+            "lines_added": sorted(final_lines - raw_lines),
+        })
+    return {
+        "blocks": len(rows),
+        "raw_draft_available": bool(raw_text.strip()),
+        "all_required_present": all(not r["required_missing"] for r in rows),
+        "creative_preserved": all(not r["creative_lines_dropped"] for r in rows),
+        "rows": rows,
+    }
+
+
+def trace_role_counts(record):
+    prompts = ((record or {}).get("input") or {}).get("prompts") or []
+    return {
+        "generator_prompts": sum(1 for p in prompts if "你是 P2 资产提示词的生成员" in str(p)),
+        "critic_prompts": sum(1 for p in prompts if "你是 P2 资产提示词的审查员" in str(p)),
+    }
+
+
+def run_stage(pid, stage, model):
+    """当前包（修复后 registry）单阶段重跑一次。镜像 run_ab 的前置成稿复制与
+    pipeline setup，但不加载 prepack。只跑该阶段一次 execute，记录首检结果；
+    绝不进入下游阶段，绝不触发出图/出片。"""
+    cases = {c["pid"]: c for c in build_cases()}
+    if pid not in cases:
+        raise SystemExit("未知案例：%s" % pid)
+    case = cases[pid]
+    main_folder = OUT / pid
+    if not main_folder.is_dir():
+        raise SystemExit("先跑主流程再重跑：%s 不存在" % main_folder)
+    project, folder = setup_project(dict(case), model, suffix="-confirm-%s" % stage)
+    # 复制前置阶段成稿与 spec（与 run_ab 相同，控制变量）
+    order = list(STAGES)
+    idx = order.index(stage)
+    for prev in order[:idx]:
+        src = main_folder / "_内部_" / DRAFT_FILE[prev]
+        if src.is_file():
+            shutil.copyfile(src, folder / "_内部_" / DRAFT_FILE[prev])
+    if (main_folder / "spec.json").is_file():
+        spec = json.loads((main_folder / "spec.json").read_text(encoding="utf-8"))
+        drop = {"script": ("script", "internal", "title"), "asset": ("image_prompts", "assets"),
+                "storyboard": ("storyboard", "previs", "shots", "storyboard_contract", "storyboard_hold"),
+                "feed": ("feed", "feed_units", "shots")}
+        for s in order[idx:]:
+            for key in drop.get(s, ()):
+                spec.pop(key, None)
+        (folder / "spec.json").write_text(json.dumps(spec, ensure_ascii=False, indent=2), encoding="utf-8")
+    locks = locks_mod.read_locks(folder)
+    accepted = order[:idx] if idx else ["recon"]
+    pipeline = initial_pipeline("feed")
+    pipeline.update({"accepted": accepted, "current": stage, "action": "write", "passed": True})
+    project["progress"]["pipeline"] = pipeline
+
+    from AI.skills import registry as local_registry
+
+    def local_load_pack(template=None, context="", stage_code="P4"):
+        return local_registry.load_skill_pack(template, context, stage_code)
+
+    base_write = local_write_factory(model)
+    raw_writes = []
+
+    def write_capture(brief, skill_pack, **kwargs):
+        result = base_write(brief, skill_pack, **kwargs)
+        try:
+            raw_writes.append(json.loads(json.dumps(result, ensure_ascii=False, default=str)))
+        except (TypeError, ValueError):
+            raw_writes.append({"_capture_error": "result not JSON-serializable"})
+        return result
+
+    print("\n==== CONFIRM %s:%s（当前包）====" % (pid, stage), flush=True)
+    records = []
+    seen_trace = set()
+    t0 = time.time()
+    outcome = None
+    try:
+        outcome = execute(project, folder, locks, write_model=write_capture, load_pack=local_load_pack)
+    except Exception as error:
+        traceback.print_exc()
+        records.append({"stage": stage, "fatal": str(error), "elapsed": round(time.time() - t0, 1)})
+    elapsed = round(time.time() - t0, 1)
+    if outcome is not None:
+        spec = outcome.get("spec")
+        if isinstance(spec, dict):
+            (folder / "spec.json").write_text(json.dumps(spec, ensure_ascii=False, indent=2), encoding="utf-8")
+        progress = outcome.get("progress") or {}
+        pipeline = dict(progress.get("pipeline") or {})
+        passed = bool(pipeline.get("passed"))
+        report = str(pipeline.get("report") or "")
+        tr = latest_trace(folder, stage, seen_trace)
+        if tr:
+            seen_trace.add(tr.get("id"))
+        rec = {
+            "stage": stage,
+            "elapsed": elapsed,
+            "first_check_passed": passed,
+            "first_check_report": report,
+            "repairs": int(pipeline.get("repairs") or 0),
+            "machine_repairs": int(pipeline.get("machine_repairs") or 0),
+            "rule_repairs": int(pipeline.get("rule_repairs") or 0),
+            "check": str(pipeline.get("check") or ""),
+            "semantic_status": pipeline.get("semantic_status", ""),
+            "worker_exhausted": bool(pipeline.get("worker_exhausted")),
+            "retry_write": bool(pipeline.get("retry_write")),
+            "terminal": outcome.get("terminal"),
+        }
+        rec.update(trace_stats(tr))
+        rec.update(trace_role_counts(tr))
+        rec["mount"] = outcome.get("mount") or ""
+        rec["mount_info"] = mount_files(stage, rec["mount"])
+        rec["metrics"] = stage_metrics(folder, stage, locks)
+        action = auto_gate_action(outcome)
+        rec["gate_action"] = action
+        # rewrite 门在生产里会先走 _rule_repair；advance 表示无需任何事后修补。
+        rec["rule_repair_needed"] = action == "rewrite"
+        if raw_writes:
+            raw = raw_writes[-1]
+            raw_text = str(raw.get("image_prompts") or raw.get("draft") or "")
+            (folder / ("%s-raw-model.md" % stage)).write_text(raw_text, encoding="utf-8")
+            rec["p2"] = raw.get("p2") or {}
+        if passed and action == "advance":
+            nxt, _step = accept_pipeline(pipeline, locks, folder=folder, brief=project["brief"])
+            rec["accept_next_stage"] = nxt.get("current")
+            rec["accept_action"] = nxt.get("action")
+            rec["accept_repairs_reset"] = int(nxt.get("repairs") or 0)
+        draft = folder / "_内部_" / DRAFT_FILE[stage]
+        if draft.is_file():
+            shutil.copyfile(draft, folder / ("%s.md" % stage))
+            fpassed, freport = check_stage(folder, stage, locks, "")
+            rec["final_check_passed"] = fpassed
+            rec["final_check_report"] = freport
+        records.append(rec)
+        print("[CONFIRM %s:%s] first_check=%s gate=%s repairs=%s machine_repairs=%s calls=%s %.1fs %s" % (
+            pid, stage, "PASS" if passed else "FAIL", action,
+            rec["repairs"], rec["machine_repairs"], rec.get("traced_calls"), elapsed,
+            ("report=" + report[:200].replace("\n", " | ")) if report else ""), flush=True)
+    summary = {
+        "pid": pid,
+        "stage": stage,
+        "pack": "current@38fc307",
+        "model": model,
+        "folder": str(folder),
+        "steps": records,
+        "rpc_counts": dict(RPC_COUNTS),
+    }
+    if stage == "asset":
+        summary["format_audit"] = audit_asset_format(folder)
+    (folder / "metrics.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+    return summary
+
+
 # ---------------------------------------------------------------- main
 def preflight(model):
     t0 = time.time()
@@ -743,6 +964,7 @@ def main():
     parser.add_argument("--port", type=int, default=8799, help="专用 AI RPC 端口（避免复用旧进程）")
     parser.add_argument("--preflight", action="store_true", help="只测真实连通")
     parser.add_argument("--ab", default="", help="pid:stage 针对性 A/B（裁剪前包重跑一次）")
+    parser.add_argument("--stage", default="", help="pid:stage 当前包单阶段重跑（修复确认，不加载 prepack）")
     parser.add_argument("--max-chain", type=int, default=40)
     args = parser.parse_args()
 
@@ -770,6 +992,14 @@ def main():
             raise SystemExit("--ab 阶段必须是 %s" % (STAGES,))
         summary = run_ab(pid, stage, model, max_chain=args.max_chain)
         print(json.dumps({"ab": summary}, ensure_ascii=False, indent=2))
+        return
+
+    if args.stage:
+        pid, _, stage = args.stage.partition(":")
+        if stage not in STAGES:
+            raise SystemExit("--stage 阶段必须是 %s" % (STAGES,))
+        summary = run_stage(pid, stage, model)
+        print(json.dumps({"stage_confirm": summary}, ensure_ascii=False, indent=2))
         return
 
     wanted = [p.strip() for p in args.projects.split(",") if p.strip()]
