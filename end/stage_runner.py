@@ -700,6 +700,69 @@ def apply_structured_assets(previous, items):
 
 
 _VOICE_MARK = re.compile(r"≤\s*8\s*词|8\s*词")
+# 旧占位句只点了「沿用音色描述」，块里没写音色时图底唯一入图文字就缺失。
+# 补丁改为从块内已有音色描述生成真实 ≤8 词英文标签（技能 §四/§七：图底
+# 英文速览标签是全图唯一入图文字，禁止漏标）。旧占位句出现即原位替换。
+_VOICE_PLACEHOLDER = "【≤8 词音色速览标签】沿用本块已写的音色描述。"
+_VOICE_LABEL_HEAD = "【≤8 词音色速览标签】图底唯一入图文字（英文 ≤8 词）："
+_VOICE_FALLBACK_LABEL = "medium pitch, natural voice"
+# 音色核心词（音高/质感/情绪），用于从模型已写的英文 Voice Description 提取标签。
+_VOICE_EN_WORDS = frozenset(
+    """
+    aged alto angry anxious bass breathy bright brittle calm cheerful childlike
+    clear cold commanding confident crisp cutting dangerous deep drawl dry
+    elderly emotional feigned-weak female firm gentle gravelly gruff harsh high
+    hoarse husky innocent lazy low male medium mellow middle-aged mid mocking nasal
+    natural nervous neutral old pitch raspy resonant rough sad sharp shaky
+    smooth soft soprano steady sweet tender theatrical thick thin trembling
+    voice vocal warm weary weak young tone timbre
+    """.split()
+)
+# 中文音色词 → 英文核心词（块内只有中文描述时映射；按出现顺序去重）。
+_VOICE_ZH_EN = (
+    ("低沉", "deep"),
+    ("浑厚", "resonant"),
+    ("沙哑", "gravelly"),
+    ("嘶哑", "hoarse"),
+    ("粗哑", "raspy"),
+    ("粗犷", "rough"),
+    ("清亮", "bright"),
+    ("清脆", "crisp"),
+    ("尖细", "thin"),
+    ("尖锐", "sharp"),
+    ("高亢", "high"),
+    ("轻柔", "soft"),
+    ("柔和", "soft"),
+    ("温柔", "gentle"),
+    ("甜美", "sweet"),
+    ("圆润", "mellow"),
+    ("气声", "breathy"),
+    ("鼻音", "nasal"),
+    ("颤抖", "trembling"),
+    ("慵懒", "lazy"),
+    ("冷静", "calm"),
+    ("平静", "calm"),
+    ("冷淡", "cold"),
+    ("冰冷", "cold"),
+    ("自信", "confident"),
+    ("紧张", "nervous"),
+    ("怯懦", "weak"),
+    ("苍老", "aged"),
+    ("年老", "aged"),
+    ("年轻", "young"),
+    ("稚嫩", "young"),
+    ("童声", "childlike"),
+    ("男声", "male"),
+    ("女声", "female"),
+    ("男性", "male"),
+    ("女性", "female"),
+    ("中音", "medium pitch"),
+    ("高音", "high"),
+    ("低音", "low"),
+)
+_VOICE_FIELD = re.compile(
+    r"(?:Voice\s*Description\s*Label|音色速览标签|音色速览|速览标签|音色标签|音色|声线)\s*[:：】]?\s*(.+)"
+)
 _HAND_MARK = re.compile(r"禁止手持|不得手持|不出现手")
 _SECOND_FACE = ("different face", "second face", "second recognizable face", "another face")
 _ROLE_TITLE = re.compile(r"女主|男主|主角|反派|立绘|角色")
@@ -900,6 +963,74 @@ def _patch_grid_block(text, mode=""):
     return out
 
 
+def _voice_lines(text):
+    """块内真正描述音色的行。声纹锚是波形图案行，不算音色描述。"""
+    rows = []
+    for line in str(text or "").splitlines():
+        if "声纹" in line:
+            continue
+        if re.search(r"音色|声线|Voice|voice|timbre", line):
+            rows.append(line)
+    return rows
+
+
+def _voice_en_words(text):
+    """英文音色核心词，按出现顺序去重（只认音色词，不认画面英文词）。"""
+    words = []
+    for token in re.findall(r"[A-Za-z][A-Za-z-]*", str(text or "").lower()):
+        if token in _VOICE_EN_WORDS and token not in words:
+            words.append(token)
+    return words
+
+
+def _voice_label(words):
+    """把音色词排成 ≤8 词英文标签：voice/tone/timbre 收尾，medium pitch 连写。"""
+    words = [word for word in words if word]
+    noun = next((word for word in words if word in ("voice", "tone", "timbre")), "")
+    core = [word for word in words if word != noun]
+    if not core and not noun:
+        return ""
+    label = ", ".join(core + [noun or "voice"]).replace(", pitch", " pitch")
+    parts = label.split(", ")
+    while len(label.split()) > 8 and len(parts) > 1:
+        parts.pop(-2)
+        label = ", ".join(parts)
+    return label
+
+
+def _voice_label_from_block(text):
+    """从块内已有音色描述生成真实 ≤8 词英文入图标签（技能 §四/§七）。
+
+    顺序：模型已写的速览标签字段 → 英文 Voice Description 核心词 →
+    中文音色词映射英文 → 中性兜底标签。兜底也是真实英文标签：图底唯一
+    入图文字禁止漏标，不能留一句指向空描述的中文指针。
+    """
+    lines = _voice_lines(text)
+    for line in lines:
+        match = _VOICE_FIELD.search(line)
+        if match:
+            words = _voice_en_words(match.group(1))
+            if words:
+                return _voice_label(words)
+    for line in lines:
+        if re.search(r"Voice\s*Description", line) and not re.search(r"Label|速览", line):
+            # 只取冒号后的描述正文，字段名里的 Voice 不算音色词。
+            match = re.search(r"Voice\s*Description\s*[:：]\s*(.+)", line)
+            words = _voice_en_words(match.group(1) if match else line)
+            if words:
+                return _voice_label(words)
+    words = []
+    for line in lines:
+        for zh, en in _VOICE_ZH_EN:
+            if zh in line:
+                for token in en.split():
+                    if token not in words:
+                        words.append(token)
+    if words:
+        return _voice_label(words)
+    return _VOICE_FALLBACK_LABEL
+
+
 def _patch_asset_block(body, kind="", mode=""):
     text = str(body or "")
     heading = text.splitlines()[0] if text else ""
@@ -916,11 +1047,20 @@ def _patch_asset_block(body, kind="", mode=""):
         text += "\n整板固定 16:9。\n"
     if (is_role or is_prop) and not _FOUR_GRID_LINE.search(text):
         text += "\n全图共 4 格，不多不少。\n"
+    if is_role and _VOICE_PLACEHOLDER in text:
+        # 旧占位句（程序补的或模型照抄的）原位换成真实英文标签。
+        cleaned = text.replace(_VOICE_PLACEHOLDER, "")
+        text = text.replace(
+            _VOICE_PLACEHOLDER, _VOICE_LABEL_HEAD + _voice_label_from_block(cleaned), 1
+        )
     if is_role and not _VOICE_MARK.search(text):
         if "音色速览" in text:
             text = text.replace("音色速览", "≤8 词音色速览", 1)
+            # 字段里已有英文音色词就沿用；只有中文或空字段才补真实标签。
+            if not _voice_en_words("\n".join(_voice_lines(text))):
+                text += "\n" + _VOICE_LABEL_HEAD + _voice_label_from_block(text) + "\n"
         else:
-            text += "\n【≤8 词音色速览标签】沿用本块已写的音色描述。\n"
+            text += "\n" + _VOICE_LABEL_HEAD + _voice_label_from_block(text) + "\n"
     if is_role and "声纹" not in text:
         text += "\n图底声纹锚：波形非文字。\n"
     if is_role and "五官 10 项锁定" not in text and "五官10项锁定" not in text:

@@ -462,6 +462,107 @@ def _join_h3(fields):
     return "\n".join(chunks).strip()
 
 
+# --- Wan 台词/音效 deterministic noise cleanup (issue #3) -------------------
+# The packer sometimes leaves JSON-escape residue (\" ) and a nested speaker
+# duplicate next to the clean canonical line, plus a stray 「无」 empty-marker.
+# wan-adapter.md §一: 栏名必须保留，无内容写「无」; §二: 无对白必须显式写「无台词」.
+# These helpers clean only clear noise and never rewrite a clean spoken line.
+_WAN_ESCAPED_QUOTE = '\\"'
+_SPEAKER_VERBS = ("说道", "说", "道", "喊", "问", "答", "开口", "低语", "轻声", "喃喃")
+_NON_DIALOGUE_LABELS = (
+    "情绪", "情节", "动作", "声音", "音效", "风格", "氛围", "表演", "提示", "音乐", "BGM",
+)
+_WAN_SPEAKER_SPLIT = re.compile(r"^([^：:\n]{1,30})[:：]\s*(.*)$")
+_WAN_QUOTE_STRIP = "\"“”' "
+
+
+def _speaker_name(head):
+    """Speaker name without performance cues or the speaking verb."""
+    name = re.sub(r"[（(][^）)]*[）)]", "", str(head or "")).strip()
+    for verb in _SPEAKER_VERBS:
+        if name.endswith(verb):
+            name = name[: -len(verb)]
+            break
+    return name.strip()
+
+
+def _utterance_key(line):
+    """Normalized spoken content used to spot an escaped duplicate of a line.
+
+    Only a nested label naming the SAME outer speaker is stripped, so a line
+    whose utterance merely contains a colon (记住：…) is not merged with another.
+    """
+    text = str(line or "").strip().replace(_WAN_ESCAPED_QUOTE, '"')
+    match = _WAN_SPEAKER_SPLIT.match(text)
+    if not match:
+        return text.strip(_WAN_QUOTE_STRIP).strip()
+    name = _speaker_name(match.group(1))
+    body = match.group(2).strip().strip(_WAN_QUOTE_STRIP).strip()
+    if name:
+        nested = re.match(
+            r"^%s\s*(?:[（(][^）)]*[）)])?\s*[:：]\s*(.*)$" % re.escape(name), body
+        )
+        if nested:
+            body = nested.group(1).strip().strip(_WAN_QUOTE_STRIP).strip()
+    return body
+
+
+def _is_dialogue_line(line):
+    """A spoken line, not an empty-marker nor a metadata label (情绪：…)."""
+    text = str(line or "").strip()
+    if not text or text in ("无", "无。", "无台词", "无对白"):
+        return False
+    match = _WAN_SPEAKER_SPLIT.match(text)
+    if match:
+        head = re.sub(r"[（(][^）)]*[）)]", "", match.group(1)).strip()
+        if any(head.startswith(label) for label in _NON_DIALOGUE_LABELS):
+            return False
+        return True
+    return bool(re.search(r"[\"“]", text))
+
+
+def _clean_wan_dialogue(body):
+    """Drop escaped duplicate lines and a stray 「无」; keep clean dialogue.
+
+    Idempotent. An escaped line with a clean twin is removed; an escaped line
+    with no twin is unescaped in place so no spoken content is lost. A 「无」
+    beside real dialogue is residue and dropped; a section that is only 「无」
+    becomes the canonical 「无台词」。A truly empty slot is left for the fill path.
+    """
+    entries = [line.strip() for line in str(body or "").splitlines() if line.strip()]
+    if not entries:
+        return body
+    clean_keys = set()
+    for line in entries:
+        if _WAN_ESCAPED_QUOTE not in line and _is_dialogue_line(line):
+            key = _utterance_key(line)
+            if key:
+                clean_keys.add(key)
+    kept = []
+    for line in entries:
+        if _WAN_ESCAPED_QUOTE in line:
+            key = _utterance_key(line)
+            if key and key in clean_keys:
+                continue
+            kept.append(line.replace(_WAN_ESCAPED_QUOTE, '"'))
+        else:
+            kept.append(line)
+    has_dialogue = any(_is_dialogue_line(line) for line in kept)
+    kept = [line for line in kept if not (line in ("无", "无。") and has_dialogue)]
+    if kept and all(line in ("无", "无。", "无对白") for line in kept):
+        kept = ["无台词"]
+    if not kept:
+        return body
+    return "\n".join(kept)
+
+
+def _clean_wan_sound(body):
+    """音效 / BGM 栏名保留，正文空时按规范写「无」（wan-adapter.md §一）。"""
+    if not str(body or "").strip():
+        return "无"
+    return body
+
+
 def bind_feed_unit(unit, assets):
     """Attach asset ids to Subject lines and drop Picture lines that have no still."""
     text = str(unit or "").replace("\r\n", "\n").replace("\r", "\n").strip()
@@ -478,6 +579,10 @@ def bind_feed_unit(unit, assets):
                     if name == "参考素材引用":
                         continue
                     wan[name] = _strip_pictures(wan.get(name) or "")
+        if "台词" in wan:
+            wan["台词"] = _clean_wan_dialogue(wan.get("台词") or "")
+        if "音效 / BGM" in wan:
+            wan["音效 / BGM"] = _clean_wan_sound(wan.get("音效 / BGM") or "")
         return _join_wan(wan), ids
     fields = _h3_fields(text)
     if not fields or "subject_definitions" not in fields:

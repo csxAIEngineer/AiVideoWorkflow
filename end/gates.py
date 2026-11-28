@@ -236,6 +236,13 @@ def check_feed(path, model, mode, track):
             mismatch = feed_unit_mismatch(text)
             if mismatch:
                 return 1, mismatch
+            # issue #3：万相封装稿噪声机检（台词转义/重复/孤行无 + 空音效）。
+            # 生产 h3/wan 路径在此提前返回，不经 check_gate，故须在此接入同源
+            # 闸门（gate_check.py --model h3 走万相噪声分支）；确定性清理已在
+            # board_shots.bind_feed_unit 先行，此闸兜底清理未尽的清晰违规。
+            noise_code, noise_report = run_script(GATE_CHECK, [str(path), "--model", "h3"])
+            if noise_code != 0:
+                return noise_code, noise_report
             return 0, ""
         text = _prepare_h3_feed(path, text)
         structure = h3_structure_report(text)
@@ -330,4 +337,114 @@ def invented_upload_claim(text, items):
         "写了没有上传的图 %s。已上传只有：%s。"
         "不要编造上传编号，读图是产品或包装时不要写成人物照片。"
         % ("、".join(bad), listed)
+    )
+
+
+# Coverage is deliberately more permissive than _UPLOAD_TOKEN: a citation glued
+# to Chinese prose (参考U1) still covers the upload. The lookarounds only keep
+# U1 from matching inside a longer token such as U10 or AU1.
+_UPLOAD_MENTION = re.compile(r"(?<![A-Za-z0-9])U\d+(?![A-Za-z0-9])")
+
+
+def uncovered_upload_refs(text, items, assets=None):
+    """Uploaded ids that no generated asset references yet.
+
+    The brief enrichment promises 每张上传图都要被一张要生成的资产引用. An upload
+    counts as covered when the asset draft cites its id, or a spec asset lists
+    it in references / depends_on, or an asset carries the upload id itself
+    (bind_upload_references turns stand-ins and upload parents into a generated
+    asset's reference). Returns [] when nothing was uploaded, so drafts without
+    uploads are never checked.
+    """
+    known = []
+    for item in items or []:
+        if isinstance(item, dict) and item.get("id"):
+            known.append(str(item["id"]))
+    if not known:
+        return []
+    cited = set(_UPLOAD_MENTION.findall(str(text or "")))
+    referenced = set()
+    for asset in assets or []:
+        if not isinstance(asset, dict):
+            continue
+        refs = asset.get("references")
+        if isinstance(refs, str):
+            refs = [refs]
+        for ref in refs or []:
+            if isinstance(ref, dict):
+                ref = ref.get("id")
+            text_ref = str(ref or "").strip()
+            if text_ref:
+                referenced.add(text_ref)
+        parent = str(asset.get("depends_on") or "").strip()
+        if parent:
+            referenced.add(parent)
+        asset_id = str(asset.get("id") or "").strip()
+        if asset_id:
+            referenced.add(asset_id)
+    return [
+        upload_id
+        for upload_id in known
+        if upload_id not in cited and upload_id not in referenced
+    ]
+
+
+def uncovered_upload_claim(text, items, assets=None):
+    bad = uncovered_upload_refs(text, items, assets)
+    if not bad:
+        return ""
+    listed = "、".join(
+        "%s %s" % (item.get("id"), item.get("title") or "")
+        for item in (items or [])
+        if isinstance(item, dict) and str(item.get("id")) in bad
+    )
+    return (
+        "上传图没有被资产引用：%s。每张上传图都要被一张要生成的资产 references 引用。"
+        "把上传 id 写进对应资产的 references：产品、包装、药品挂道具图，人物挂对应角色图，"
+        "不要另造一张和上传图同名的资产。" % listed
+    )
+
+
+_SHOT_LINE = re.compile(r"^##\s*(?:镜号\s*)?(S\d+)\b", re.I)
+_DIALOGUE_FIELD = re.compile(r"^对白\s*[:：]\s*(.*)$")
+_EMOTION_PREFIX = re.compile(r"^情绪\s*[:：]")
+
+
+def dialogue_emotion_shots(text):
+    """(shot id, dialogue value) pairs where 对白 carries a script 情绪 line.
+
+    Only the clear pollution is flagged: the value starts with 情绪：/情绪:.
+    A speaker annotated with emotion (顾深（情绪：压抑）：…) keeps its speaker and
+    stays legal. The first 对白 line per shot wins, matching project_shots.
+    """
+    found = []
+    current = None
+    seen = set()
+    for line in str(text or "").splitlines():
+        stripped = line.strip()
+        head = _SHOT_LINE.match(stripped)
+        if head:
+            number = int(re.search(r"\d+", head.group(1)).group(0))
+            current = "S%02d" % number
+            continue
+        if current is None or current in seen:
+            continue
+        field = _DIALOGUE_FIELD.match(stripped)
+        if not field:
+            continue
+        seen.add(current)
+        value = field.group(1).strip()
+        if _EMOTION_PREFIX.match(value):
+            found.append((current, value))
+    return found
+
+
+def dialogue_emotion_claim(text):
+    bad = dialogue_emotion_shots(text)
+    if not bad:
+        return ""
+    listed = "、".join("%s「%s」" % (shot, value) for shot, value in bad)
+    return (
+        "对白字段写成了情绪描述：%s。情绪是剧本的字段，不是台词，不要填进分镜对白。"
+        "这一镜没有台词就写「对白：无」；有台词写「说话人（神态）：台词」。" % listed
     )
