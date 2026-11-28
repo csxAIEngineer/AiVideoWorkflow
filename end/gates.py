@@ -344,17 +344,46 @@ def invented_upload_claim(text, items):
 # to Chinese prose (参考U1) still covers the upload. The lookarounds only keep
 # U1 from matching inside a longer token such as U10 or AU1.
 _UPLOAD_MENTION = re.compile(r"(?<![A-Za-z0-9])U\d+(?![A-Za-z0-9])")
+# issue #5：文本覆盖收紧到「引用语义位置」。只有出现在引用行（含 参考/引用/
+# reference）或「图N（…）」资产关联括号里的 id 才算覆盖；无关 prose 里的孤立
+# id（上传素材U1的特征 / 将U1作为道具引用 这类句子）不再算覆盖。spec.assets 的
+# references/depends_on/stand-in 硬挂仍算覆盖，bind_upload_references 出图兜底不变。
+_UPLOAD_CITE_LINE = ("参考", "引用")
+_ASSET_ASSOC = re.compile(r"图\d+\s*[（(]([^）)]*)[）)]")
+
+
+def _semantic_upload_mentions(text):
+    """Upload ids cited at a reference-semantic position in the draft text.
+
+    A line counts when it carries a reference keyword (参考/引用/reference) —
+    then every upload id on that line is a citation — or when the id sits inside
+    a 「图N（…）」 asset-association parenthetical. An isolated id in unrelated
+    prose is not a citation.
+    """
+    cited = set()
+    for line in str(text or "").splitlines():
+        tokens = _UPLOAD_MENTION.findall(line)
+        if not tokens:
+            continue
+        if any(word in line for word in _UPLOAD_CITE_LINE) or "reference" in line.lower():
+            cited.update(tokens)
+            continue
+        for assoc in _ASSET_ASSOC.finditer(line):
+            cited.update(_UPLOAD_MENTION.findall(assoc.group(1)))
+    return cited
 
 
 def uncovered_upload_refs(text, items, assets=None):
     """Uploaded ids that no generated asset references yet.
 
     The brief enrichment promises 每张上传图都要被一张要生成的资产引用. An upload
-    counts as covered when the asset draft cites its id, or a spec asset lists
-    it in references / depends_on, or an asset carries the upload id itself
-    (bind_upload_references turns stand-ins and upload parents into a generated
-    asset's reference). Returns [] when nothing was uploaded, so drafts without
-    uploads are never checked.
+    counts as covered when the asset draft cites its id at a reference-semantic
+    position (a 参考/引用/reference line, or inside a 图N（…） asset association),
+    or a spec asset lists it in references / depends_on, or an asset carries the
+    upload id itself (bind_upload_references turns stand-ins and upload parents
+    into a generated asset's reference). An isolated id in unrelated prose does
+    not cover. Returns [] when nothing was uploaded, so drafts without uploads
+    are never checked.
     """
     known = []
     for item in items or []:
@@ -362,7 +391,7 @@ def uncovered_upload_refs(text, items, assets=None):
             known.append(str(item["id"]))
     if not known:
         return []
-    cited = set(_UPLOAD_MENTION.findall(str(text or "")))
+    cited = _semantic_upload_mentions(text)
     referenced = set()
     for asset in assets or []:
         if not isinstance(asset, dict):
@@ -409,13 +438,125 @@ _SHOT_LINE = re.compile(r"^##\s*(?:镜号\s*)?(S\d+)\b", re.I)
 _DIALOGUE_FIELD = re.compile(r"^对白\s*[:：]\s*(.*)$")
 _EMOTION_PREFIX = re.compile(r"^情绪\s*[:：]")
 
+# issue #4 residual：无前缀纯情绪词列表（对白：压抑、冷峻、审视）。上一轮只拦
+# 「情绪：…」带前缀的污染，无前缀列表因启发式误伤风险高而保守放弃。这里用一套
+# 极保守的结构 + 词表判定补齐：只有「无说话人、无引号、无句子标点、顿号/逗号
+# 分隔的 ≥2 个不同短词，且每个词都是情绪/状态形容词」才拦。正常对白（说话人
+# （神态）：台词、带情绪注解、名为「情绪专家」的说话人、「无」、完整句子台词、
+# 普通名词/动词列表）一律放行。
+#
+# 词表来自任务清单 + 真实样本 output/real-flow-check/93874d8761e6/script.md 的
+# 情绪行（压抑、冷峻、审视 / 虚伪热闹、紧张、隐忍 / 庄严、突发、惊恐 /
+# 震惊、掌控、恐惧反转），并补常见情绪词。复合词（虚伪热闹/恐惧反转）整体收录。
+_EMOTION_WORDS = frozenset(
+    """
+    压抑 冷峻 审视 虚伪 热闹 紧张 隐忍 庄严 突发 惊恐 焦虑 恐惧 愤怒 悲伤
+    喜悦 温柔 坚定 慌乱 决绝 困惑 疏离 震惊 掌控 虚伪热闹 恐惧反转
+    开心 快乐 难过 伤心 高兴 兴奋 激动 平静 淡定 从容 坦然 茫然 冷漠 冷酷
+    抑郁 忧郁 烦躁 急躁 暴躁 惶恐 恐慌 不安 忐忑 尴尬 羞愧 愧疚 嫉妒 羡慕
+    思念 眷恋 绝望 崩溃 麻木 呆滞 疯狂 痴狂 陶醉 沉迷 警惕 戒备 怀疑 猜忌
+    轻蔑 蔑视 鄙视 傲慢 自负 自卑 怯懦 懦弱 勇敢 无畏 果敢 刚毅 坚毅 顽强
+    倔强 固执 执拗 温顺 顺从 恭顺 谦卑 卑微 高傲 清高 孤傲 孤僻 开朗 乐观
+    悲观 消极 热情 冷淡 疏远 生疏 拘谨 局促 凄凉 凄冷 悲痛 悲愤 哀伤 忧伤
+    担忧 忧虑 愁苦 哀愁 沉重 沉闷 凝重 肃穆 庄重 威严 严峻 阴郁 阴沉 陌生
+    熟悉 平和 温和 柔和 善良 慈祥 仁慈 厌恶 凶恶 邪恶 凶狠 狠厉 呆板 木然
+    漠然 淡然 欣然 愤然 愕然 肃然 凛然 凄然 怆然 惶然 悚然 怅然 惆怅 怅惘
+    迷惘 惘然 迷茫 寂寞 落寞 孤寂 孤独 拘束 紧绷 僵硬 生硬 冷硬 急切 迫切
+    紧迫 恳切 诚恳 真挚 诚挚 真诚 虔诚 心虚 谦虚 伪善 怠慢 缓慢 严谨 谨慎
+    慎重 森严 阴森 凛冽 冷冽 黯淡 黯然 昏暗 阴暗 清爽 爽朗 畅快 舒畅 欢畅
+    愉悦 欢腾 欢快 欢喜 欣喜 欢欣 怡然 沉醉 痴迷 狂喜 窃喜 雀跃 哀怨 幽怨
+    怨恨 愤恨 恼怒 懊恼 烦闷 郁闷 焦灼 忧虑 惊惧 畏惧 恐慌 惊惶 惊悚 惊愕
+    错愕 诧异 惊诧 可怜 怜悯 悲悯 内疚 惭愧 懊悔 悔恨 遗憾 缺憾 羞怯 害羞
+    羞耻 耻辱 妒忌 嫉恨 愤懑 郁结 凄惨 悲惨 惨淡 痛苦 沉痛 悲怆 哀痛 愁闷
+    烦扰 困扰 迷惑 疑惑 疑虑 迟疑 踌躇 彷徨 迷乱 慌乱 惊慌 慌张 惊怕 惧怕
+    畏缩 退缩 怯场 紧张 松弛 弛缓 舒展 舒坦 踏实 安稳 安宁 安然 宁静 寂静
+    幽静 恬静 冷静 安静 沉静 娴静 温婉 温存 体贴 关切 关怀 怜爱 爱怜 珍爱
+    眷恋 依恋 留恋 痴迷 沉醉 陶醉 沉迷 沉溺 狂热 热血 激昂 慷慨 激昂 振奋
+    昂扬 高昂 低落 消沉 颓废 颓丧 沮丧 气馁 泄气 灰心 失望 绝望 无助 无奈
+    怅惘 惆怅 落寞 寂寥 空虚 空洞 麻木 漠然 淡然 超然 释然 坦然 安然 怡然
+    """.split()
+)
+# 「形容词性」的正向证据：情绪/状态形容词常见的构词语素。仅当短词含至少一个
+# 语素时才走非词表通道，避免把「苹果、香蕉」这类普通名词列表误判成情绪。
+# 刻意不收 和/安/善/硬/微/重/紧/急/张 等高频非情绪语素（和平/安全/善良/坚硬/
+# 重要/紧急/夸张 等会被误伤），这些情绪词改由词表整体收录。
+_STATE_MORPHEMES = frozenset(
+    "然郁惧怒哀伤悲喜乐欢慌恐惊焦虑忧愁冷峻肃穆弛柔温坚毅决绝困惑疏离闷沉凝"
+    "庄严怯懦躁烦恼愤恨怨妒嫉羞耻愧疚悔憾怜悯慈善恶狠呆滞木痴狂疯静宁详睦洽"
+    "融悦欣怡畅爽凄惨苦痛惶悚愕诧迷茫惘怅惆寞寂孤独傲慢卑谦虚伪诚挚恳切迫绷"
+    "僵陌熟稔拘谨慎威厉森阴暗淡黯冽凛慕恋疑蔑勇敢倔执朗醉惕"
+)
+# 句子动词/主语/代词/语气词等「非形容词」字符，出现在词里即放行（难过/执着
+# 等含 过/着 的词不受影响，因为这里只列代词与语气词，不含 过/着/了）。
+_CHAR_STOP = frozenset("我你他她它咱您谁吗呢吧啊呀哦嗯哈呵嘿们喽呗噢喔唔")
+# 含情绪语素但本身是动词/名词的常见词，词级排除，防「沉思、阴影」之类误伤。
+_WORD_STOP = frozenset(
+    """
+    我们 你们 他们 她们 它们 咱们 自己 大家 别人 人家
+    静坐 静物 沉思 沉淀 沉浸 沉溺 下沉 沉没 沉降 沉船 凝固 凝结 凝聚
+    阴影 阴天 阴雨 暗示 暗号 暗算 黑暗 独立 独自 单独 独特 执行 执政 执照
+    切割 切开 一切 切实 示威 威胁 威力 权威 厉害 厉行 森林 恶化 恶习
+    苦瓜 苦力 吃苦 刻苦 痛点 头痛 熟练 熟食 熟睡 木头 木材 树木 木偶
+    端详 融资 融化 迷路 迷失 逼迫 压迫 僵持 醉酒 麻醉 虚拟 疑问 疑点
+    淡水 淡季 发呆 呆账 慢慢 快慢
+    """.split()
+)
+# 句子标点/引号/括号/ markup：出现任意一个就说明是完整句子、说话人注解或
+# 引用 markup，不是裸情绪列表，放行。全角/半角冒号也在内，故「说话人：台词」
+# 「顾深（情绪：压抑）：…」「情绪专家：你好」都因含冒号/括号而放行。
+_LIST_BLOCK_CHARS = "。！？!?…；;：:～~\"'「」『』“”‘’《》（）()【】〔〕[]{}〈〉"
+_LIST_SPLIT = re.compile(r"[、，,]")
+_CJK_WORD = re.compile(r"^[\u4e00-\u9fff]{2,4}$")
+# 「X说/X说道」等无冒号说话人开头（顾深说…），放行。情绪词不以 说/说道 结尾，
+# 故不会误放；霸道/传说 等以 道/说 结尾的词不在情绪词表，本就放行。
+_SPEAKER_VERB = re.compile(
+    r"^[\u4e00-\u9fffA-Za-z·]{1,12}(?:说道|问道|喊道|答道|开口|回答|说)"
+)
+
+
+def _is_emotion_list(value):
+    """True only for a bare, speaker-less list of short emotion/state adjectives.
+
+    Conservative by construction: any colon/quote/bracket/sentence punctuation,
+    a speaker verb, fewer than two distinct words, or any word that is not a
+    2–4 character CJK emotion adjective makes this return False (legal dialogue
+    passes). A word qualifies via the emotion vocabulary, or via a state
+    morpheme while avoiding the verb/noun/pronoun stoplists.
+    """
+    raw = str(value or "").strip()
+    if not raw:
+        return False
+    if any(ch in raw for ch in _LIST_BLOCK_CHARS):
+        return False
+    if _SPEAKER_VERB.match(raw):
+        return False
+    words = [part.strip() for part in _LIST_SPLIT.split(raw)]
+    words = [word for word in words if word]
+    if len(words) < 2 or len(set(words)) < 2:
+        return False
+    for word in words:
+        if not _CJK_WORD.fullmatch(word):
+            return False
+        if word in _EMOTION_WORDS:
+            continue
+        if word in _WORD_STOP:
+            return False
+        if any(ch in _CHAR_STOP for ch in word):
+            return False
+        if not any(ch in _STATE_MORPHEMES for ch in word):
+            return False
+    return True
+
 
 def dialogue_emotion_shots(text):
     """(shot id, dialogue value) pairs where 对白 carries a script 情绪 line.
 
-    Only the clear pollution is flagged: the value starts with 情绪：/情绪:.
-    A speaker annotated with emotion (顾深（情绪：压抑）：…) keeps its speaker and
-    stays legal. The first 对白 line per shot wins, matching project_shots.
+    Two pollution shapes are flagged: the value starts with 情绪：/情绪: (the
+    clear prefix case), or the value is a bare speaker-less list of short
+    emotion adjectives (压抑、冷峻、审视). A speaker annotated with emotion
+    (顾深（情绪：压抑）：…) keeps its speaker and stays legal, as does 无, a
+    complete sentence, or a plain noun/verb list. The first 对白 line per shot
+    wins, matching project_shots.
     """
     found = []
     current = None
@@ -434,7 +575,7 @@ def dialogue_emotion_shots(text):
             continue
         seen.add(current)
         value = field.group(1).strip()
-        if _EMOTION_PREFIX.match(value):
+        if _EMOTION_PREFIX.match(value) or _is_emotion_list(value):
             found.append((current, value))
     return found
 

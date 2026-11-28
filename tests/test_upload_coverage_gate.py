@@ -88,7 +88,9 @@ class CoverageHelperTest(unittest.TestCase):
     def test_each_upload_is_checked_separately(self):
         assets = [{"id": "图1", "references": ["U2"]}]
         self.assertEqual(uncovered_upload_refs(DRAFT, [U1, U2], assets=assets), ["U1"])
-        self.assertEqual(uncovered_upload_refs(DRAFT + "U2", [U1, U2]), ["U1"])
+        # issue #5：覆盖收紧到引用语义位置。裸 prose id（旧 "U2"）不再算覆盖，
+        # 改用合法引用 "参考U2" 保留本断言原意（U2 被引用→覆盖，U1 未引用→缺挂）。
+        self.assertEqual(uncovered_upload_refs(DRAFT + "参考U2", [U1, U2]), ["U1"])
 
 
 class AssetGateCoverageTest(unittest.TestCase):
