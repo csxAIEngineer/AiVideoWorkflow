@@ -582,7 +582,8 @@ def storyboard_spoken_lines(text):
         if not match:
             continue
         spoken = match.group(1).strip()
-        if spoken:
+        # 「无」是空标记（无对白/旁白），不是要保留的台词，不参与压缩机检。
+        if spoken and spoken not in ("无", "无。", "无台词", "无对白"):
             found.append(spoken)
     return found
 
