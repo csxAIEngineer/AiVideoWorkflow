@@ -228,6 +228,103 @@ def speech_seconds(line, tone):
     return n / hi + pause, n / lo + pause, n, lo, hi
 
 
+# ---------- 万相 3.0 封装稿噪声机检（issue #3 · 台词转义/重复/孤行无 + 空音效）----------
+# 权威 = short-drama-director/references/wan-adapter.md §一（栏名必须保留，无内容写「无」）、
+#        §二（无对白必须显式写「无台词」）。本段只判清晰违规，不动正常单行对白。
+WAN_UNIT_HDR = re.compile(r'^##\s*【封装单元[^\n]*', re.M)
+_WAN_FIELD_HDR = re.compile(
+    r'^(总体描述|参考素材引用|分镜|台词|音效\s*/\s*BGM|风格\s*/\s*情绪|负向清单)\s*[:：][ \t]*(.*)$'
+)
+_WAN_ESCAPE = '\\"'
+_WAN_SPEAKER_SPLIT = re.compile(r'^([^：:\n]{1,30})[:：]\s*(.*)$')
+_WAN_VERBS = ('说道', '说', '道', '喊', '问', '答', '开口', '低语', '轻声', '喃喃')
+_WAN_LABELS = ('情绪', '情节', '动作', '声音', '音效', '风格', '氛围', '表演', '提示', '音乐', 'BGM')
+_WAN_QUOTE_STRIP = "\"“”' "
+
+
+def parse_wan_units(text):
+    """切分万相封装单元（## 【封装单元 N/M】 + 七栏正文），返回 [(标题, 正文)]。"""
+    heads = list(WAN_UNIT_HDR.finditer(str(text or '')))
+    units = []
+    for index, match in enumerate(heads):
+        end = heads[index + 1].start() if index + 1 < len(heads) else len(text)
+        title = match.group(0).lstrip('#').strip()
+        units.append((title, text[match.end():end]))
+    return units
+
+
+def _wan_field_bodies(body):
+    """七栏正文 dict（栏名去空格归一：音效 / BGM → 音效/BGM）。"""
+    fields = {}
+    current = None
+    buf = []
+    for line in str(body or '').splitlines():
+        match = _WAN_FIELD_HDR.match(line.strip())
+        if match:
+            if current is not None:
+                fields[current] = '\n'.join(buf).strip()
+            current = re.sub(r'\s+', '', match.group(1))
+            buf = [match.group(2)] if match.group(2).strip() else []
+        elif current is not None:
+            buf.append(line)
+    if current is not None:
+        fields[current] = '\n'.join(buf).strip()
+    return fields
+
+
+def _wan_speaker_name(head):
+    name = re.sub(r'[（(][^）)]*[）)]', '', str(head or '')).strip()
+    for verb in _WAN_VERBS:
+        if name.endswith(verb):
+            name = name[:-len(verb)]
+            break
+    return name.strip()
+
+
+def _wan_utterance_key(line):
+    text = str(line or '').strip().replace(_WAN_ESCAPE, '"')
+    match = _WAN_SPEAKER_SPLIT.match(text)
+    if not match:
+        return text.strip(_WAN_QUOTE_STRIP).strip()
+    name = _wan_speaker_name(match.group(1))
+    body = match.group(2).strip().strip(_WAN_QUOTE_STRIP).strip()
+    if name:
+        nested = re.match(r'^%s\s*(?:[（(][^）)]*[）)])?\s*[:：]\s*(.*)$' % re.escape(name), body)
+        if nested:
+            body = nested.group(1).strip().strip(_WAN_QUOTE_STRIP).strip()
+    return body
+
+
+def _wan_is_dialogue(line):
+    text = str(line or '').strip()
+    if not text or text in ('无', '无。', '无台词', '无对白'):
+        return False
+    match = _WAN_SPEAKER_SPLIT.match(text)
+    if match:
+        head = re.sub(r'[（(][^）)]*[）)]', '', match.group(1)).strip()
+        if any(head.startswith(label) for label in _WAN_LABELS):
+            return False
+        return True
+    return bool(re.search(r'["“]', text))
+
+
+def wan_noise_failures(title, body, fails, warns):
+    """台词转义残留/重复/孤行「无」→ FAIL；音效 / BGM 正文空 → WARN（应写「无」）。"""
+    fields = _wan_field_bodies(body)
+    lines = [l.strip() for l in fields.get('台词', '').splitlines() if l.strip()]
+    if any(_WAN_ESCAPE in l for l in lines):
+        fails.append('闸门W %s：台词行转义残留（\\"）——JSON 转义未清，须保留干净规范行' % title)
+    keys = [_wan_utterance_key(l) for l in lines if _wan_is_dialogue(l)]
+    dup = sorted({k for k in keys if k and keys.count(k) > 1})
+    if dup:
+        fails.append('闸门W %s：台词行重复（同一句出现多次）→ %s' % (title, dup[0][:30]))
+    if any(_wan_is_dialogue(l) for l in lines) and any(l in ('无', '无。') for l in lines):
+        fails.append('闸门W %s：台词栏孤行「无」与对白并存——空值残留，须删（无对白应写「无台词」）' % title)
+    sound = fields.get('音效/BGM')
+    if sound is not None and not sound.strip():
+        warns.append('闸门W %s：音效 / BGM 栏正文空——栏名保留，无内容应写「无」（wan-adapter §一）' % title)
+
+
 def self_test():
     """闸门自身解析自检（★2026-10-14 Agent 新增）。
 
@@ -272,6 +369,38 @@ def self_test():
         print('FAIL self-test: 闸门5 在 model=h3 挂 10 图应超限（上限 9），实判合规'); ok = 1
     elif img_gate_check(40, '2.5', 40)[0]:
         print('FAIL self-test: 闸门5 --img-limit 覆盖失效（40 应放行 40 图）'); ok = 1
+    # ★issue #3 万相封装稿噪声机检双向用例
+    esc = '男主说：\\"男主：今晚，眼睛先下班。\\"'
+    noisy = ('## 【封装单元 1/1】\n台词:\n' + esc + '\n男主说："今晚，眼睛先下班。"\n无\n'
+             '音效 / BGM:\n风格 / 情绪:\n冷调\n')
+    wu = parse_wan_units(noisy)
+    if len(wu) != 1:
+        print(f'FAIL self-test: parse_wan_units 应切出 1 个万相单元，实得 {len(wu)}'); ok = 1
+    else:
+        wf, ww = [], []
+        wan_noise_failures(wu[0][0], wu[0][1], wf, ww)
+        if not any('转义残留' in x for x in wf):
+            print('FAIL self-test: 台词转义残留应判 FAIL'); ok = 1
+        if not any('重复' in x for x in wf):
+            print('FAIL self-test: 转义行与干净行同句应判重复 FAIL'); ok = 1
+        if not any('孤行' in x for x in wf):
+            print('FAIL self-test: 对白并存时孤行「无」应判 FAIL'); ok = 1
+        if not any('音效' in x for x in ww):
+            print('FAIL self-test: 音效 / BGM 正文空应判 WARN'); ok = 1
+    clean = ('## 【封装单元 1/1】\n台词:\n男主说："今晚，眼睛先下班。"\n'
+             '音效 / BGM:\n雨声。\n风格 / 情绪:\n冷调\n')
+    ct, cb = parse_wan_units(clean)[0]
+    cf, cw = [], []
+    wan_noise_failures(ct, cb, cf, cw)
+    if cf or cw:
+        print(f'FAIL self-test: 干净万相稿不应告警，实得 FAIL={cf} WARN={cw}'); ok = 1
+    # 合法「无台词」与仅「无」表示本镜无对白：不得误判
+    silent = '## 【封装单元 1/1】\n台词:\n无台词\n音效 / BGM:\n环境底噪。\n'
+    st, sb = parse_wan_units(silent)[0]
+    sf, sw = [], []
+    wan_noise_failures(st, sb, sf, sw)
+    if sf:
+        print(f'FAIL self-test: 合法「无台词」不应判 FAIL，实得 {sf}'); ok = 1
     if not ok:
         print('[+] gate_check self-test PASSED')
     return ok
@@ -302,8 +431,33 @@ def main():
     with open(a.path, encoding='utf-8') as source:
         text = source.read()
     units = parse_units(text)
-    if not units:
+    wan_units = parse_wan_units(text)
+    # 万相噪声机检只适用于 h3/wan 视频路径。non-h3（2.5/2.0）模型即使正文带
+    # 「## 【封装单元】」头，缺七段式单元仍须报 MISSING_UNITS（既有契约），
+    # 不能被 wan 头绕过。
+    is_wan_model = a.model in ('h3', 'wan', 'wan3')
+    if not units and not (wan_units and is_wan_model):
         print('未找到封装单元（## 【封装单元 N/M】格式）'); sys.exit(2)
+
+    if not units and wan_units and is_wan_model:
+        # 万相 3.0 封装稿（七栏中文）走噪声机检；七段式闸门不适用于该形态。
+        print(f'=== 万相封装稿噪声机检 · {os.path.basename(a.path)} ===')
+        w_fails, w_warns = [], []
+        for title, body in wan_units:
+            wan_noise_failures(title, body, w_fails, w_warns)
+        print(f'封装单元：{len(wan_units)} 段\n')
+        if w_fails:
+            print(f'FAIL {len(w_fails)} 条：')
+            for x in w_fails:
+                print('  ✗', x)
+        if w_warns:
+            print(f'WARN {len(w_warns)} 条：')
+            for x in w_warns:
+                print('  !', x)
+        if not w_fails and not w_warns:
+            print('  万相封装稿噪声机检全过（0 FAIL 0 WARN）')
+        print(f'\n汇总：FAIL={len(w_fails)}  WARN={len(w_warns)}')
+        sys.exit(1 if w_fails else 0)
 
     print(f'=== 六道闸门校验 · {os.path.basename(a.path)} · model={a.model} ===')
 
