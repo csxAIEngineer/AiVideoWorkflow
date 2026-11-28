@@ -521,32 +521,61 @@ def _is_dialogue_line(line):
     return bool(re.search(r"[\"“]", text))
 
 
-def _clean_wan_dialogue(body):
-    """Drop escaped duplicate lines and a stray 「无」; keep clean dialogue.
+def _has_nested_label(line):
+    """True when a spoken line nests its own speaker label inside the quote.
 
-    Idempotent. An escaped line with a clean twin is removed; an escaped line
-    with no twin is unescaped in place so no spoken content is lost. A 「无」
-    beside real dialogue is residue and dropped; a section that is only 「无」
-    becomes the canonical 「无台词」。A truly empty slot is left for the fill path.
+    朋友丙说："朋友丙：你怎么了？…" → True（全角冒号嵌套，未必带 \\\" 转义）。
+    Used to prefer a clean twin over a nested/escaped duplicate.
+    """
+    text = str(line or "").strip().replace(_WAN_ESCAPED_QUOTE, '"')
+    match = _WAN_SPEAKER_SPLIT.match(text)
+    if not match:
+        return False
+    name = _speaker_name(match.group(1))
+    if not name:
+        return False
+    body = match.group(2).strip().strip(_WAN_QUOTE_STRIP).strip()
+    return bool(re.match(
+        r"^%s\s*(?:[（(][^）)]*[）)])?\s*[:：]\s*(.*)$" % re.escape(name), body,
+    ))
+
+
+def _clean_wan_dialogue(body):
+    """Dedupe spoken lines by utterance and drop a stray 「无」; keep clean dialogue.
+
+    Idempotent. The model sometimes emits the dialogue twice — once with a
+    nested speaker label (朋友丙说："朋友丙：…", escaped or full-width colon)
+    and once clean. Lines sharing one utterance key collapse to a single
+    canonical occurrence: a clean (non-nested, non-escaped) twin is preferred,
+    otherwise the first occurrence is kept and unescaped in place so no spoken
+    content is lost. A 「无」 beside real dialogue is residue and dropped; a
+    section that is only 「无」 becomes the canonical 「无台词」。A truly empty
+    slot is left for the fill path.
     """
     entries = [line.strip() for line in str(body or "").splitlines() if line.strip()]
     if not entries:
         return body
     clean_keys = set()
     for line in entries:
-        if _WAN_ESCAPED_QUOTE not in line and _is_dialogue_line(line):
+        if _is_dialogue_line(line) and _WAN_ESCAPED_QUOTE not in line and not _has_nested_label(line):
             key = _utterance_key(line)
             if key:
                 clean_keys.add(key)
     kept = []
+    seen = set()
     for line in entries:
-        if _WAN_ESCAPED_QUOTE in line:
-            key = _utterance_key(line)
-            if key and key in clean_keys:
-                continue
-            kept.append(line.replace(_WAN_ESCAPED_QUOTE, '"'))
-        else:
+        if not _is_dialogue_line(line):
             kept.append(line)
+            continue
+        key = _utterance_key(line)
+        if key and key in seen:
+            continue
+        if key and key in clean_keys and (_WAN_ESCAPED_QUOTE in line or _has_nested_label(line)):
+            # A clean twin exists; skip this nested/escaped copy, keep the clean one.
+            continue
+        if key:
+            seen.add(key)
+        kept.append(line.replace(_WAN_ESCAPED_QUOTE, '"'))
     has_dialogue = any(_is_dialogue_line(line) for line in kept)
     kept = [line for line in kept if not (line in ("无", "无。") and has_dialogue)]
     if kept and all(line in ("无", "无。", "无对白") for line in kept):

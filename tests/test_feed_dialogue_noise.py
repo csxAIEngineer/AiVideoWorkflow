@@ -134,14 +134,16 @@ class DialogueCleanupTest(unittest.TestCase):
         self.assertIn("记住：今晚别回去。", out)
         self.assertIn('男主说："今晚别回去。"', out)
 
-    def test_non_escaped_duplicate_is_not_auto_dropped(self):
-        # 无转义的重复可能是有意复述，确定性清理不擅自删；交给机检点名。
+    def test_non_escaped_nested_duplicate_deduped_to_clean_twin(self):
+        # 全角冒号嵌套（无转义）+ 干净孪生：机检判同句重复，清理去重保留干净版。
+        # （旧行为保留两行→机检 FAIL→修补卡死；现按 utterance 去重根治。）
         dialogue = '\n'.join((
             '孩子说："孩子（轻声，稚嫩）：妈妈……"',
             '孩子说："妈妈……"',
         ))
         out = _clean_wan_dialogue(dialogue)
-        self.assertEqual(len(out.splitlines()), 2)
+        self.assertEqual(len(out.splitlines()), 1)
+        self.assertEqual(out.strip(), '孩子说："妈妈……"')
 
     def test_empty_slot_left_for_fill_path(self):
         self.assertEqual(_clean_wan_dialogue(""), "")
@@ -278,6 +280,62 @@ class GateCheckNoiseTest(unittest.TestCase):
         )
         text = "## 【封装单元 1/1 · 段1】\n" + body
         self.assertEqual(len(gate.parse_units(text)), 1)
+
+
+class NestedNoEscapeDuplicateTest(unittest.TestCase):
+    """真实活项目 5e47adfb8e9b 卡死场景：全角冒号嵌套说话人（无 \\\" 转义）+ 干净同句重复。
+
+    旧清理只删带转义的重复，这种无转义嵌套+干净孪生共存→机检「台词行重复」
+    FAIL→修补 3 次仍卡。修复后按 utterance 去重，保留干净版，机检通过。
+    """
+
+    NESTED_DUP = "\n".join((
+        '朋友丙说："朋友丙：你怎么了？脸色不太好，是不是过敏了？"',
+        '林遥说："没事，就是有点烦。"',
+        '画外音："生活可以随性，但我的皮肤不能再盲目将就了。"',
+        '朋友丙说："你怎么了？脸色不太好，是不是过敏了？"',
+        '林遥说："没事，就是有点烦。"',
+        '林遥（VO）说："生活可以随性，但我的皮肤不能再盲目将就了。"',
+    ))
+
+    def test_dedup_keeps_one_canonical_line_per_utterance(self):
+        cleaned = _clean_wan_dialogue(self.NESTED_DUP)
+        self.assertEqual(cleaned.count("你怎么了？脸色不太好，是不是过敏了？"), 1)
+        self.assertEqual(cleaned.count("没事，就是有点烦。"), 1)
+        self.assertEqual(cleaned.count("生活可以随性，但我的皮肤不能再盲目将就了。"), 1)
+        # 保留的是干净版（无嵌套说话人）
+        self.assertNotIn('朋友丙说："朋友丙：', cleaned)
+        self.assertIn('朋友丙说："你怎么了？', cleaned)
+
+    def test_gate_passes_after_cleanup(self):
+        gate = _gate()
+        cleaned = _clean_wan_dialogue(self.NESTED_DUP)
+        unit = _unit(cleaned)
+        title, body = gate.parse_wan_units(unit)[0]
+        fails, warns = [], []
+        gate.wan_noise_failures(title, body, fails, warns)
+        self.assertEqual(fails, [], fails)
+
+    def test_gate_flags_before_cleanup(self):
+        gate = _gate()
+        unit = _unit(self.NESTED_DUP)
+        title, body = gate.parse_wan_units(unit)[0]
+        fails, _warns = [], []
+        gate.wan_noise_failures(title, body, fails, [])
+        self.assertTrue(any("重复" in f for f in fails), fails)
+
+    def test_idempotent(self):
+        once = _clean_wan_dialogue(self.NESTED_DUP)
+        self.assertEqual(_clean_wan_dialogue(once), once)
+
+    def test_distinct_utterances_not_merged(self):
+        body = "\n".join((
+            '林遥说："今天天气不错。"',
+            '林遥说："我们出去走走吧。"',
+        ))
+        cleaned = _clean_wan_dialogue(body)
+        self.assertIn("今天天气不错", cleaned)
+        self.assertIn("我们出去走走", cleaned)
 
 
 if __name__ == "__main__":
