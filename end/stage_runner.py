@@ -128,6 +128,8 @@ from end.stages.feed_format import (
     _pack_shot_durations,
     storyboard_duration_list,
     storyboard_spoken_lines,
+    _SPOKEN_SPEAKER,
+    _spoken_utterance,
     _feed_units,
     _unit_declared_seconds,
     feed_duration_failures,

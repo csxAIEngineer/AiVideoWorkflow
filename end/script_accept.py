@@ -650,6 +650,13 @@ def accept_retry(project, base_token, continue_fn):
         current = ((project.get("progress") or {}).get("pipeline") or {}).get("current") or ""
         if status == "error":
             _fail(409, "下一段没有写完。按这一稿不会自动重排，也不会出图", "continue_failed", False, True, False, False)
+        if status == "done" or phase == "prompts_ready":
+            # 自动链已跑到出片前（prompts_ready）：无需再排，零再排（不排 no-op finish task）。
+            result = dict(record.get("result") or {})
+            result["continue_state"] = "done"
+            result["message"] = "提示词已就绪，无需再排"
+            result["continue_paid"] = False
+            return result
         if status == "gate" and current not in ("", "script") and phase != "gate_script":
             result = dict(record.get("result") or {})
             result["continue_state"] = "done"

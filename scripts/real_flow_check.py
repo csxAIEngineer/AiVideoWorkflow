@@ -8,13 +8,17 @@
 剧本门按人工「继续」处理：confirm_script()（可疑项按「接受可疑项并继续」记录）。
 
 用法：
-    python3 scripts/real_flow_check.py                 # 跑全部 3 个案例
+    python3 scripts/real_flow_check.py                 # 跑全部 3 个主流程案例
     python3 scripts/real_flow_check.py --projects 58a8ad3c2c77
     python3 scripts/real_flow_check.py --preflight     # 只测真实连通
     python3 scripts/real_flow_check.py --ab 58a8ad3c2c77:storyboard
         # 针对性 A/B：用 b0285bc（SK-03 前）的技能包重跑该阶段一次
     python3 scripts/real_flow_check.py --stage 58a8ad3c2c77:asset
         # 当前包（修复后 registry）单阶段重跑一次，记录首检结果；不加载 prepack
+    python3 scripts/real_flow_check.py --stage 823e80c34eb9:feed
+        # 真实事故回归（对白被压缩误判，9dfb7da/8d0f288）：前置剧本/资产/分镜
+        # 直接取 data/web_projects/823e80c34eb9 磁盘真实成稿（disk_seed），
+        # 真实模型重跑 feed 一次，记录对白覆盖机检明细。不进默认全量跑。
 
 产物：output/real-flow-check/<pid>/
     <stage>.md          每阶段最终成稿副本
@@ -211,7 +215,60 @@ def build_cases():
         "intake_src": None,
         "history": HISTORY[pid],
     })
+
+    # 案例 4：真实事故项目 823e80c34eb9（对白被压缩误判回归，9dfb7da/8d0f288）。
+    # 主库无此 pid（projects 表查无），brief 由磁盘 剧本.md/路线.md 反推（同案例 2/3 法）。
+    # disk_seed：--stage 重跑时前置成稿/spec/locks 取真实项目磁盘原件（只读复制），
+    # 保证回归输入恒为事故现场；stage_only：不进默认全量跑，避免多余真实调用。
+    pid = "823e80c34eb9"
+    src = ROOT / "data/web_projects" / pid
+    cases.append({
+        "pid": pid,
+        "label": "从容时刻·舒缓凝胶（真实事故 60s：对白压缩误判回归，磁盘成稿 feed 重跑）",
+        "brief": db_brief(pid) or (
+            "从容时刻·舒缓凝胶：敏感肌女生面部泛红起皮、干痒，在社交场合焦虑自卑。"
+            "教室小组展示上她声音发颤、说不下去，同学关切询问，她只能尴尬遮挡；"
+            "夜晚朋友聚会合影时她侧脸躲镜头，慌乱掏出闲置已久的旧面霜胡乱涂抹，"
+            "厚重质地反而让皮肤更不适。清晨浴室镜前她终于醒悟——不能再凑合了，"
+            "把旧面霜扔进垃圾桶，拿出一支设计简约的舒缓凝胶，将透明啫喱轻轻点涂在泛红处。"
+            "此后皮肤状态稳定透亮，她自信走在阳光斑驳的街道，在咖啡馆与新朋友融洽交谈，"
+            "最后面对镜头自然微笑：普通生活可以随性，但状态不能将就。"
+        ),
+        "locks": json.loads((src / "locks.json").read_text(encoding="utf-8")),
+        "intake_src": None,
+        "history": {
+            "script": src / "_内部_" / "剧本.md",
+            "storyboard": src / "_内部_" / "分镜.md",
+            "feed": src / "_内部_" / "feed.md",
+        },
+        "disk_seed": src,
+        "stage_only": True,
+    })
     return cases
+
+
+def seed_disk_project(case, folder):
+    """disk_seed 案例：把真实项目磁盘原件复制到隔离主目录（只读 data/）。
+
+    前置成稿（剧本/资产/分镜）、spec.json、locks.json、分镜契约标记全部取事故
+    现场原件，使 --stage 重跑的输入与活项目当时完全一致。每次重跑都刷新，
+    回归不依赖此前是否跑过主流程。
+    """
+    src = Path(case["disk_seed"])
+    folder = Path(folder)
+    (folder / "_内部_").mkdir(parents=True, exist_ok=True)
+    for stage in ("script", "asset", "storyboard"):
+        draft = src / "_内部_" / DRAFT_FILE[stage]
+        if draft.is_file():
+            shutil.copyfile(draft, folder / "_内部_" / DRAFT_FILE[stage])
+    for name in ("spec.json", "locks.json"):
+        if (src / name).is_file():
+            shutil.copyfile(src / name, folder / name)
+    from storyboard_contract import MARKER
+
+    marker = src / "_内部_" / MARKER
+    if marker.is_file():
+        shutil.copyfile(marker, folder / "_内部_" / MARKER)
 
 
 def setup_project(case, model, suffix=""):
@@ -817,6 +874,139 @@ def trace_role_counts(record):
     }
 
 
+def _head_short():
+    """当前 HEAD 短哈希（只读 git），给 metrics 的 pack 标签用。"""
+    try:
+        return subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=str(ROOT), capture_output=True, text=True, check=True,
+        ).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"
+
+
+def _feed_dialogue_lines(feed_text):
+    """每个封装单元「台词:」栏的原文行（到下一字段头为止）。"""
+    from end.stages.feed_format import _feed_units
+
+    other_fields = ("总体描述:", "参考素材引用:", "分镜:", "音效 / BGM:", "风格 / 情绪:", "负向清单:")
+    rows = []
+    for index, unit in enumerate(_feed_units(str(feed_text or "")), 1):
+        collected = []
+        active = False
+        for line in unit.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("台词:") or stripped.startswith("台词："):
+                active = True
+                rest = re.split(r"[:：]", stripped, 1)[-1].strip()
+                if rest:
+                    collected.append(rest)
+                continue
+            if not active:
+                continue
+            if (
+                any(stripped.startswith(f) for f in other_fields)
+                or stripped.startswith("资产：")
+                or stripped.startswith("duration")
+            ):
+                active = False
+                continue
+            if stripped:
+                collected.append(stripped)
+        rows.append({"unit": index, "dialogue_lines": collected})
+    return rows
+
+
+def audit_feed_dialogue(folder, locks):
+    """对白覆盖机检明细（只读）：逐句记录精确/本体匹配，复算 feed_duration_failures。
+
+    与生产 check_stage('feed') 同源：feed 先归一 \" 转义；空标记「无」由
+    storyboard_spoken_lines 跳过。covered=exact or body；body_only 即修复
+    容忍的说话人格式差异（女生：X vs 女生说："X"）。
+    """
+    from end.stages.feed_format import (
+        _UNIT_HEAD_LINE,
+        _spoken_utterance,
+        feed_duration_failures,
+        storyboard_spoken_lines,
+    )
+
+    folder = Path(folder)
+    feed = (folder / "_内部_" / "feed.md").read_text(encoding="utf-8") if (folder / "_内部_" / "feed.md").is_file() else ""
+    board = (folder / "_内部_" / "分镜.md").read_text(encoding="utf-8") if (folder / "_内部_" / "分镜.md").is_file() else ""
+    spec = {}
+    if (folder / "spec.json").is_file():
+        try:
+            spec = json.loads((folder / "spec.json").read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            spec = {}
+    feed_norm = feed.replace('\\"', '"')
+    has_heads = bool(_UNIT_HEAD_LINE.search(feed))
+    rows = []
+    for spoken in storyboard_spoken_lines(board):
+        utterance = _spoken_utterance(spoken)
+        exact = spoken in feed_norm
+        body = bool(utterance) and utterance in feed_norm
+        rows.append({
+            "spoken": spoken,
+            "utterance": utterance,
+            "exact_match": exact,
+            "body_match": body,
+            "covered": exact or body,
+        })
+    errors = feed_duration_failures(feed, board, spec.get("shots"), locks=locks) if has_heads else []
+    empty_markers = sum(
+        1 for line in board.splitlines()
+        if re.match(r"^(?:对白|旁白)\s*[:：]\s*(?:无|无。|无台词|无对白)\s*$", line.strip())
+    )
+    return {
+        "feed_has_unit_heads": has_heads,
+        "storyboard_spoken_count": len(rows),
+        "empty_markers_skipped": empty_markers,
+        "all_covered": all(r["covered"] for r in rows),
+        "covered_by_body_only": [r["spoken"] for r in rows if r["covered"] and not r["exact_match"]],
+        "missing": [r["spoken"] for r in rows if not r["covered"]],
+        "spoken_rows": rows,
+        "feed_dialogue": _feed_dialogue_lines(feed),
+        "duration_failures": errors,
+        "dialogue_compression_errors": [e for e in errors if e.startswith("对白被压缩")],
+    }
+
+
+def feed_debug_stats(folder):
+    """debug/feed-debug.jsonl 的真实调用计量（生成侧 specialist/director 每节点一条）。
+
+    critic 调用不在此日志里；真实模型总调用数看 rpc_counts['text.complete']。
+    """
+    path = Path(folder) / "debug" / "feed-debug.jsonl"
+    if not path.is_file():
+        return {"available": False}
+    attempts = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        try:
+            rec = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        calls = rec.get("calls") or []
+        attempts.append({
+            "attempt": rec.get("attempt"),
+            "repair": rec.get("repair"),
+            "calls": len(calls),
+            "roles": [c.get("role") for c in calls],
+            "skills": [c.get("skill") for c in calls],
+            "input_tokens": sum(int(c.get("input_tokens") or 0) for c in calls),
+            "output_tokens": sum(int(c.get("output_tokens") or 0) for c in calls),
+            "finish_reasons": [c.get("finish_reason") for c in calls],
+            "machine_errors": rec.get("machine_errors") or "",
+            "error": rec.get("error") or "",
+        })
+    return {
+        "available": True,
+        "attempts": attempts,
+        "generator_side_calls": sum(a["calls"] for a in attempts),
+    }
+
+
 def run_stage(pid, stage, model):
     """当前包（修复后 registry）单阶段重跑一次。镜像 run_ab 的前置成稿复制与
     pipeline setup，但不加载 prepack。只跑该阶段一次 execute，记录首检结果；
@@ -826,7 +1016,10 @@ def run_stage(pid, stage, model):
         raise SystemExit("未知案例：%s" % pid)
     case = cases[pid]
     main_folder = OUT / pid
-    if not main_folder.is_dir():
+    if case.get("disk_seed"):
+        # 真实事故回归：前置成稿恒取磁盘真实原件，不依赖主流程跑过没有。
+        seed_disk_project(case, main_folder)
+    elif not main_folder.is_dir():
         raise SystemExit("先跑主流程再重跑：%s 不存在" % main_folder)
     project, folder = setup_project(dict(case), model, suffix="-confirm-%s" % stage)
     # 复制前置阶段成稿与 spec（与 run_ab 相同，控制变量）
@@ -841,6 +1034,10 @@ def run_stage(pid, stage, model):
         drop = {"script": ("script", "internal", "title"), "asset": ("image_prompts", "assets"),
                 "storyboard": ("storyboard", "previs", "shots", "storyboard_contract", "storyboard_hold"),
                 "feed": ("feed", "feed_units", "shots")}
+        if case.get("disk_seed") and stage == "feed":
+            # 事故回归：保留真实 spec.shots（含对白/时长），与活项目事故时状态一致；
+            # 只清 feed/feed_units，强制真实模型重新封装。
+            drop["feed"] = ("feed", "feed_units")
         for s in order[idx:]:
             for key in drop.get(s, ()):
                 spec.pop(key, None)
@@ -866,6 +1063,20 @@ def run_stage(pid, stage, model):
         except (TypeError, ValueError):
             raw_writes.append({"_capture_error": "result not JSON-serializable"})
         return result
+
+    # 复跑卫生：confirm 目录可能留着上一次运行的本阶段成稿与 debug 计量。
+    # 清掉它们，避免 prior_draft 带旧稿（_extract_feed_source 的兜底上下文）、
+    # feed-debug.jsonl / trace 跨运行累计。只动 harness 自己的临时目录。
+    stale_draft = folder / "_内部_" / DRAFT_FILE[stage]
+    if stale_draft.is_file():
+        stale_draft.unlink()
+    stale_debug = folder / "debug"
+    if stale_debug.is_dir():
+        shutil.rmtree(stale_debug)
+    for name in ("%s.md" % stage, "%s-raw-model.md" % stage):
+        stale = folder / name
+        if stale.is_file():
+            stale.unlink()
 
     print("\n==== CONFIRM %s:%s（当前包）====" % (pid, stage), flush=True)
     records = []
@@ -914,7 +1125,7 @@ def run_stage(pid, stage, model):
         rec["rule_repair_needed"] = action == "rewrite"
         if raw_writes:
             raw = raw_writes[-1]
-            raw_text = str(raw.get("image_prompts") or raw.get("draft") or "")
+            raw_text = str(raw.get("image_prompts") or raw.get("draft") or raw.get("feed") or "")
             (folder / ("%s-raw-model.md" % stage)).write_text(raw_text, encoding="utf-8")
             rec["p2"] = raw.get("p2") or {}
         if passed and action == "advance":
@@ -936,7 +1147,7 @@ def run_stage(pid, stage, model):
     summary = {
         "pid": pid,
         "stage": stage,
-        "pack": "current@38fc307",
+        "pack": "current@%s" % _head_short(),
         "model": model,
         "folder": str(folder),
         "steps": records,
@@ -944,6 +1155,9 @@ def run_stage(pid, stage, model):
     }
     if stage == "asset":
         summary["format_audit"] = audit_asset_format(folder)
+    if stage == "feed":
+        summary["dialogue_audit"] = audit_feed_dialogue(folder, locks)
+        summary["feed_debug"] = feed_debug_stats(folder)
     (folder / "metrics.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     return summary
 
@@ -1003,7 +1217,11 @@ def main():
         return
 
     wanted = [p.strip() for p in args.projects.split(",") if p.strip()]
-    cases = [c for c in build_cases() if not wanted or c["pid"] in wanted]
+    # stage_only 案例（真实事故回归）只在显式 --projects/--stage 时跑，不进默认全量。
+    cases = [
+        c for c in build_cases()
+        if (not wanted or c["pid"] in wanted) and (wanted or not c.get("stage_only"))
+    ]
     summaries = []
     for case in cases:
         try:

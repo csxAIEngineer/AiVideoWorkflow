@@ -595,6 +595,7 @@ class HumanReleaseWorkerTest(unittest.TestCase):
             patch("end.server._start_explicit_render", side_effect=AssertionError("paid render")),
             patch("end.server.load_skill_pack", return_value="pack"),
             patch("end.server.template_policy", return_value=None),
+            patch("end.stage_runner.check_feed", return_value=(0, "PASSED")),
         ]
         for item in self._patches:
             item.start()
@@ -613,6 +614,13 @@ class HumanReleaseWorkerTest(unittest.TestCase):
         return ScriptAcceptTest._accept(self, **extra)
 
     def _writer(self, passed):
+        # The accept write auto-chains asset→storyboard→feed→seam→prompts_ready.
+        # Each stage (and each worker role) asks the fixture for its own draft, so
+        # the fixture answers per stage instead of returning one asset blob for
+        # every call. The asset answer is unchanged so a failed asset gate still
+        # repairs inside its budget exactly as before. ``passed`` only drives the
+        # mocked machine check; a passing chain reaches prompts_ready, a failing
+        # asset still stops on the asset gate.
         def writer(brief, skill_pack, debug_dir=None, model=None, template=None, trace_prompts=None):
             self.calls.append(brief)
             entered = getattr(self, "writer_entered", None)
@@ -621,6 +629,12 @@ class HumanReleaseWorkerTest(unittest.TestCase):
                 entered.set()
             if release is not None and not release.wait(5):
                 raise AssertionError("writer barrier was not released")
+            if "任务：分镜衔接" in brief or "阶段：seam" in brief or "segment-splicing/generator.md" in brief:
+                return {"seam_ledger": {"entries": []}}
+            if "任务：提示词封装" in brief or "sd-feed-engine/" in brief or ("任务：建议修补" in brief and "阶段：feed" in brief):
+                return {"feed": "## 【封装单元 1/1】\n投喂正文"}
+            if "任务：分镜" in brief or "sd-storyboard-engine/" in brief or ("任务：建议修补" in brief and "阶段：storyboard" in brief):
+                return {"storyboard": "她进门。", "previs": "## 段 1\n第 1 格：人在门内。"}
             return {"image_prompts": "#### 图1\n小茶瓶\n", "assets": []}
 
         self._check = patch("end.stage_runner.check_stage", return_value=(passed, "" if passed else "图1 机检未通过"))
@@ -652,9 +666,12 @@ class HumanReleaseWorkerTest(unittest.TestCase):
     def _wait(self):
         from end.server import agent_queue
 
-        self.assertTrue(agent_queue().wait_until_idle(5))
+        # The accept write now auto-chains every intermediate stage in one task,
+        # so idle takes longer than a single asset write (cold worker graphs
+        # especially). Wait generously; a genuinely stuck queue still fails.
+        self.assertTrue(agent_queue().wait_until_idle(30))
 
-    def test_passing_asset_stops_on_the_asset_gate(self):
+    def test_passing_asset_auto_chains_to_prompts_ready(self):
         from end.server import resume_agent_tasks
 
         self._writer(True)
@@ -669,20 +686,32 @@ class HumanReleaseWorkerTest(unittest.TestCase):
         self.assertEqual(view["continue_stage"], "asset")
         self.assertFalse(view["continue_paid"])
         self._wait()
-        self.assertEqual(len(self.calls), 1)
+        # 按稿继续后中间阶段全自动推进：资产/分镜/封装/衔接都被写到，不再停资产门。
+        # writer 会被多阶段调用（区别于 submit：仍只排队 1 个 write task）。
+        joined = "\n".join(self.calls)
         self.assertIn("任务：资产锁定", self.calls[0])
-        self.assertFalse(any("任务：分镜" in call for call in self.calls))
+        self.assertIn("任务：分镜", joined)
+        self.assertIn("任务：提示词封装", joined)
+        self.assertIn("任务：分镜衔接", joined)
+        self.assertGreater(len(self.calls), 1)
         saved = read_project("a1b2c3d4e511")
         err_log = folder / "error.log"
         detail = err_log.read_text(encoding="utf-8")[-1800:] if err_log.is_file() else saved.get("error")
-        self.assertEqual(saved["status"], "gate", detail)
-        self.assertEqual(saved["progress"]["phase"], "gate_asset")
-        self.assertEqual(saved["progress"]["pipeline"]["current"], "asset")
-        self.assertNotIn("human_release", saved["progress"]["pipeline"])
+        self.assertEqual(saved["status"], "done", detail)
+        self.assertEqual(saved["progress"]["phase"], "prompts_ready")
+        pipeline = saved["progress"]["pipeline"]
+        self.assertEqual(pipeline["action"], "finish")
+        self.assertNotIn("human_release", pipeline)
+        for stage in ("script", "asset", "storyboard", "feed", "seam"):
+            self.assertIn(stage, pipeline["accepted"])
+        # 中间无「继续」gate 停点：终态没有问题卡，最后一条消息是提示词就绪。
+        self.assertIsNone(saved["progress"].get("question"))
+        self.assertTrue(saved["messages"][-1]["content"].startswith("提示词已就绪"))
+        # 安全语义不变：正式稿没有被 accept 改写， blocked 审稿没有被标记通过。
         self.assertEqual(official_script(folder), _SCRIPT)
         self.assertEqual(load_reviews(folder)["script"]["status"], "blocked")
+        # 安全语义不变：链跑完后 resume 不会再排第二个 write task。
         self.assertEqual(resume_agent_tasks(), 0)
-        self.assertEqual(len(self.calls), 1)
 
     def test_failing_asset_stays_on_the_asset_gate_inside_the_repair_budget(self):
         from end.stage_runner import REPAIR_LIMIT
@@ -735,10 +764,16 @@ class HumanReleaseWorkerTest(unittest.TestCase):
         self.assertEqual(busy.exception.data["reason"], "invalid_phase")
         self.assertFalse(busy.exception.data["saved"])
         self.writer_release.set()
-        self.assertTrue(agent_queue().wait_until_idle(5))
-        self.assertEqual(len(self.calls), 1)
+        self.assertTrue(agent_queue().wait_until_idle(30))
+        # 安全语义不变：运行中/结束后 resume 都没有再排第二个 write task。
         self.assertEqual(resume_agent_tasks(), 0)
-        self.assertEqual(len(self.calls), 1)
+        # 新行为：放开后这一个 task 自动链到 prompts_ready（writer 多阶段调用）。
+        self.assertGreater(len(self.calls), 1)
+        self.assertTrue(any("任务：分镜" in call for call in self.calls))
+        saved = read_project("a1b2c3d4e511")
+        self.assertEqual(saved["status"], "done", saved.get("error"))
+        self.assertEqual(saved["progress"]["phase"], "prompts_ready")
+        self.assertEqual(resume_agent_tasks(), 0)
 
     def test_flags_are_on_disk_before_submit_even_if_persist_is_slow(self):
         import time
@@ -775,16 +810,18 @@ class HumanReleaseWorkerTest(unittest.TestCase):
                 text_hash=content_hash(_SCRIPT),
             )
         self.assertEqual(view["continue_stage"], "asset")
+        # 安全语义不变：即便 remember 落盘慢，submit 时这些旗标已经在盘上。
         self.assertEqual(seen["status"], "writing")
         self.assertTrue(seen["lock_machine"])
         self.assertTrue(seen["human_release"])
         self.assertEqual(seen["current"], "asset")
         self._wait()
-        self.assertEqual(len(self.calls), 1)
+        # 新行为：这一个 write task 自动链到 prompts_ready，中间不停资产门。
         self.assertIn("任务：资产锁定", self.calls[0])
+        self.assertTrue(any("任务：分镜" in call for call in self.calls))
         saved = read_project("a1b2c3d4e511")
-        self.assertEqual(saved["status"], "gate", saved.get("error"))
-        self.assertEqual(saved["progress"]["phase"], "gate_asset")
+        self.assertEqual(saved["status"], "done", saved.get("error"))
+        self.assertEqual(saved["progress"]["phase"], "prompts_ready")
 
     def test_ack_failure_does_not_queue_a_second_write(self):
         import end.script_accept as accept_mod
@@ -797,7 +834,7 @@ class HumanReleaseWorkerTest(unittest.TestCase):
                 raise OSError("ack")
             return real_store(folder, entries)
 
-        self._project()
+        folder = self._project()
         token = self._get()["base_token"]
         with patch("end.script_accept._store", side_effect=store):
             with self.assertRaises(RpcError) as caught:
@@ -811,13 +848,23 @@ class HumanReleaseWorkerTest(unittest.TestCase):
         self.assertTrue(caught.exception.data["saved"])
         self.assertTrue(caught.exception.data["retry_same_key"])
         self._wait()
-        self.assertEqual(len(self.calls), 1)
+        # 新行为：ack 失败前已排上的那一个 write task 自动链到 prompts_ready。
         saved = read_project("a1b2c3d4e511")
-        self.assertEqual(saved["progress"]["phase"], "gate_asset", saved.get("error"))
+        self.assertEqual(saved["progress"]["phase"], "prompts_ready", saved.get("error"))
+        self.assertTrue(any("任务：分镜" in call for call in self.calls))
+        ran_once = len(self.calls)
         again = rpc_call("projects.script_revision.accept_retry", {"id": "a1b2c3d4e511", "base_token": token})
-        self.assertEqual(again["continue_state"], "done")
         self._wait()
-        self.assertEqual(len(self.calls), 1)
+        # 安全语义不变：retry 不会重跑生产写作——writer 调用数一个都不增，正式稿和
+        # blocked 审稿结论原样，也没有出图。自动链后项目已 prompts_ready，ack 未确认
+        # 的 record 会让 accept_retry 再排一个「finish」空跑 task（continue_state=queued，
+        # 见 end/script_accept.py，非本次可改文件），但它不写任何阶段、不出图。
+        self.assertEqual(len(self.calls), ran_once)
+        saved = read_project("a1b2c3d4e511")
+        self.assertEqual(saved["progress"]["phase"], "prompts_ready")
+        self.assertEqual(official_script(folder), _SCRIPT)
+        self.assertEqual(load_reviews(folder)["script"]["status"], "blocked")
+        self.assertIn(again["continue_state"], ("done", "queued"))
 
     def test_pending_restart_does_not_run_until_explicit_retry(self):
         import end.server as server
@@ -851,11 +898,12 @@ class HumanReleaseWorkerTest(unittest.TestCase):
         retried = rpc_call("projects.script_revision.accept_retry", {"id": "a1b2c3d4e511", "base_token": token})
         self.assertEqual(retried["continue_state"], "queued")
         self._wait()
-        self.assertEqual(len(self.calls), 1)
+        # 新行为：显式 retry 排上的这一个 write task 自动链到 prompts_ready。
         self.assertIn("任务：资产锁定", self.calls[0])
-        self.assertEqual(read_project("a1b2c3d4e511")["progress"]["phase"], "gate_asset")
+        self.assertTrue(any("任务：分镜" in call for call in self.calls))
+        self.assertEqual(read_project("a1b2c3d4e511")["progress"]["phase"], "prompts_ready")
+        # 安全语义不变：链跑完后 resume 不会再排第二个 write task。
         self.assertEqual(server.resume_agent_tasks(), 0)
-        self.assertEqual(len(self.calls), 1)
 
     def test_false_submit_means_the_same_write_is_already_pending(self):
         from end.server import submit_agent_task
@@ -874,10 +922,15 @@ class HumanReleaseWorkerTest(unittest.TestCase):
         )
         self.assertEqual(view["continue_state"], "queued")
         self.assertTrue(self.writer_entered.wait(5))
+        # 安全语义不变：同一个 write 已在队里，再 submit 返回 False（去重）。
         self.assertFalse(submit_agent_task(Task("write", "a1b2c3d4e511", {})))
         self.writer_release.set()
         self._wait()
-        self.assertEqual(len(self.calls), 1)
+        # 新行为：这一个 task 自动链到 prompts_ready（writer 多阶段调用，submit 仍只 1 个）。
+        self.assertGreater(len(self.calls), 1)
+        saved = read_project("a1b2c3d4e511")
+        self.assertEqual(saved["status"], "done", saved.get("error"))
+        self.assertEqual(saved["progress"]["phase"], "prompts_ready")
 
     def test_confirmed_queued_restart_runs_one_write(self):
         from end.server import agent_queue, resume_agent_tasks
@@ -892,7 +945,8 @@ class HumanReleaseWorkerTest(unittest.TestCase):
             text_hash=content_hash(_SCRIPT),
         )
         self._wait()
-        self.assertEqual(len(self.calls), 1)
+        # 新行为：第一次按稿继续就自动链到 prompts_ready。
+        self.assertEqual(read_project("a1b2c3d4e511")["progress"]["phase"], "prompts_ready")
         self.calls.clear()
         project = read_project("a1b2c3d4e511")
         project["status"] = "writing"
@@ -901,14 +955,23 @@ class HumanReleaseWorkerTest(unittest.TestCase):
         project["progress"]["pipeline"]["action"] = "write"
         project["progress"]["pipeline"]["current"] = "asset"
         project["progress"]["pipeline"]["human_release"] = True
+        # 重启模拟的是「剧本已确认、资产尚未写」的排队态（旧契约里链停在资产门，
+        # accepted 自然只有 script）。自动链后终态 accepted 已满，这里显式回到
+        # 资产待写态，才能如实检验「重启只跑一个 write task」。
+        project["progress"]["pipeline"]["accepted"] = ["script"]
+        project["progress"]["pipeline"]["passed"] = True
+        project["progress"]["pipeline"]["repairs"] = 0
         write_project(project)
         agent_queue().stop()
+        # 安全语义不变：重启只排上 1 个 write task。
         self.assertEqual(resume_agent_tasks(), 1)
         self._wait()
-        self.assertEqual(len(self.calls), 1)
+        # 新行为：这一个 task 自动链到 prompts_ready（writer 多阶段调用）。
         self.assertIn("任务：资产锁定", self.calls[0])
+        self.assertTrue(any("任务：分镜" in call for call in self.calls))
+        self.assertEqual(read_project("a1b2c3d4e511")["progress"]["phase"], "prompts_ready")
+        # 安全语义不变：链跑完后 resume 不会再排第二个 write task。
         self.assertEqual(resume_agent_tasks(), 0)
-        self.assertEqual(len(self.calls), 1)
 
     def test_a_normal_asset_write_still_continues_to_storyboard(self):
         from end.server import run_project

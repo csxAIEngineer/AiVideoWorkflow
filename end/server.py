@@ -1662,17 +1662,25 @@ def _rule_repair(project, folder, locks, pipeline):
 def _follow_auto_gate(project, folder, locks, outcome):
     """Chain the next write for automatic stages. None leaves the human gate in place.
 
-    A human acceptance queues one stage. That stage may still use its existing
-    repair budget, then stops on its own gate. It does not start the next stage.
+    A human acceptance (按稿继续, ``human_release``) queues one write task. That
+    task auto-chains the intermediate stages (asset/storyboard/feed/seam) all the
+    way to prompts_ready without another 「继续」 click, matching the script-gate
+    「继续」 main path. It still stops on a failed or needs-human gate
+    (``action == "stop"``), inside the existing repair budget. Render stays a
+    separate projects.render step; the chain never starts it.
     """
     action = auto_gate_action(outcome)
     pipeline = dict(((outcome.get("progress") or {}).get("pipeline")) or {})
-    if pipeline.get("human_release") and action in ("stop", "advance"):
+    if pipeline.get("human_release"):
         pipeline.pop("human_release", None)
         progress = dict(outcome.get("progress") or {})
         progress["pipeline"] = pipeline
         outcome["progress"] = progress
-        return None
+        if action == "stop":
+            return None
+        # 按稿继续（human_release）后，资产/分镜/封装/衔接等中间阶段全自动推进到
+        # 出片前（prompts_ready），不再逐阶段停「继续」；与剧本门「继续」主路径一致。
+        # 仅失败/需人工（action == "stop"）才停。advance 落到下方继续自动链。
     if action == "stop":
         return None
     current = str(pipeline.get("current") or "")

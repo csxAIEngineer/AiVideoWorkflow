@@ -582,9 +582,25 @@ def storyboard_spoken_lines(text):
         if not match:
             continue
         spoken = match.group(1).strip()
-        if spoken:
+        # 「无」是空标记（无对白/旁白），不是要保留的台词，不参与压缩机检。
+        if spoken and spoken not in ("无", "无。", "无台词", "无对白"):
             found.append(spoken)
     return found
+
+
+_SPOKEN_SPEAKER = re.compile(r"^[^：:]{1,30}(?:[（(][^）)]*[）)])?\s*[:：]\s*(.*)$", re.S)
+
+
+def _spoken_utterance(spoken):
+    """The spoken content without its speaker label/quotes.
+
+    分镜「对白：女生：不能再凑合了。」与封装「女生说："不能再凑合了。"」是同一句
+    台词的不同说话人格式。按本体匹配，避免格式差异被误判为「对白被压缩」。
+    """
+    text = str(spoken or "").strip().replace('\\"', '"')
+    match = _SPOKEN_SPEAKER.match(text)
+    body = match.group(1).strip() if match else text
+    return body.strip("\"“”' ").strip()
 
 
 def _feed_units(text):
@@ -666,9 +682,15 @@ def feed_duration_failures(feed, storyboard="", shots=None, limit=None, locks=No
                 % (format_seconds(seconds), format_seconds(limit), format_seconds(limit))
             )
     if _UNIT_HEAD_LINE.search(str(feed or "")):
+        feed_norm = str(feed or "").replace('\\"', '"')
         for spoken in storyboard_spoken_lines(storyboard):
-            if spoken not in str(feed or ""):
-                errors.append("对白被压缩：%s缺少「%s」。不要为了压时长删对白或旁白。" % (DRAFT_NAME, spoken))
+            if spoken in feed_norm:
+                continue
+            # 说话人格式差异（女生：X vs 女生说："X"）不算压缩；按台词本体匹配。
+            utterance = _spoken_utterance(spoken)
+            if utterance and utterance in feed_norm:
+                continue
+            errors.append("对白被压缩：%s缺少「%s」。不要为了压时长删对白或旁白。" % (DRAFT_NAME, spoken))
     return errors
 
 
