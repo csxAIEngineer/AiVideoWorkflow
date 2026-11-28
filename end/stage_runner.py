@@ -716,6 +716,13 @@ _VOICE_EN_WORDS = frozenset(
     natural nervous neutral old pitch raspy resonant rough sad sharp shaky
     smooth soft soprano steady sweet tender theatrical thick thin trembling
     voice vocal warm weary weak young tone timbre
+    smoky seductive whisper whispery throaty rasping croaky silky velvety
+    booming rumbling gritty scratchy strained faint murmuring monotone
+    deadpan sarcastic playful mischievous sultry melancholy mournful frail
+    serene detached aloof icy stern curt brisk halting quavering languid
+    lively buoyant fierce venomous sneering smug haughty poised dreamy
+    wistful drowsy urgent frantic pleading timid shy meek bold heroic
+    menacing sinister
     """.split()
 )
 # 中文音色词 → 英文核心词（块内只有中文描述时映射；按出现顺序去重）。
@@ -759,6 +766,41 @@ _VOICE_ZH_EN = (
     ("中音", "medium pitch"),
     ("高音", "high"),
     ("低音", "low"),
+    # 扩大覆盖（#1 兜底改进）：常见中文音色词尽量映射，减少落中性兜底。
+    ("磁性", "resonant"),
+    ("烟嗓", "gravelly"),
+    ("沧桑", "aged"),
+    ("清冷", "cold"),
+    ("温润", "mellow"),
+    ("温和", "gentle"),
+    ("慈祥", "gentle"),
+    ("威严", "commanding"),
+    ("严厉", "commanding"),
+    ("凶狠", "harsh"),
+    ("阴冷", "cold"),
+    ("娇媚", "sweet"),
+    ("俏皮", "cheerful"),
+    ("活泼", "cheerful"),
+    ("欢快", "cheerful"),
+    ("忧郁", "sad"),
+    ("忧伤", "sad"),
+    ("愤怒", "angry"),
+    ("暴躁", "angry"),
+    ("焦虑", "anxious"),
+    ("沉稳", "steady"),
+    ("稳重", "steady"),
+    ("疲惫", "weary"),
+    ("虚弱", "weak"),
+    ("纤细", "thin"),
+    ("嘹亮", "bright"),
+    ("洪亮", "resonant"),
+    ("干涩", "dry"),
+    ("奶声", "childlike"),
+    ("娃娃音", "childlike"),
+    ("少年", "young"),
+    ("少女", "young"),
+    ("老年", "elderly"),
+    ("中年", "middle-aged"),
 )
 _VOICE_FIELD = re.compile(
     r"(?:Voice\s*Description\s*Label|音色速览标签|音色速览|速览标签|音色标签|音色|声线)\s*[:：】]?\s*(.+)"
@@ -1031,6 +1073,90 @@ def _voice_label_from_block(text):
     return _VOICE_FALLBACK_LABEL
 
 
+# 标签行字段标记与判定：与 check_asset_blocks.py 的 VOICE_LABEL_FIELD /
+# voice_label_payload / is_real_voice_label 同源对齐（技能 §四/§七）。
+# 机检 A4 已硬化为「标签行须含真实英文标签」，补丁须在首检前把裸字段名、
+# 中文占位、超长标签都补成程序标签行，否则首检 FAIL 会卡死循环。
+_VOICE_LABEL_FIELD = re.compile(
+    r"(?:【\s*≤\s*8\s*词音色速览标签\s*】|≤\s*8\s*词音色速览标签|≤\s*8\s*词音色速览"
+    r"|音色速览标签|音色速览|速览标签|音色标签|Voice\s*Description\s*Label)",
+    re.I,
+)
+
+
+def _voice_label_payload(line):
+    """取标签行冒号后的标签本体；无冒号取字段标记后的正文；无标记返回 None。"""
+    text = str(line or "")
+    match = _VOICE_LABEL_FIELD.search(text)
+    if not match:
+        return None
+    rest = text[match.end():].strip().lstrip("*").strip()
+    colon = re.search(r"[:：]", rest)
+    if colon:
+        rest = rest[colon.end():]
+    return rest.strip().strip("*").strip()
+
+
+def _voice_label_line_ok(text):
+    """块内是否已有真实英文标签行（≥1 个英文单词、≤8 词），与机检 A4 同判。"""
+    for line in str(text or "").splitlines():
+        payload = _voice_label_payload(line)
+        if payload is None:
+            continue
+        words = re.findall(r"[A-Za-z][A-Za-z'-]*", payload)
+        if 1 <= len(words) <= 8 and len(payload.split()) <= 8:
+            return True
+    return False
+
+
+def _patch_role_voice(text):
+    """角色块音色标签的程序化补齐（机械格式事实，同 16:9/全图共 4 格）。
+
+    旧占位句原位替换；缺「≤8 词」字样补标签行；有字样但无真实英文标签行
+    （裸字段名/中文占位/超长英文标签）也补。幂等；与 check_asset_blocks A4
+    硬机检对齐，兜底也是真实英文标签，保证首检必过、不卡死循环。
+    """
+    text = str(text or "")
+    if _VOICE_PLACEHOLDER in text:
+        # 旧占位句（程序补的或模型照抄的）原位换成真实英文标签。
+        cleaned = text.replace(_VOICE_PLACEHOLDER, "")
+        text = text.replace(
+            _VOICE_PLACEHOLDER, _VOICE_LABEL_HEAD + _voice_label_from_block(cleaned), 1
+        )
+    if not _VOICE_MARK.search(text):
+        if "音色速览" in text:
+            text = text.replace("音色速览", "≤8 词音色速览", 1)
+            # 字段里已有英文音色词就沿用；只有中文或空字段才补真实标签。
+            if not _voice_en_words("\n".join(_voice_lines(text))):
+                text += "\n" + _VOICE_LABEL_HEAD + _voice_label_from_block(text) + "\n"
+        else:
+            text += "\n" + _VOICE_LABEL_HEAD + _voice_label_from_block(text) + "\n"
+    if not _voice_label_line_ok(text):
+        text += "\n" + _VOICE_LABEL_HEAD + _voice_label_from_block(text) + "\n"
+    return text
+
+
+def _normalize_role_voice_labels(text):
+    """figure_repair/shrink 路径的音色标签补齐（首检前，零模型调用）。
+
+    execute 在 figure_repair 时跳过整份 patch_asset_phrases（保留模型逐块
+    改写），但音色标签行是程序-owned 机械事实：kept 块里的裸字段名/中文
+    占位/缺标签行必须补成真实英文标签，否则 A4 硬机检 FAIL 会把 AL-2
+    「程序化删块/重写后零模型调用过门」打成模型修补兜圈。规则分类、只动
+    角色块音色行、幂等，不调 LLM。
+    """
+    pieces = _asset_pieces(text)
+    if not pieces:
+        return text
+    bodies = []
+    for _number, body in pieces:
+        heading = body.splitlines()[0] if body else ""
+        if _rule_asset_kind(heading, body) == "角色":
+            body = _patch_role_voice(body)
+        bodies.append(body.strip())
+    return "\n\n".join(body for body in bodies if body) + "\n"
+
+
 def _patch_asset_block(body, kind="", mode=""):
     text = str(body or "")
     heading = text.splitlines()[0] if text else ""
@@ -1047,20 +1173,8 @@ def _patch_asset_block(body, kind="", mode=""):
         text += "\n整板固定 16:9。\n"
     if (is_role or is_prop) and not _FOUR_GRID_LINE.search(text):
         text += "\n全图共 4 格，不多不少。\n"
-    if is_role and _VOICE_PLACEHOLDER in text:
-        # 旧占位句（程序补的或模型照抄的）原位换成真实英文标签。
-        cleaned = text.replace(_VOICE_PLACEHOLDER, "")
-        text = text.replace(
-            _VOICE_PLACEHOLDER, _VOICE_LABEL_HEAD + _voice_label_from_block(cleaned), 1
-        )
-    if is_role and not _VOICE_MARK.search(text):
-        if "音色速览" in text:
-            text = text.replace("音色速览", "≤8 词音色速览", 1)
-            # 字段里已有英文音色词就沿用；只有中文或空字段才补真实标签。
-            if not _voice_en_words("\n".join(_voice_lines(text))):
-                text += "\n" + _VOICE_LABEL_HEAD + _voice_label_from_block(text) + "\n"
-        else:
-            text += "\n" + _VOICE_LABEL_HEAD + _voice_label_from_block(text) + "\n"
+    if is_role:
+        text = _patch_role_voice(text)
     if is_role and "声纹" not in text:
         text += "\n图底声纹锚：波形非文字。\n"
     if is_role and "五官 10 项锁定" not in text and "五官10项锁定" not in text:
@@ -2701,7 +2815,10 @@ def execute(project, folder, locks, write_model, load_pack):
                     skeleton = None
             kept = keep_missing_asset_blocks(previous_assets, image, skeleton=skeleton)
             patched = (
-                kept
+                # AL-2: figure_repair 跳过整份补丁，但音色标签是程序-owned 机械
+                # 事实，首检前仍须补齐（裸标记→真实英文标签），否则 A4 硬机检
+                # 会把「零模型调用过门」打成模型修补兜圈。
+                _normalize_role_voice_labels(kept)
                 if figure_repair
                 else patch_asset_phrases(
                     kept,
