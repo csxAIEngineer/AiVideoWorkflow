@@ -194,29 +194,35 @@ class FrontWiringTest(unittest.TestCase):
     def test_app_js_calls_rpc_and_refills(self):
         text = (FRONT / "app.js").read_text(encoding="utf-8")
         self.assertIn('rpc("brief.optimize"', text)
-        self.assertIn("type: briefType", text)
-        self.assertIn("#brief-type", text)
+        self.assertIn("type: kind", text)
+        self.assertIn("#brief-type-menu", text)
         self.assertIn("setBriefValue(", text)
         self.assertIn("优化中…", text)
         self.assertIn("先写几句想拍什么", text)
+        # 先点按钮弹菜单，选类型后才优化。
+        self.assertIn("runBriefOptimize", text)
+        self.assertIn("data-type", text)
 
-    def test_composer_has_type_selector_with_other_last(self):
+    def test_composer_has_type_menu_with_other_last(self):
         html = (FRONT / "index.html").read_text(encoding="utf-8")
-        match = re.search(r"<select[^>]*id=\"brief-type\"[^>]*>(.*?)</select>", html, re.S)
-        self.assertIsNotNone(match, "composer 里要有 #brief-type 视频类型选择器")
-        options = re.findall(r'<option value="([^"]+)">([^<]*)</option>', match.group(1))
+        match = re.search(r"<div[^>]*id=\"brief-type-menu\"[^>]*>(.*?)</div>", html, re.S)
+        self.assertIsNotNone(match, "composer 里要有 #brief-type-menu 类型菜单")
+        options = re.findall(r'<button[^>]*data-type="([^"]+)"[^>]*>([^<]*)</button>', match.group(1))
         self.assertEqual([v for v, _ in options], ["commercial", "comic", "short_drama", "other"])
         self.assertEqual(options[-1][1], "其他")
         labels = dict(options)
         self.assertEqual(labels["commercial"], "商业广告")
         self.assertEqual(labels["comic"], "漫剧")
         self.assertEqual(labels["short_drama"], "短剧")
+        # 菜单默认隐藏，点击按钮后才出现。
+        self.assertIn('id="brief-type-menu" class="brief-type-menu hidden"', html)
 
     def test_styles_cover_the_button(self):
         text = (FRONT / "styles.css").read_text(encoding="utf-8")
         self.assertIn(".optimize-brief", text)
         self.assertIn(".optimize-brief:disabled", text)
-        self.assertIn(".brief-type", text)
+        self.assertIn(".brief-type-menu", text)
+        self.assertIn(".brief-optimize-wrap", text)
 
 
 if __name__ == "__main__":
