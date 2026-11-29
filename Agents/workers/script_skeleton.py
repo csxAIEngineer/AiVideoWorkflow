@@ -142,7 +142,9 @@ def _is_scene_heading(heading, include_legacy=False):
 
 def _cast_from_body(body):
     for line in str(body or "").splitlines():
-        match = _CAST_LINE.match(line.strip())
+        # 模型常把出场写成 markdown 加粗「**出场**：林遥」；去掉 * 再匹配，
+        # 否则 _CAST_LINE(^出场) 匹配不到，误报「场次缺出场」。
+        match = _CAST_LINE.match(re.sub(r"\*+", "", line.strip()))
         if not match:
             continue
         raw = match.group(1).strip()
