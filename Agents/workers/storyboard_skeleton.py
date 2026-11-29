@@ -15,6 +15,8 @@ _MUSIC = re.compile(r"(背景乐|背景音乐|配乐|BGM|音乐)")
 _SKIP_DIALOGUE = (
     "出场", "道具", "动作", "景别机位", "时长", "资产", "站位", "朝向", "光线",
     "对白", "旁白", "音效", "种类", "格位",
+    # 情绪是剧本字段，不是台词；曾被 _DIALOGUE 当成对白提取，污染分镜对白栏。
+    "情绪", "场景", "时间", "地点",
 )
 
 
@@ -541,10 +543,10 @@ def restore_storyboard_locks(text, skeleton):
             fields["资产"] = "，".join(shot["assets"])
         elif "资产" not in fields:
             fields["资产"] = ""
-        if shot.get("dialogue"):
-            fields["对白"] = shot["dialogue"]
-        elif "对白" not in fields:
-            fields["对白"] = "无"
+        # 对白是程序锁定槽（来自剧本台词）：始终用剧本台词或「无」覆盖，
+        # 模型把剧本「情绪」字段误填进对白（对白：情绪：平静…）时确定性清掉，
+        # 免修补循环。情绪是剧本字段，不是台词（fix/storyboard-dialogue-no-emotion）。
+        fields["对白"] = shot.get("dialogue") or "无"
         if shot.get("narration"):
             fields["旁白"] = shot["narration"]
         _apply_picture_layer(fields, layers.get(shot["id"]) or "")
