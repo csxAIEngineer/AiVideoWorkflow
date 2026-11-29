@@ -159,6 +159,44 @@ def _feed_shot_images(unit, known, template, board_images=None):
     return list((template or {}).get("images") or []), "storyboard_index_fallback"
 
 
+_NO_LINE_MARKERS = ("无", "无。", "无台词", "无对白")
+
+
+def _unit_spoken_fields(covered, template, shots_by_id):
+    """Dialogue/narration of the storyboard shots a packed unit actually covers.
+
+    A unit spans several shots; copying ``templates[index]`` handed the unit
+    its neighbour's line. Aggregate the covered rows instead, keeping the
+    speaker format and dropping bare 「无」 markers. Manuscript rows carry no
+    spoken fields, so a row falls back to the stored shot with the same id.
+    When the shots cannot be placed on the units (empty slice, or no spoken
+    data at all), the template line is kept as the old fallback.
+    """
+    dialogue, narration = [], []
+    has_data = False
+    for row in covered or []:
+        if not isinstance(row, dict):
+            continue
+        stored = shots_by_id.get(str(row.get("id") or "")) or {}
+        for key, bucket in (("dialogue", dialogue), ("narration", narration)):
+            text = str(row.get(key) or "").strip()
+            if not text:
+                text = str(stored.get(key) or "").strip()
+            if not text:
+                continue
+            has_data = True
+            if text in _NO_LINE_MARKERS:
+                continue
+            if text not in bucket:
+                bucket.append(text)
+    if not has_data:
+        return (
+            str((template or {}).get("dialogue") or ""),
+            str((template or {}).get("narration") or ""),
+        )
+    return "\n".join(dialogue), "\n".join(narration)
+
+
 def assemble_steps(spec, locks=None):
     """Assets, shots, and how each shot's images were chosen.
 
@@ -259,10 +297,21 @@ def assemble_steps(spec, locks=None):
         # H3: one API call per feed unit. Never pad missing units with storyboard
         # Chinese rows — that is what made MiniMax ignore the Ref2VA contract.
         templates = shots
-        from end.seam_ledger import unit_storyboard_images, units_for_submit
+        from end.seam_ledger import (
+            _board_rows,
+            _shot_slices,
+            unit_storyboard_images,
+            units_for_submit,
+        )
 
         packed = units_for_submit(spec)
         unions = unit_storyboard_images(spec, len(units))
+        # Same packed groups as feed packing: which shots each unit covers.
+        covered_shots = _shot_slices(_board_rows(spec), len(units))
+        shots_by_id = {}
+        for item in spec.get("shots") or []:
+            if isinstance(item, dict) and item.get("id"):
+                shots_by_id.setdefault(str(item["id"]), item)
         rebuilt = []
         sources = []
         for index, unit in enumerate(units):
@@ -282,6 +331,10 @@ def assemble_steps(spec, locks=None):
                 source["index"] = template_index
             sources.append(source)
             feed_duration = _duration_from_feed(unit, locks=locks)
+            covered = covered_shots[index] if index < len(covered_shots) else []
+            unit_dialogue, unit_narration = _unit_spoken_fields(
+                covered, template, shots_by_id
+            )
             rebuilt.append(
                 {
                     "id": _safe_id(
@@ -292,8 +345,8 @@ def assemble_steps(spec, locks=None):
                     if feed_duration is not None
                     else int((template or {}).get("duration") or MIN_SECONDS),
                     "prompt": unit,
-                    "dialogue": str((template or {}).get("dialogue") or ""),
-                    "narration": str((template or {}).get("narration") or ""),
+                    "dialogue": unit_dialogue,
+                    "narration": unit_narration,
                     "images": images,
                 }
             )
