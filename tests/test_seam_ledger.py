@@ -987,15 +987,25 @@ class OfficialModeTest(unittest.TestCase):
                 self.assertEqual(chosen["first_frame_source"], "none")
 
         shots = [_shot("S01", ["图1"]), _shot("S02", ["图1"])]
+        # 角色优先（fix/seam-character-first）：对话拆分是离散镜头，用 reference
+        # 带角色立绘锁身份，不再用 first_frame（会丢角色参考图导致变脸）。
         dialogue = apply_submit_params([
             _entry("S01", "", "none"),
             _entry("S02", "S01", "2", scene_relation="dialogue_split", action_continuous=False),
         ], shots)
-        self.assertEqual(dialogue[1]["video_mode"], "first_frame")
-        self.assertEqual(dialogue[1]["images"], [])
-        self.assertEqual(dialogue[1]["first_frame_source"], "previous_tail")
+        self.assertEqual(dialogue[1]["video_mode"], "reference")
+        self.assertEqual(dialogue[1]["images"], ["图1"])
+        self.assertEqual(dialogue[1]["first_frame_source"], "none")
         report = check_seam_ledger({"entries": dialogue}, shots)
         self.assertEqual(report["errors"], [], report["report"])
+        # 连贯动作被拆开仍用 first_frame 保动作衔接（角色优先不牺牲真连续动作）。
+        action = apply_submit_params([
+            _entry("S01", "", "none"),
+            _entry("S02", "S01", "1", scene_relation="same_scene", action_continuous=True),
+        ], shots)
+        self.assertEqual(action[1]["video_mode"], "first_frame")
+        self.assertEqual(action[1]["images"], [])
+        self.assertEqual(action[1]["first_frame_source"], "previous_tail")
 
         rejected = [dict(item) for item in dialogue]
         rejected[1]["video_mode"] = "text"

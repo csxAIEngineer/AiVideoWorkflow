@@ -150,7 +150,8 @@ def _cast_items(script):
     props = []
     seen = set()
     for line in str(script or "").splitlines():
-        stripped = line.strip()
+        # 去掉 markdown 加粗 *（「**出场**：」「**道具**：」），否则匹配不到。
+        stripped = re.sub(r"\*+", "", line.strip())
         match = _CAST_LINE.match(stripped)
         prop_only = _PROP_LINE.match(stripped) if not match else None
         if not match and not prop_only:
