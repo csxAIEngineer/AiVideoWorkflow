@@ -16,6 +16,7 @@ def tearDownModule():
 from end.board_shots import apply_feed_binding, apply_storyboard_shots, shots_from_storyboard
 from end.prompt_gate import feed_text
 from end.render_loop import NO_ONSCREEN_CAPTION, WAN_REFERENCE_SHEET_GUIDE, delivery_prompt, image_prompt, subtitle_cues
+from end.render.prompts import ASSET_NO_TEXT
 from end.server import _merge_spec
 from end.workflow_from_spec import collect_steps
 
@@ -101,7 +102,12 @@ def _spec():
 class HandoffTest(unittest.TestCase):
     def test_feed_unit_is_the_video_text_without_room_tone(self):
         assets, shots = collect_steps(_spec())
-        self.assertEqual(image_prompt(assets[0]), BLOCK.strip())
+        # 图号标题（#### 图1 · 女主林浅）是结构标签，生图前剥掉以免被画成标签框，
+        # 只留视觉描述 + 禁文字指令（fix/asset-image-no-labels）。
+        self.assertEqual(
+            image_prompt(assets[0]),
+            "雨夜车站，黑色大衣，正面半身，脸部清楚。\n" + ASSET_NO_TEXT,
+        )
         self.assertEqual(shots[0]["prompt"], UNIT.strip())
         self.assertEqual(shots[0]["duration"], 8)
         sent = delivery_prompt(shots[0], [], 0, False, "first_frame")
