@@ -379,6 +379,25 @@ def continues_from_previous(entry, shot=None, *, first=False):
     return relation in PLOT_CONTINUOUS_RELATIONS
 
 
+def needs_first_frame(entry, shot=None, *, first=False):
+    """角色优先策略：first_frame 只留给真正连续的动作。
+
+    角色一致是底线——reference（带角色立绘锁身份）是默认。只有分镜标明
+    「连贯动作被拆开」（action_continuous）或「一镜到底」（oner）才用 first_frame
+    保动作衔接；对话拆分（dialogue_split）、剧情连续（plot_continuous）、同场景
+    切换等离散镜头一律 reference 锁角色硬切。Wan3.0 首帧与参考图不能同请求，
+    故衔接只在分镜明确要求连续动作时让步（fix/seam-character-first）。
+    """
+    if first:
+        return False
+    entry = entry or {}
+    shot = shot or {}
+    if _flag(entry.get("action_continuous")) or _flag(shot.get("action_continuous")):
+        return True
+    relation = normalize_scene_relation(entry.get("scene_relation"), first=False)
+    return relation == "oner"
+
+
 # Name, index, and the optional total. ``封装单元 1/3`` and ``投喂单元 2/4``.
 _UNIT_ID = re.compile(
     r"(%s)\s*(\d+)(?:\s*[/／]\s*(\d+))?" % UNIT_TOKEN
@@ -784,14 +803,13 @@ def _reference_ids(entry, shot):
 def map_submit_params(entry, shot=None, *, first=False):
     """Official H3 fields for one packed unit.
 
-    The first unit is always ``reference``. A later unit that is
-    action-continuous or plot-continuous with the previous unit is
-    ``first_frame`` from that unit's tail, with no asset refs and no end
-    frame. Every other unit is ``reference``. ``text`` and
-    ``first_last_frame`` are never chosen. D-lock is not the selector.
+    The first unit is always ``reference``. 角色一致是底线：只有分镜标明连贯动作
+    （action_continuous）或一镜到底（oner）的后续单元才用 ``first_frame`` 接尾帧
+    （无参考图）；对话拆分/剧情连续/同场景切换等离散镜头一律 ``reference`` 带角色
+    立绘锁身份。``text`` 与 ``first_last_frame`` 从不选。D-lock 不是选择器。
     """
     entry = entry or {}
-    if first or not continues_from_previous(entry, shot, first=False):
+    if first or not needs_first_frame(entry, shot, first=False):
         return _reference(_reference_ids(entry, shot))
     return _first_frame()
 
