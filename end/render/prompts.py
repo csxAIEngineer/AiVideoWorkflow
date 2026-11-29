@@ -69,10 +69,54 @@ def compact_data_url(path):
     return data_url(source)
 
 
+# 资产骨架的结构元数据（图号标题/种类/格位/场景名称/整板固定/格数）是程序锁定项，
+# 不是画面内容。喂给生图模型会被画成标签框/编号/图注（如「图6·…母版」「Asset Grid 06」），
+# 再被视频模型抄进成片帧。生图前剥掉这些行，只留视觉描述（整板：/格N：）。
+_ASSET_META_LINE = re.compile(
+    r"(?m)^(?:#{1,6}\s*图\s*\d+[^\n]*|种类\s*[:：][^\n]*|格位\s*[:：][^\n]*"
+    r"|场景名称\s*[:：][^\n]*|整板固定[^\n]*|全图共\s*\d+\s*格[^\n]*)$"
+)
+ASSET_NO_TEXT = (
+    "画面只呈现角色/道具/场景本身，不要画任何标题、编号框、标签、图注、文字、印章、边框或水印。"
+)
+
+
+def _strip_asset_labels(prompt):
+    """剥掉会被画成标签框的结构元数据，但保留构图语义（网格/空场景）为自然指令。
+
+    图号标题/种类：/格位：/场景名称：/整板固定 这些「表单行」会被生图模型画成
+    标签框（图6·…母版 / Asset Grid 06），再被视频模型抄进帧——剥掉。
+    但「场景母版=无人空场景」「九宫格/四格=网格构图」是有用的生图指导，
+    转成自然语言指令保留，避免伤生图效果。
+    """
+    text = str(prompt or "")
+    instructions = []
+    count = re.search(r"全图共\s*(\d+)\s*格", text)
+    grid = re.search(r"格位\s*[:：]\s*([^\n]+)", text)
+    kind = re.search(r"种类\s*[:：]\s*([^\n]+)", text)
+    if count:
+        n = int(count.group(1))
+        layout = {9: "3×3 九宫格", 4: "2×2 四格"}.get(n, "%d 格" % n)
+        instructions.append("画成%s，共 %d 格，每格内容见下方描述。" % (layout, n))
+    elif grid and "四格" in grid.group(1):
+        instructions.append("画成 2×2 四格，每格内容见下方描述。")
+    if kind and "母版" in kind.group(1):
+        instructions.append("无人空场景，只呈现环境本身，不要出现人物。")
+    cleaned = _ASSET_META_LINE.sub("", text)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+    if instructions:
+        cleaned = "\n".join(instructions) + "\n" + cleaned
+    return cleaned
+
+
 def image_prompt(asset, reference=False, template=None):
     from end.ai_client import template_render
 
     prompt = (asset.get("prompt") or "").strip()
+    stripped = _strip_asset_labels(prompt)
+    if stripped != prompt:
+        # 含结构标签：剥掉并明禁渲染文字，避免母版标注被画进图再抄进视频。
+        prompt = (stripped + "\n" + ASSET_NO_TEXT).strip()
     suffix = template_render(template)["image"]
     if suffix and suffix not in prompt:
         prompt = prompt + "\n" + suffix
