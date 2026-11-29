@@ -5802,28 +5802,59 @@ document.addEventListener("keydown", (event) => {
 // 优化提示词：一次 brief.optimize 同步请求，结果回填输入框。
 // 先按商业广告方向优化；type 参数留给以后的视频类型扩展。
 const optimizeBriefBtn = document.querySelector("#optimize-brief");
-const briefTypeSelect = document.querySelector("#brief-type");
-if (optimizeBriefBtn) {
-  optimizeBriefBtn.addEventListener("click", async () => {
+const briefTypeMenu = document.querySelector("#brief-type-menu");
+
+function closeBriefTypeMenu() {
+  if (!briefTypeMenu) return;
+  briefTypeMenu.classList.add("hidden");
+  if (optimizeBriefBtn) optimizeBriefBtn.setAttribute("aria-expanded", "false");
+}
+
+async function runBriefOptimize(kind) {
+  if (!optimizeBriefBtn || optimizeBriefBtn.disabled || sending || isBriefDisabled()) return;
+  const text = String(getBriefValue() || "").trim();
+  if (!text) {
+    alert("先写几句想拍什么");
+    return;
+  }
+  optimizeBriefBtn.disabled = true;
+  optimizeBriefBtn.textContent = "优化中…";
+  try {
+    const result = await rpc("brief.optimize", { text: text, type: kind });
+    setBriefValue(String((result && result.text) || ""));
+  } catch (error) {
+    if (redirectIfAuthError(error)) return;
+    alert(error.message || "优化失败");
+  } finally {
+    optimizeBriefBtn.disabled = false;
+    optimizeBriefBtn.textContent = "优化提示词";
+  }
+}
+
+if (optimizeBriefBtn && briefTypeMenu) {
+  // 先点「优化提示词」→ 弹出类型菜单 → 选类型后才优化。
+  optimizeBriefBtn.addEventListener("click", () => {
     if (optimizeBriefBtn.disabled || sending || isBriefDisabled()) return;
-    const text = String(getBriefValue() || "").trim();
-    if (!text) {
+    if (!String(getBriefValue() || "").trim()) {
       alert("先写几句想拍什么");
       return;
     }
-    const briefType = (briefTypeSelect && briefTypeSelect.value) || "commercial";
-    optimizeBriefBtn.disabled = true;
-    optimizeBriefBtn.textContent = "优化中…";
-    try {
-      const result = await rpc("brief.optimize", { text: text, type: briefType });
-      setBriefValue(String((result && result.text) || ""));
-    } catch (error) {
-      if (redirectIfAuthError(error)) return;
-      alert(error.message || "优化失败");
-    } finally {
-      optimizeBriefBtn.disabled = false;
-      optimizeBriefBtn.textContent = "优化提示词";
-    }
+    const willOpen = briefTypeMenu.classList.contains("hidden");
+    briefTypeMenu.classList.toggle("hidden", !willOpen);
+    optimizeBriefBtn.setAttribute("aria-expanded", willOpen ? "true" : "false");
+  });
+  briefTypeMenu.querySelectorAll("button[data-type]").forEach((item) => {
+    item.addEventListener("click", () => {
+      const kind = item.dataset.type;
+      closeBriefTypeMenu();
+      runBriefOptimize(kind);
+    });
+  });
+  document.addEventListener("click", (event) => {
+    if (!event.target.closest(".brief-optimize-wrap")) closeBriefTypeMenu();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") closeBriefTypeMenu();
   });
 }
 

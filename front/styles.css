@@ -921,20 +921,46 @@ a.download,
 }
 
 .settings-toggle,
-.brief-type {
+.brief-optimize-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.brief-type-menu {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 120px;
+  padding: 6px;
   border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel, #1c1c1e);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.brief-type-menu.hidden {
+  display: none;
+}
+
+.brief-type-menu button {
+  border: none;
   background: transparent;
   color: var(--muted);
-  border-radius: 999px;
-  padding: 4px 10px;
+  text-align: left;
+  border-radius: 8px;
+  padding: 6px 10px;
   font: inherit;
   font-size: 13px;
   cursor: pointer;
 }
 
-.brief-type:hover,
-.brief-type:focus {
-  border-color: var(--accent);
+.brief-type-menu button:hover,
+.brief-type-menu button:focus {
+  background: var(--hover, rgba(255, 255, 255, 0.06));
   color: var(--accent);
   outline: none;
 }
