@@ -920,7 +920,8 @@ a.download,
   gap: 8px;
 }
 
-.settings-toggle {
+.settings-toggle,
+.optimize-brief {
   border: 1px solid var(--line);
   background: transparent;
   color: var(--muted);
@@ -932,9 +933,17 @@ a.download,
 }
 
 .settings-toggle.on,
-.settings-toggle:hover {
+.settings-toggle:hover,
+.optimize-brief:hover {
   border-color: var(--accent);
   color: var(--accent);
+}
+
+.optimize-brief:disabled {
+  opacity: 0.6;
+  cursor: default;
+  border-color: var(--line);
+  color: var(--muted);
 }
 
 .composer-settings {

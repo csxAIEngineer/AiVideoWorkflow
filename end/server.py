@@ -3125,6 +3125,76 @@ def rpc_config(_params):
     return result
 
 
+# brief.optimize: one short sync LLM turn before any project exists. Budget
+# and timeout stay under the front-end's 20s RPC cap (front/rpc.js). The model
+# is resolved by the AI backend from config (AI/script.DEFAULT_MODEL via
+# normalize_model, honoring AIVIDEO_TEXT_MODEL) — never hardcode a name here.
+_BRIEF_OPTIMIZE_TOKENS = 2000
+_BRIEF_OPTIMIZE_TIMEOUT = 14
+
+_BRIEF_OPTIMIZE_PROMPTS = {
+    # 商业广告：来自成片质量诊断的五条原则。以后按视频类型加新条目即可。
+    "commercial": (
+        "你是商业广告短视频的提示词优化师。把用户写的拍摄 brief 改写成一段可以直接使用的优化 brief。\n"
+        "遵循这些原则：\n"
+        "1. 商业广告适配：整体明亮清透、干净通透的画风；安排产品英雄镜头（产品特写、质感、使用瞬间）；"
+        "短镜快切、节奏明快。避免艺术电影式慢节奏、极长镜头、水雾/烟雾弥漫、极暗调等 AI 视频难以稳定兑现的风格。\n"
+        "2. 提示词收敛：多写模型能控制的——景别（远/全/中/近/特写）、光线（明亮自然光/柔光/轮廓光）、"
+        "情绪氛围、主体动作、产品露出方式；删掉或改写模型兑现不了的微空间调度"
+        "（如「站在讲台侧」「视线在课桌与黑板间游移」这类精确走位/视线调度），换成可拍的大动作与构图。\n"
+        "3. 镜头级构图意识：关键镜头写明人物/产品在画面中的明确位置与构图"
+        "（如「产品居中特写，背景虚化」「人物在画面右侧三分线，左侧留白放 slogan」），便于参考帧兑现。\n"
+        "4. 保留用户原意：用户明确写出的时长、产品、情节、结尾、slogan 一律保留，不改变核心诉求；"
+        "用户没写的身份与场景可以补全，补全要贴合商业广告语境。"
+        "brief 中若出现「【图1：xxx】」这类图素材标记，原样保留，不改写不删除。\n"
+        "5. 输出要求：只输出优化后的 brief 正文本身，一段可直接使用的中文文本。"
+        "不要解释、不要任何前后缀、不要 markdown 围栏或标题。"
+    ),
+}
+
+
+def _clean_optimized_brief(text):
+    """Strip markdown fences and a leading 「优化后…：」 label; keep the body."""
+    body = str(text or "").strip()
+    if body.startswith("```"):
+        lines = body.splitlines()
+        if lines and lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip().startswith("```"):
+            lines = lines[:-1]
+        body = "\n".join(lines).strip()
+    body = re.sub(r"^(?:优化后(?:的)?(?:brief|提示词|文案|文本)?|优化结果)\s*[:：]\s*", "", body, flags=re.IGNORECASE)
+    return body.strip()
+
+
+def rpc_optimize_brief(params):
+    text = str((params or {}).get("text") or "").strip()
+    if not text:
+        raise RpcError(400, "先写几句想拍什么")
+    kind = str((params or {}).get("type") or "").strip() or "commercial"
+    system = _BRIEF_OPTIMIZE_PROMPTS.get(kind)
+    if system is None:
+        raise RpcError(400, "暂不支持这个视频类型：%s" % kind)
+    from end.ai_client import ask_text
+
+    try:
+        raw = ask_text(
+            [
+                {"role": "system", "content": system},
+                {"role": "user", "content": text},
+            ],
+            model="",
+            timeout=_BRIEF_OPTIMIZE_TIMEOUT,
+            max_output_tokens=_BRIEF_OPTIMIZE_TOKENS,
+        )
+    except Exception as error:
+        raise RpcError(502, "优化失败：%s" % (str(error) or "大模型没有响应"))
+    optimized = _clean_optimized_brief(raw)
+    if not optimized:
+        raise RpcError(502, "优化失败：大模型没有返回内容")
+    return {"text": optimized, "type": kind}
+
+
 def rpc_list_projects(_params):
     user = _current_session("user") if _auth_active() else None
     rows = list_project_summaries(user_id=user["id"] if user else None)
@@ -4000,6 +4070,7 @@ def _build_request_ctx(handler):
 # semantics even for unknown family names.
 METHODS = {
     "config.get": {"handler": lambda p: rpc_config(p), "audience": "any", "owner_param": None, "admin_only": False, "track": False},
+    "brief.optimize": {"handler": lambda p: rpc_optimize_brief(p), "audience": "any", "owner_param": None, "admin_only": False, "track": False},
     "projects.list": {"handler": lambda p: rpc_list_projects(p), "audience": "user", "owner_param": None, "admin_only": False, "track": True},
     "projects.get": {"handler": lambda p: rpc_get_project(p), "audience": "user", "owner_param": "id", "admin_only": False, "track": True},
     "projects.tick": {"handler": lambda p: rpc_tick_project(p), "audience": "user", "owner_param": "id", "admin_only": False, "track": True},

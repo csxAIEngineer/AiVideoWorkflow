@@ -86,6 +86,12 @@ const RPC_METHODS = {
     "owner_param": null,
     "track": false
   },
+  "brief.optimize": {
+    "admin_only": false,
+    "audience": "any",
+    "owner_param": null,
+    "track": false
+  },
   "config.get": {
     "admin_only": false,
     "audience": "any",
