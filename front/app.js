@@ -5799,6 +5799,32 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") setSettingsOpen(false);
 });
 
+// 优化提示词：一次 brief.optimize 同步请求，结果回填输入框。
+// 先按商业广告方向优化；type 参数留给以后的视频类型扩展。
+const optimizeBriefBtn = document.querySelector("#optimize-brief");
+if (optimizeBriefBtn) {
+  optimizeBriefBtn.addEventListener("click", async () => {
+    if (optimizeBriefBtn.disabled || sending || isBriefDisabled()) return;
+    const text = String(getBriefValue() || "").trim();
+    if (!text) {
+      alert("先写几句想拍什么");
+      return;
+    }
+    optimizeBriefBtn.disabled = true;
+    optimizeBriefBtn.textContent = "优化中…";
+    try {
+      const result = await rpc("brief.optimize", { text: text, type: "commercial" });
+      setBriefValue(String((result && result.text) || ""));
+    } catch (error) {
+      if (redirectIfAuthError(error)) return;
+      alert(error.message || "优化失败");
+    } finally {
+      optimizeBriefBtn.disabled = false;
+      optimizeBriefBtn.textContent = "优化提示词";
+    }
+  });
+}
+
 function refitCanvas() {
   requestAnimationFrame(() => {
     if (!canvasWrap || canvasWrap.classList.contains("hidden") || !canvasWrap.clientWidth) return;
