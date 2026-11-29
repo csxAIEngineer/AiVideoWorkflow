@@ -246,6 +246,27 @@ class DialogueAttributionTest(unittest.TestCase):
         self.assertIn("林遥：放下。", norm)
         self.assertNotIn("林遥：林遥：", norm)
 
+    def test_embedded_multiple_speakers_split(self):
+        # 台词字段嵌多个说话人 → 拆开各归，不错归首角色。
+        text = (
+            "## EP001-SC01｜内·屋·日（0s - 10s）\n"
+            "出场：林遥、陈默\n\n**台词：** 林遥：走。陈默：等等。\n"
+        )
+        norm = normalize_script_format(text)
+        self.assertIn("林遥：走。", norm)
+        self.assertIn("陈默：等等。", norm)
+
+    def test_multi_character_ambiguous_falls_back_to_vo(self):
+        # 多角色且台词无说话人 → 保守回退旁白，不猜具体角色（避免错角色对口型）。
+        text = (
+            "## EP001-SC01｜内·屋·日（0s - 10s）\n"
+            "出场：林遥、陈默\n\n**台词：** 放下。\n"
+        )
+        norm = normalize_script_format(text)
+        self.assertIn("旁白（VO）：放下。", norm)
+        self.assertNotIn("林遥：放下。", norm)
+        self.assertNotIn("陈默：放下。", norm)
+
 
 class EdgeCaseTest(unittest.TestCase):
     def test_no_scene_text_unchanged(self):

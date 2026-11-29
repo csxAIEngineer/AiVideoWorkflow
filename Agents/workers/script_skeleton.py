@@ -320,8 +320,32 @@ def _canonicalize_skeleton_scenes(scenes):
     return out
 
 
-def _normalize_dialogue(value, first_char, cast_names):
-    """Map a 台词 field to an attributed line, or drop a pure无对白说明."""
+def _split_embedded_speakers(value, cast_names):
+    """台词字段里嵌了多个「角色名：台词」时按说话人拆开，各自正确归属。"""
+    names = [n for n in cast_names if n and not _is_absent_name(_clean_cast_name(n))]
+    if not names:
+        return []
+    pattern = re.compile(
+        "(" + "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True)) + r")\s*[：:]"
+    )
+    matches = list(pattern.finditer(value))
+    if len(matches) < 2:
+        return []
+    segments = []
+    for idx, match in enumerate(matches):
+        end = matches[idx + 1].start() if idx + 1 < len(matches) else len(value)
+        text = value[match.end():end].strip()
+        if text:
+            segments.append("%s：%s" % (match.group(1), text))
+    return segments
+
+
+def _normalize_dialogue(value, characters, cast_names):
+    """Map a 台词 field to attributed line(s), or drop a pure无对白说明.
+
+    归属策略（避免错角色对口型）：已带说话人原样保留；嵌多个说话人拆开各归；
+    仅一个角色归该角色；多角色歧义或无角色保守回退旁白（VO），不猜具体角色。
+    """
     value = str(value or "").strip()
     if not value:
         return ""
@@ -332,8 +356,13 @@ def _normalize_dialogue(value, first_char, cast_names):
     for name in cast_names:
         if name and (value.startswith(name + "：") or value.startswith(name + ":")):
             return value
-    speaker = first_char or "旁白（VO）"
-    return "%s：%s" % (speaker, value)
+    embedded = _split_embedded_speakers(value, cast_names)
+    if embedded:
+        return "\n".join(embedded)
+    chars = [c for c in (characters or []) if c and not _is_absent_name(c)]
+    if len(chars) == 1:
+        return "%s：%s" % (chars[0], value)
+    return "旁白（VO）：%s" % value
 
 
 def _normalize_scene_body(body):
@@ -417,7 +446,7 @@ def _normalize_scene_body(body):
                 if value:
                     out.append("情绪：" + value)
             elif label == "台词":
-                spoken = _normalize_dialogue(value, first_char, cast_names)
+                spoken = _normalize_dialogue(value, nested_chars or inline_chars, cast_names)
                 if spoken:
                     out.append(spoken)
             continue
