@@ -7,7 +7,7 @@ _CAST_LINE(^出场) 匹配不到带 * 的行 → 误报「场次缺出场」，�
 
 import unittest
 
-from Agents.workers.script_skeleton import _cast_from_body, parse_script_scenes
+from Agents.workers.script_skeleton import _cast_from_body, _scene_speakers, parse_script_scenes
 from Agents.workers.asset_skeleton import _cast_items
 
 SCRIPT = """# 第001集
@@ -46,6 +46,11 @@ class CastBoldTest(unittest.TestCase):
         chars, props = _cast_items(SCRIPT)
         self.assertIn("林遥", chars)
         self.assertIn("P1", chars)
+
+    def test_sound_effect_not_a_speaker(self):
+        # 【音效】环境音：… 是声音标注，不是对白说话人（曾误报「未出现在出场名单」）。
+        body = "【音效】环境音：微风拂过草地声。\n林遥（低声）：不能再凑合了。\n▲ 动作描述。"
+        self.assertEqual(_scene_speakers(body), ["林遥"])
 
 
 if __name__ == "__main__":

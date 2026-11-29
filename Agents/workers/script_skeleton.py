@@ -163,7 +163,8 @@ def _scene_speakers(body):
     found = []
     for line in str(body or "").splitlines():
         raw = line.strip()
-        if not raw or raw.startswith("#") or raw.startswith("▲") or raw.startswith("-"):
+        # 【音效】/【背景乐】等是声音标注，不是对白说话人。
+        if not raw or raw.startswith(("#", "▲", "-", "【")):
             continue
         match = _SPEAKER_LINE.match(raw)
         if not match:
