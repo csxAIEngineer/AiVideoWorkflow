@@ -82,6 +82,41 @@ class OptimizeBriefTest(unittest.TestCase):
         self.assertIn("artfilm", caught.exception.message)
         ask.assert_not_called()
 
+    def test_base_feasibility_prompt_present_for_every_type(self):
+        for kind in ("commercial", "comic", "short_drama", "other"):
+            with self.subTest(kind=kind):
+                _result, ask = self._call({"text": "拍一个片子", "type": kind})
+                system = ask.call_args.args[0][0]["content"]
+                for keyword in ("AI 视频", "稳定兑现", "极长", "水雾", "精确走位", "短镜", "保留", "后期叠加"):
+                    self.assertIn(keyword, system)
+
+    def test_comic_type_appends_supplement(self):
+        result, ask = self._call({"text": "拍一个漫剧", "type": "comic"})
+        self.assertEqual(result["type"], "comic")
+        system = ask.call_args.args[0][0]["content"]
+        self.assertIn("漫剧", system)
+        for keyword in ("漫画", "角色一致", "动态漫画", "参考图"):
+            self.assertIn(keyword, system)
+        self.assertIn(server._BRIEF_OPTIMIZE_BASE, system)
+
+    def test_short_drama_type_appends_supplement(self):
+        result, ask = self._call({"text": "拍一个短剧", "type": "short_drama"})
+        self.assertEqual(result["type"], "short_drama")
+        system = ask.call_args.args[0][0]["content"]
+        self.assertIn("短剧", system)
+        for keyword in ("真人写实", "反转", "正反打", "参考图"):
+            self.assertIn(keyword, system)
+        self.assertIn(server._BRIEF_OPTIMIZE_BASE, system)
+
+    def test_other_type_uses_base_only_without_supplement(self):
+        result, ask = self._call({"text": "拍一个片子", "type": "other"})
+        self.assertEqual(result["type"], "other")
+        system = ask.call_args.args[0][0]["content"]
+        self.assertEqual(system, server._BRIEF_OPTIMIZE_BASE)
+        self.assertNotIn("商业广告", system)
+        self.assertNotIn("漫剧", system)
+        self.assertNotIn("短剧", system)
+
     def test_strips_markdown_fences(self):
         for reply in ("```\n正文\n```", "```text\n正文\n```", "  ```\n正文\n```  "):
             with self.subTest(reply=reply):
@@ -159,15 +194,29 @@ class FrontWiringTest(unittest.TestCase):
     def test_app_js_calls_rpc_and_refills(self):
         text = (FRONT / "app.js").read_text(encoding="utf-8")
         self.assertIn('rpc("brief.optimize"', text)
-        self.assertIn('type: "commercial"', text)
+        self.assertIn("type: briefType", text)
+        self.assertIn("#brief-type", text)
         self.assertIn("setBriefValue(", text)
         self.assertIn("优化中…", text)
         self.assertIn("先写几句想拍什么", text)
+
+    def test_composer_has_type_selector_with_other_last(self):
+        html = (FRONT / "index.html").read_text(encoding="utf-8")
+        match = re.search(r"<select[^>]*id=\"brief-type\"[^>]*>(.*?)</select>", html, re.S)
+        self.assertIsNotNone(match, "composer 里要有 #brief-type 视频类型选择器")
+        options = re.findall(r'<option value="([^"]+)">([^<]*)</option>', match.group(1))
+        self.assertEqual([v for v, _ in options], ["commercial", "comic", "short_drama", "other"])
+        self.assertEqual(options[-1][1], "其他")
+        labels = dict(options)
+        self.assertEqual(labels["commercial"], "商业广告")
+        self.assertEqual(labels["comic"], "漫剧")
+        self.assertEqual(labels["short_drama"], "短剧")
 
     def test_styles_cover_the_button(self):
         text = (FRONT / "styles.css").read_text(encoding="utf-8")
         self.assertIn(".optimize-brief", text)
         self.assertIn(".optimize-brief:disabled", text)
+        self.assertIn(".brief-type", text)
 
 
 if __name__ == "__main__":

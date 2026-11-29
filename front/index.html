@@ -130,7 +130,13 @@
                   <span>添加图素材</span>
                 </label>
               </div>
-              <button id="optimize-brief" class="optimize-brief" type="button" title="按商业广告方向优化这段 brief，结果回填输入框">优化提示词</button>
+              <select id="brief-type" class="brief-type" aria-label="视频类型" title="优化提示词的视频类型方向">
+                <option value="commercial">商业广告</option>
+                <option value="comic">漫剧</option>
+                <option value="short_drama">短剧</option>
+                <option value="other">其他</option>
+              </select>
+              <button id="optimize-brief" class="optimize-brief" type="button" title="按所选视频类型优化这段 brief，结果回填输入框">优化提示词</button>
               <button id="settings-toggle" class="settings-toggle" type="button" aria-expanded="false" aria-controls="composer-settings">设置</button>
               <button id="send" type="submit" aria-label="发送">↑</button>
             </div>

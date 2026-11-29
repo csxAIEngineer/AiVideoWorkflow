@@ -921,6 +921,24 @@ a.download,
 }
 
 .settings-toggle,
+.brief-type {
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.brief-type:hover,
+.brief-type:focus {
+  border-color: var(--accent);
+  color: var(--accent);
+  outline: none;
+}
+
 .optimize-brief {
   border: 1px solid var(--line);
   background: transparent;

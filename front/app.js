@@ -5802,6 +5802,7 @@ document.addEventListener("keydown", (event) => {
 // 优化提示词：一次 brief.optimize 同步请求，结果回填输入框。
 // 先按商业广告方向优化；type 参数留给以后的视频类型扩展。
 const optimizeBriefBtn = document.querySelector("#optimize-brief");
+const briefTypeSelect = document.querySelector("#brief-type");
 if (optimizeBriefBtn) {
   optimizeBriefBtn.addEventListener("click", async () => {
     if (optimizeBriefBtn.disabled || sending || isBriefDisabled()) return;
@@ -5810,10 +5811,11 @@ if (optimizeBriefBtn) {
       alert("先写几句想拍什么");
       return;
     }
+    const briefType = (briefTypeSelect && briefTypeSelect.value) || "commercial";
     optimizeBriefBtn.disabled = true;
     optimizeBriefBtn.textContent = "优化中…";
     try {
-      const result = await rpc("brief.optimize", { text: text, type: "commercial" });
+      const result = await rpc("brief.optimize", { text: text, type: briefType });
       setBriefValue(String((result && result.text) || ""));
     } catch (error) {
       if (redirectIfAuthError(error)) return;
