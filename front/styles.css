@@ -990,6 +990,43 @@ a.download,
   color: var(--muted);
 }
 
+/* 设置按钮缩小，移到对话框右上角 */
+.composer .settings-toggle {
+  position: absolute;
+  top: 8px;
+  right: 12px;
+  z-index: 5;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 2px 9px;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.composer .brief-input {
+  padding-right: 52px;
+}
+
+/* 优化提示词红色「推荐使用」角标 */
+.optimize-recommend {
+  position: absolute;
+  top: -9px;
+  right: -12px;
+  z-index: 6;
+  background: #e5484d;
+  color: #fff;
+  font-size: 10px;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 999px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
 .composer-settings {
   display: none;
   position: absolute;
