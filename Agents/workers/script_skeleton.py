@@ -78,8 +78,14 @@ def format_script_skeleton(skeleton):
 
 _CAST_LINE = re.compile(r"^出场\s*[:：]\s*(.*)$")
 _SPEAKER_LINE = re.compile(r"^(.+?)\s*[：:]\s*\S")
-_NARRATION_SPEAKER = re.compile(r"^(旁白|VO|V\.?O\.?|字幕)$", re.I)
+_NARRATION_SPEAKER = re.compile(r"^(旁白|VO|V\.?O\.?|字幕|内心独白|独白|画外音|内心)$", re.I)
 _FIELD_LABELS = re.compile(r"^(情节|对白|情绪|出场|道具|角色|场景|音效|动作|画面|时间|地点|备注)$")
+# 技术/视觉指示字段（特写/特效/字幕/气泡特效N/镜头等）不是对白说话人；
+# 前缀匹配，带后缀或编号（气泡特效一、特效反转、字幕浮现）也跳过。
+_NON_DIALOGUE_FIELD = re.compile(
+    r"^(特写|特效|字幕|气泡|镜头|画面|情节|音效|动作|景别|机位|运镜|灯光|剪辑|转场|屏显|标签|视效|动画"
+    r"|前景|背景|底部|顶部|左侧|右侧|屏幕|合规|遮挡|小字)"
+)
 
 
 def parse_script_scenes(text, include_legacy=False):
@@ -170,10 +176,19 @@ def _scene_speakers(body):
         if not match:
             continue
         label = re.sub(r"\*+", "", match.group(1)).strip()
-        if label.startswith("出场") or _FIELD_LABELS.match(label):
+        if label.startswith("出场") or _FIELD_LABELS.match(label) or _NON_DIALOGUE_FIELD.match(label):
             continue
         speaker = re.sub(r"[（(][^）)]*[）)]", "", label).strip()
-        if not speaker or _NARRATION_SPEAKER.match(speaker) or _FIELD_LABELS.match(speaker):
+        if (
+            not speaker
+            or _NARRATION_SPEAKER.match(speaker)
+            or _FIELD_LABELS.match(speaker)
+            or _NON_DIALOGUE_FIELD.match(speaker)
+        ):
+            continue
+        # 说话人是短人名/称谓；含句读或过长的是动作描述句（「林遥缩在角落…。屏幕高亮显示：」），
+        # 不是对白说话人。
+        if re.search(r"[。，！？；、]", speaker) or len(speaker) > 20:
             continue
         found.append(speaker)
     return found
