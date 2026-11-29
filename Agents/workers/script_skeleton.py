@@ -183,13 +183,337 @@ def _speaker_in_cast(speaker, names):
     return speaker in names
 
 
+_NORM_CAST = re.compile(r"^出场\s*[:：]\s*(.*)$")
+_NORM_FIELD = re.compile(r"^(画面|音效|情绪|台词)\s*[:：]\s*(.*)$")
+_NORM_ROLE_BULLET = re.compile(r"^[-•]\s*(角色|道具)\s*[:：]\s*(.*)$")
+_NORM_ROLE_PLAIN = re.compile(r"^(角色|道具)\s*[:：]\s*(.*)$")
+_NO_DIALOGUE = re.compile(r"^无(?:对白|解说|台词|旁白)")
+_EP_FROM_ID = re.compile(r"(EP\d+)[-_]SC\d+", re.I)
+_BARE_SC_ID = re.compile(r"^SC(\d+)$", re.I)
+_SC_NUM = re.compile(r"SC(\d+)", re.I)
+_ABSENT_NAMES = {"", "无", "没有", "无道具", "暂无", "无角色", "无人物"}
+
+
+def _strip_bold(line):
+    """Remove markdown emphasis markers so field lines are machine-readable."""
+    return re.sub(r"\*+", "", str(line or ""))
+
+
+def _split_cast_raw(raw):
+    """Split a cast list on separators that are not inside parentheses."""
+    text = str(raw or "").strip()
+    if not text:
+        return []
+    parts, buf, depth = [], [], 0
+    for char in text:
+        if char in "（(":
+            depth += 1
+            buf.append(char)
+        elif char in "）)":
+            depth = max(0, depth - 1)
+            buf.append(char)
+        elif depth == 0 and char in "、,，;；/":
+            name = "".join(buf).strip()
+            if name:
+                parts.append(name)
+            buf = []
+        else:
+            buf.append(char)
+    name = "".join(buf).strip()
+    if name:
+        parts.append(name)
+    return parts
+
+
+def _clean_cast_name(name):
+    """Drop parenthesised appearance notes, keep the主名."""
+    return re.sub(r"[（(][^）)]*[）)]", "", str(name or "")).strip()
+
+
+def _is_absent_name(name):
+    return str(name or "").strip() in _ABSENT_NAMES
+
+
+def _sc_number(scene_id):
+    match = _SC_NUM.search(str(scene_id or ""))
+    if match:
+        return match.group(1)
+    match = re.search(r"第(\d+)场|场\s*(\d+)", str(scene_id or ""))
+    if match:
+        return match.group(1) or match.group(2)
+    return ""
+
+
+def _infer_ep_prefix(skeleton, lines, headings):
+    for scene in (skeleton or {}).get("scenes") or []:
+        match = _EP_FROM_ID.search(str(scene.get("id") or ""))
+        if match:
+            return match.group(1).upper()
+    for heading in headings:
+        match = _EP_FROM_ID.search(heading)
+        if match:
+            return match.group(1).upper()
+    text = "\n".join(lines)
+    match = re.search(r"EPISODE_ID\s*[:：]\s*(EP\d+)", text, re.I)
+    if match:
+        return match.group(1).upper()
+    match = re.search(r"(?m)^#\s*(EP\d+)", text)
+    if match:
+        return match.group(1).upper()
+    return "EP001"
+
+
+def _canonical_heading(heading, ep):
+    """EP-prefix a bare SC heading and normalise EP_SC underscores; keep the rest."""
+    text = re.sub(r"(EP\d+)[-_](SC\d+)", r"\1-\2", str(heading or ""), flags=re.I)
+    if not _EP_FROM_ID.search(text):
+        text = re.sub(
+            r"\bSC(\d+)",
+            lambda m: "%s-SC%s" % (ep, m.group(1)),
+            text,
+            flags=re.I,
+        )
+    return text
+
+
+def _canonicalize_skeleton_scenes(scenes):
+    """EP-prefix and dedup confirmed scenes so restore never re-inserts bare heads.
+
+    A prior bad draft can leave both ``EP001-SC01`` and a trailing empty ``SC01``
+    in the skeleton; without this, _restore_scene_headings would treat the bare
+    id as missing and append it again, re-anchoring the bad format.
+    """
+    scenes = list(scenes or [])
+    ep = "EP001"
+    for scene in scenes:
+        match = _EP_FROM_ID.search(str(scene.get("id") or ""))
+        if match:
+            ep = match.group(1).upper()
+            break
+    out, index = [], {}
+    for scene in scenes:
+        scene = dict(scene)
+        sid = str(scene.get("id") or "")
+        heading = str(scene.get("heading") or "")
+        num = _sc_number(sid) or _sc_number(heading)
+        if not num:
+            out.append(scene)
+            continue
+        match = _EP_FROM_ID.search(sid)
+        scene_ep = match.group(1).upper() if match else ep
+        if _BARE_SC_ID.match(sid):
+            scene["id"] = "%s-SC%s" % (scene_ep, num)
+        elif re.match(r"EP\d+_SC", sid, re.I):
+            scene["id"] = sid.replace("_", "-")
+        if heading:
+            scene["heading"] = _canonical_heading(heading, scene_ep)
+        key = (scene_ep, num)
+        if key in index:
+            prev = out[index[key]]
+            prev_empty = not (prev.get("cast_names") or str(prev.get("body") or "").strip())
+            cur_empty = not (scene.get("cast_names") or str(scene.get("body") or "").strip())
+            if prev_empty and not cur_empty:
+                out[index[key]] = scene
+            continue
+        index[key] = len(out)
+        out.append(scene)
+    return out
+
+
+def _normalize_dialogue(value, first_char, cast_names):
+    """Map a 台词 field to an attributed line, or drop a pure无对白说明."""
+    value = str(value or "").strip()
+    if not value:
+        return ""
+    core = re.sub(r"^[（(]\s*", "", value)
+    core = re.sub(r"\s*[）)]$", "", core).strip()
+    if _is_absent_name(core) or _NO_DIALOGUE.match(core):
+        return ""
+    for name in cast_names:
+        if name and (value.startswith(name + "：") or value.startswith(name + ":")):
+            return value
+    speaker = first_char or "旁白（VO）"
+    return "%s：%s" % (speaker, value)
+
+
+def _normalize_scene_body(body):
+    """Normalise one scene body: inline cast, plain fields, ▲/【音效】/情绪/台词."""
+    cast_indices, first_cast = set(), None
+    inline_value, cast_empty, in_cast = None, False, False
+    nested_chars, nested_props = [], []
+    for i, line in enumerate(body):
+        plain = _strip_bold(line).strip()
+        if not plain:
+            continue
+        cast_match = _NORM_CAST.match(plain)
+        if cast_match:
+            in_cast = True
+            cast_indices.add(i)
+            if first_cast is None:
+                first_cast = i
+            value = cast_match.group(1).strip()
+            if value:
+                inline_value, cast_empty = value, False
+            else:
+                cast_empty = True
+            continue
+        bullet = _NORM_ROLE_BULLET.match(plain)
+        plain_role = _NORM_ROLE_PLAIN.match(plain)
+        if bullet or (plain_role and in_cast and cast_empty):
+            match = bullet or plain_role
+            kind, value = match.group(1), match.group(2).strip()
+            cast_indices.add(i)
+            if first_cast is None:
+                first_cast = i
+            for name in _split_cast_raw(value):
+                cleaned = _clean_cast_name(name)
+                if _is_absent_name(cleaned):
+                    continue
+                bucket = nested_chars if kind == "角色" else nested_props
+                if cleaned not in bucket:
+                    bucket.append(cleaned)
+            continue
+        in_cast, cast_empty = False, False
+
+    inline_names = _split_cast_raw(inline_value) if inline_value else []
+    inline_chars = [
+        n for n in inline_names
+        if n != "【填写】" and not _is_absent_name(_clean_cast_name(n))
+    ]
+    if nested_chars or nested_props:
+        names = []
+        for name in inline_names + nested_chars + nested_props:
+            if name and name not in names:
+                names.append(name)
+        cast_value = "、".join(names)
+    elif inline_value is not None:
+        cast_value = inline_value
+    else:
+        cast_value = None
+    first_char = nested_chars[0] if nested_chars else (inline_chars[0] if inline_chars else None)
+    cast_names = inline_names + nested_chars + nested_props
+
+    out, cast_emitted = [], False
+    for i, line in enumerate(body):
+        if i in cast_indices:
+            if not cast_emitted and i == first_cast and cast_value:
+                out.append("出场：" + cast_value)
+                cast_emitted = True
+            continue
+        plain = _strip_bold(line).strip()
+        if not plain:
+            out.append(line)
+            continue
+        field = _NORM_FIELD.match(plain)
+        if field:
+            label, value = field.group(1), field.group(2).strip()
+            if label == "画面":
+                if value:
+                    out.append("▲ " + value)
+            elif label == "音效":
+                if value and not _is_absent_name(_clean_cast_name(value)):
+                    out.append("【音效】" + value)
+            elif label == "情绪":
+                if value:
+                    out.append("情绪：" + value)
+            elif label == "台词":
+                spoken = _normalize_dialogue(value, first_char, cast_names)
+                if spoken:
+                    out.append(spoken)
+            continue
+        out.append(_strip_bold(line))
+    return out
+
+
+def normalize_script_format(text, skeleton=None):
+    """Normalise a non-standard script to the formal-script format. Idempotent.
+
+    Fixes the repair-loop anchoring bug: bold/nested fields, bare ``## SC0N``
+    heads and trailing empty duplicate heads are rewritten to the standard
+    inline-cast / ▲ / 【音效】 / 情绪 / 角色名：台词 shape, while standard
+    content, the episode title and lock lines are preserved verbatim.
+    """
+    raw = str(text or "")
+    if not raw.strip():
+        return raw
+    lines = raw.split("\n")
+    scene_idx, end_idx = [], None
+    for i, line in enumerate(lines):
+        stripped = line.strip()
+        match = _SCENE_HEAD.match(stripped)
+        if match and _is_scene_heading(match.group(1).strip()):
+            scene_idx.append(i)
+        elif end_idx is None and _END_MARK.match(stripped):
+            end_idx = i
+    if not scene_idx:
+        return raw
+    limit = end_idx if end_idx is not None else len(lines)
+    scene_idx = [i for i in scene_idx if i < limit]
+    if not scene_idx:
+        return raw
+    headings = [_SCENE_HEAD.match(lines[i].strip()).group(1).strip() for i in scene_idx]
+    ep = _infer_ep_prefix(skeleton, lines, headings)
+
+    blocks = []
+    for k, i in enumerate(scene_idx):
+        body_end = scene_idx[k + 1] if k + 1 < len(scene_idx) else limit
+        blocks.append({
+            "idx": i,
+            "heading": headings[k],
+            "body": lines[i + 1:body_end],
+            "drop": False,
+        })
+    seen = {}
+    for block in blocks:
+        hid = _scene_id(block["heading"])
+        num = _sc_number(hid)
+        if not num:
+            continue
+        match = _EP_FROM_ID.search(hid)
+        block_ep = match.group(1).upper() if match else ep
+        key = (block_ep, num)
+        has_content = any(line.strip() for line in block["body"])
+        if key in seen:
+            prev = seen[key]
+            prev_content = any(line.strip() for line in prev["body"])
+            if has_content and not prev_content:
+                prev["drop"] = True
+                seen[key] = block
+            elif not has_content:
+                block["drop"] = True
+            # both have content: keep both rather than lose story text
+        else:
+            seen[key] = block
+
+    out = lines[:scene_idx[0]]
+    for block in blocks:
+        if block["drop"]:
+            continue
+        orig = lines[block["idx"]]
+        prefix = orig[: len(orig) - len(orig.lstrip())]
+        hashes = re.match(r"#+", orig.strip())
+        mark = hashes.group(0) if hashes else "##"
+        out.append("%s%s %s" % (prefix, mark, _canonical_heading(block["heading"], ep)))
+        out.extend(_normalize_scene_body(block["body"]))
+    if end_idx is not None:
+        out.extend(lines[end_idx:])
+    return "\n".join(out)
+
+
 def restore_script_locks(text, skeleton):
-    """Write user locks and confirmed scene headings back if the model tampered."""
+    """Write user locks and confirmed scene headings back if the model tampered.
+
+    Normalise the draft first so the stored/repair-fed script is standard format,
+    then restore lock values and confirmed headings. Skeleton scenes are
+    canonicalised so a bad prior draft cannot re-insert bare duplicate heads.
+    """
     skeleton = skeleton or {}
     locks = skeleton.get("locks") or {}
     raw = str(text or "")
+    raw = normalize_script_format(raw, skeleton)
     raw = _restore_lock_lines(raw, locks)
-    return _restore_scene_headings(raw, skeleton.get("scenes") or [])
+    scenes = _canonicalize_skeleton_scenes(skeleton.get("scenes") or [])
+    return _restore_scene_headings(raw, scenes)
 
 
 def script_skeleton_failures(text, skeleton):
@@ -214,7 +538,9 @@ def script_skeleton_failures(text, skeleton):
         if found is not None and found != style:
             errors.append("画风锁被改写：正文不是锁定的画风正文")
     written = {scene["id"]: scene for scene in parse_script_scenes(raw) if scene.get("id")}
-    for scene in skeleton.get("scenes") or []:
+    # 与 restore 一致：先规范化 skeleton 场次（EP 前缀+去重），避免坏上一稿带来的
+    # 裸 SC id 被误报「锁定场次缺失」，触发多余修补。
+    for scene in _canonicalize_skeleton_scenes(skeleton.get("scenes") or []):
         scene_id = scene.get("id")
         if not scene_id:
             continue
