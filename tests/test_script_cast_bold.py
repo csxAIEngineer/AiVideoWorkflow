@@ -52,6 +52,24 @@ class CastBoldTest(unittest.TestCase):
         body = "【音效】环境音：微风拂过草地声。\n林遥（低声）：不能再凑合了。\n▲ 动作描述。"
         self.assertEqual(_scene_speakers(body), ["林遥"])
 
+    def test_technical_fields_not_speakers(self):
+        # 特写/特效/前景遮挡/底部小字合规提示/气泡特效N/字幕浮现 是制作标注，非说话人。
+        body = (
+            "特写：脸上泛起红色光晕。\n特效：红色蔓延。\n前景遮挡：手臂半透明。\n"
+            "底部小字合规提示：内容仅供参考。\n气泡特效一：背太弱拉不住？\n字幕浮现：守住机会。\n"
+            "林遥（轻笑）：走吧。\n同学乙（欢呼）：太好了！"
+        )
+        self.assertEqual(_scene_speakers(body), ["林遥", "同学乙"])
+
+    def test_inner_monologue_is_narration_not_speaker(self):
+        body = "内心独白（冷峻）：过敏发作，自动隐身。\n林遥：走。"
+        self.assertEqual(_scene_speakers(body), ["林遥"])
+
+    def test_action_sentence_with_punctuation_not_speaker(self):
+        # 含句读的长动作描述句不是说话人。
+        body = "林遥缩在角落，低头看手机。屏幕高亮显示：“明日答辩通知”。\n林遥：嗯。"
+        self.assertEqual(_scene_speakers(body), ["林遥"])
+
 
 if __name__ == "__main__":
     unittest.main()
