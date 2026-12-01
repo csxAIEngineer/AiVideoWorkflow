@@ -50,7 +50,8 @@ SCRIPT = (
     ROOT / "AI" / "skills" / "manju-laoli-skill" / "short-drama-director"
     / "scripts" / "check_asset_blocks.py"
 )
-SAMPLE = ROOT / "output" / "real-flow-check" / "58a8ad3c2c77" / "asset.md"
+# 冻结 fixture（原 real-flow 产物会被 harness 重跑覆盖，导致期望漂移）。
+SAMPLE = ROOT / "tests" / "fixtures" / "voice_raw_asset.md"
 
 
 def _checker():

@@ -15,7 +15,8 @@ from end.gates import dialogue_emotion_claim, dialogue_emotion_shots
 from end.stage_gates import check_stage
 
 ROOT = Path(__file__).resolve().parents[1]
-REAL = ROOT / "output" / "real-flow-check" / "93874d8761e6"
+# 冻结污染样本目录（real-flow 产物会被 harness 重跑覆盖，不再含污染）。
+REAL = ROOT / "tests" / "fixtures" / "realflow_polluted"
 
 
 def _shot(shot_id, dialogue, action="她推门进来。"):

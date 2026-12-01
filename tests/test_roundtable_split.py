@@ -93,8 +93,9 @@ class ScriptSuiteMountContract(unittest.TestCase):
             stats["skill_chars"],
             sum(len(suite_original(relative)) for relative in files),
         )
-        # 基线 42,014；审核机制 13,186 字符不再进 script 包。
-        self.assertLessEqual(stats["skill_chars"], 42014 - 13000)
+        # 基线 42,678（2026-12 技能文本增长后重测；原 42,014）；审核机制 ~13,000
+        # 字符不再进 script 包。契约是"降幅≈协议体积"，基线随技能增长更新。
+        self.assertLessEqual(stats["skill_chars"], 42678 - 13000)
         # 降幅恰来自 roundtable 拆分（其余文件的小幅编辑不影响该契约）；
         # step6 以 "\n\n" 拼接两份，拼接完整性另由 sha256 测试钉住。
         self.assertEqual(

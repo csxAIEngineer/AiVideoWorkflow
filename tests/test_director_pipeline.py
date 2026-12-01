@@ -684,11 +684,13 @@ class DirectorDbTest(unittest.TestCase):
         self.assertIn("声纹", stored)
         saved = read_project("p-voice-choice")
         # The phrase fill itself still happens without a model call. The flow
-        # then stops at the asset gate: the skeleton architecture (01da85b)
-        # requires a script with 出场, which this fixture does not have.
+        # then stops at the asset gate. Since A' (character-less scenery films
+        # are legal), the empty-cast fixture gets a scene-only skeleton and the
+        # written character/prop blocks are off-skeleton ("不在骨架里"), rather
+        # than the old fail-closed "剧本缺出场".
         self.assertEqual(saved["status"], "gate")
         self.assertEqual(saved["progress"]["phase"], "gate_asset")
-        self.assertIn("剧本缺出场", str(saved["progress"]["pipeline"].get("repair") or ""))
+        self.assertIn("不在骨架里", str(saved["progress"]["pipeline"].get("repair") or ""))
         self.assertNotEqual((saved["progress"].get("question") or {}).get("id"), "asset_repair_choice")
 
     def test_model_text_that_still_fails_stops_without_a_block_choice(self):
@@ -1276,14 +1278,14 @@ class MachineAndMountTest(unittest.TestCase):
 
         outcome = execute(project, folder, locks, writer, lambda *args, **kwargs: "pack")
         stored = (internal / "assets.md").read_text(encoding="utf-8")
-        # The skeleton architecture (01da85b) requires a script with 出场 before
-        # assets can be (re)written. Without it the gate blocks and the stored
-        # blocks stay untouched; the keep-missing-blocks property itself is
-        # asserted directly below.
+        # Since A' (character-less scenery films are legal) the empty-cast
+        # fixture gets a scene-only skeleton; the written blocks are
+        # off-skeleton so the gate blocks and stored blocks stay untouched.
+        # The keep-missing-blocks property itself is asserted directly below.
         self.assertIn("图2 · 客厅", stored)
         self.assertIn("旧的客厅", stored)
         self.assertFalse(outcome["progress"]["pipeline"]["passed"])
-        self.assertIn("剧本缺出场", str(outcome["progress"]["pipeline"].get("repair") or ""))
+        self.assertIn("不在骨架里", str(outcome["progress"]["pipeline"].get("repair") or ""))
         merged = keep_missing_asset_blocks(
             "#### 图1 · 甲\nA\n\n#### 图2 · 乙\nB\n",
             "#### 图1 · 甲\n新\n",
