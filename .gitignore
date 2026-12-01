@@ -16,3 +16,4 @@ data/feed-attempt-*.txt
 data/dev_debug_pulls/
 scripts/dev-host.env
 .env.dev
+.venv-test/

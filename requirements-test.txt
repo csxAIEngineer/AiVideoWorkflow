@@ -1,0 +1,7 @@
+# 测试依赖（全量套件用 pytest 跑，见 pytest.ini / tests/conftest.py）。
+# 生产镜像依赖见 requirements.txt；本文件仅供本地/CI 测试环境。
+-r requirements.txt
+pytest>=8,<9
+argon2-cffi>=23.1
+psycopg[binary]>=3.2,<3.3
+psycopg_pool>=3.2,<3.3
