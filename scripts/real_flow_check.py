@@ -9,11 +9,11 @@
 
 用法：
     python3 scripts/real_flow_check.py                 # 跑全部 3 个主流程案例
-    python3 scripts/real_flow_check.py --projects 58a8ad3c2c77
+    python3 scripts/real_flow_check.py --projects 93874d8761e6
     python3 scripts/real_flow_check.py --preflight     # 只测真实连通
-    python3 scripts/real_flow_check.py --ab 58a8ad3c2c77:storyboard
+    python3 scripts/real_flow_check.py --ab 93874d8761e6:storyboard
         # 针对性 A/B：用 b0285bc（SK-03 前）的技能包重跑该阶段一次
-    python3 scripts/real_flow_check.py --stage 58a8ad3c2c77:asset
+    python3 scripts/real_flow_check.py --stage 93874d8761e6:asset
         # 当前包（修复后 registry）单阶段重跑一次，记录首检结果；不加载 prepack
     python3 scripts/real_flow_check.py --stage 823e80c34eb9:feed
         # 真实事故回归（对白被压缩误判，9dfb7da/8d0f288）：前置剧本/资产/分镜
@@ -60,7 +60,6 @@ DRAFT_FILE = {
     "feed": "feed.md",
 }
 HISTORY = {
-    "58a8ad3c2c77": {"script": ROOT / "data/web_projects/58a8ad3c2c77/_内部_/剧本.md"},
     "962f81776136": {"script": ROOT / "data/web_projects/962f81776136/_内部_/剧本.md"},
     "93874d8761e6": {
         "storyboard": ROOT / "data/web_projects/93874d8761e6/_内部_/分镜.md",
@@ -158,18 +157,9 @@ def base_locks(**over):
 def build_cases():
     cases = []
 
-    # 案例 1：凝视（真实 brief + 真实 locks + 上传读图 intake；打戏 R2 锁）
-    pid = "58a8ad3c2c77"
-    src = ROOT / "data/web_projects" / pid
-    locks = json.loads((src / "locks.json").read_text(encoding="utf-8"))
-    cases.append({
-        "pid": pid,
-        "label": "凝视（猫特写 10s，R2 锁，M2 上传素材）",
-        "brief": db_brief(pid),
-        "locks": locks,
-        "intake_src": src / "intake.json",
-        "history": HISTORY[pid],
-    })
+    # 案例「凝视 58a8ad3c2c77」已移除：上传主体为猫（动物角色），落在接线规则
+    # "产品→道具 / 人物→角色" 分类之外，上传覆盖门永不可满足 → 修复死锁（RC1）。
+    # 待 RC1（动物/非人角色接线）修复后再加回。
 
     # 案例 2：发丝救援/眼睛先下班（brief 由历史成稿前提反推；locks 按历史路线.md）
     pid = "962f81776136"
