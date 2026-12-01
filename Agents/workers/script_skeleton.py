@@ -610,13 +610,28 @@ def script_skeleton_failures(text, skeleton):
             if total != target:
                 display = int(total) if float(total).is_integer() else total
                 errors.append("场次时段合计是 %s 秒，锁定为 %s 秒" % (display, seconds))
-    for scene in parse_script_scenes(raw):
+    scenes = parse_script_scenes(raw)
+
+    def _real_names(names):
+        return [
+            n for n in (names or [])
+            if n and n != "【填写】" and not _is_absent_name(_clean_cast_name(n))
+        ]
+
+    # B (enforce early): an empty cast is only legal for a genuinely character-less
+    # scenery/VO film (no real cast anywhere AND no character dialogue). Otherwise
+    # catch it here at the script gate, where repair can still add the cast.
+    any_real_cast = any(_real_names(s.get("cast_names")) for s in scenes)
+    any_character_speech = any(_scene_speakers(s.get("body") or "") for s in scenes)
+    characterless = not any_real_cast and not any_character_speech
+    for scene in scenes:
         if not _CONFORMING_HEADING.match("## %s" % (scene.get("heading") or "")):
             continue
-        names = list(scene.get("cast_names") or [])
+        names = _real_names(scene.get("cast_names"))
         scene_id = scene.get("id") or scene.get("heading")
         if not names:
-            errors.append("场次缺出场：%s 必须有「出场：」并列出至少一个角色或道具" % scene_id)
+            if not characterless:
+                errors.append("场次缺出场：%s 必须有「出场：」并列出至少一个角色或道具" % scene_id)
             continue
         for speaker in _scene_speakers(scene.get("body") or ""):
             if not _speaker_in_cast(speaker, names):
