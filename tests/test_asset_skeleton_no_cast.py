@@ -7,9 +7,14 @@ only reads 出场/道具 name lines, so the skeleton came back empty and
 while the writer model could only emit a scene-only board (forbidden by the
 contract). Auto-repair looped 3x and the project dead-locked at the asset gate.
 
-Minimal fix that unblocked it: register the prose subjects as props via
-``道具：`` lines (cast non-empty, kind=道具). These tests pin that behaviour and
-the two heuristic gaps found along the way:
+Minimal fix that unblocked the live project: register the prose subjects as
+props via ``道具：`` lines (cast non-empty, kind=道具).
+
+Root-cause fix (A', branch fix/asset-cast-root-cause): a genuinely character-less
+scenery/VO promo (no character cast AND no character dialogue) is now a supported
+type whose skeleton is scene cards; the cast fail-closed check only fires for an
+accidental character drop. These tests pin both the fix and the retained
+protection, plus the heuristic gaps found along the way:
 
 * ``_PROP_MARK`` only recognises medical/product words, so a ``（道具）`` suffix
   inside an 出场 line is NOT classified as a prop (it becomes a 角色 card).
@@ -53,27 +58,37 @@ WITH_PROPS = """# 第001集｜丝路新通
 """
 
 
-class NoCastFailClosedTest(unittest.TestCase):
-    def test_characterless_fixture_has_empty_skeleton_and_fails_closed(self):
+class CharacterlessSceneryTest(unittest.TestCase):
+    """A' (root-cause fix): a genuinely character-less scenery/VO promo is a
+    supported type; its skeleton is scene cards and the cast fail-closed check
+    must not fire. Accidental character drops stay fatal."""
+
+    def test_characterless_fixture_builds_scene_only_skeleton(self):
         script = FIXTURE.read_text(encoding="utf-8")
         self.assertIn("出场：无", script)
         skeleton = asset_skeleton({"script": script})
-        self.assertEqual(skeleton["assets"], [])
-        errors = asset_skeleton_failures("#### 图1 · 西北高空/驼队剪影·日\n场景名称：西北高空\n", skeleton)
-        self.assertTrue(any("剧本缺出场" in e for e in errors), errors)
+        self.assertTrue(skeleton["assets"])
+        kinds = {item["kind"] for item in skeleton["assets"]}
+        self.assertTrue(kinds <= {"场景母版", "九宫格"}, kinds)
+        errors = asset_skeleton_failures("", skeleton)
+        self.assertFalse(any("剧本缺出场" in e for e in errors), errors)
 
-    def test_empty_skeleton_contract_forbids_scene_only_board(self):
+    def test_contract_no_longer_bans_scene_only_board_for_characterless(self):
         skeleton = asset_skeleton({"script": FIXTURE.read_text(encoding="utf-8")})
         contract = format_asset_skeleton(skeleton)
-        self.assertIn("剧本缺出场", contract)
-        self.assertIn("不要按场次地点另建一份只有场景的资产板", contract)
+        self.assertNotIn("不要按场次地点另建一份只有场景的资产板", contract)
+        self.assertIn("锁定槽", contract)
 
-    def test_scene_only_draft_can_never_pass_while_cast_empty(self):
-        skeleton = asset_skeleton({"script": FIXTURE.read_text(encoding="utf-8")})
-        # Whatever the writer produces, the fail-closed cast check fires first.
-        for draft in ("", "#### 图1 · 场景A\n整板：草地\n", "#### 图1 · 场景A\n场景名称：场景A\n"):
-            errors = asset_skeleton_failures(draft, skeleton)
-            self.assertTrue(any("剧本缺出场" in e for e in errors), draft)
+    def test_accidental_character_drop_still_fails_closed(self):
+        # No 出场 names but a character speaks -> not an intentional scenery film.
+        script = (
+            "# 第001集｜丢角色\n\n## EP001-SC01｜内·卧室·日（0s - 15s）\n\n"
+            "出场：无\n\n▲ 女主坐在床边。\n\n女主：好痒……根本停不下来！\n"
+        )
+        skeleton = asset_skeleton({"script": script})
+        self.assertEqual(skeleton["assets"], [])
+        errors = asset_skeleton_failures("#### 图1 · 卧室\n场景名称：卧室\n", skeleton)
+        self.assertTrue(any("剧本缺出场" in e for e in errors), errors)
 
 
 class PropLinesUnlockTest(unittest.TestCase):

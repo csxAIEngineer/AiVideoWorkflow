@@ -85,7 +85,7 @@ def format_asset_skeleton(skeleton):
     assets = list(skeleton.get("assets") or [])
     script = str(skeleton.get("script") or "")
     if not assets:
-        if not _has_cast(script):
+        if not _has_cast(script) and not _is_characterless(script):
             return "剧本缺出场，不能生成资产骨架。不要按场次地点另建一份只有场景的资产板。\n"
         return ""
     lines = [
@@ -105,11 +105,26 @@ def format_asset_skeleton(skeleton):
 
 
 def extract_asset_catalog(script):
-    """Characters, props, and scenes from 出场 and confirmed headings, numbered globally."""
-    if not _has_cast(script):
-        return []
+    """Characters, props, and scenes from 出场 and confirmed headings, numbered globally.
+
+    A genuinely character-less film (scenery / VO promo: no character cast and no
+    character dialogue) is a supported type: its catalog is scene cards only.
+    An empty cast that still has character dialogue is an accidental drop and
+    stays fatal (empty catalog -> fail-closed gate).
+    """
     characters, props = _cast_items(script)
     scenes = _scene_places(script)
+    if not characters and not props:
+        if not _is_characterless(script):
+            return []
+        assets = []
+        index = 1
+        for place in scenes:
+            assets.append(_card(index, place, "场景母版", "整板", 0))
+            index += 1
+            assets.append(_card(index, place, "九宫格", "九宫格", 9))
+            index += 1
+        return assets
     assets = []
     index = 1
     for name in characters:
@@ -143,6 +158,41 @@ def _card(index, title, kind, grid, slot_count):
 def _has_cast(script):
     characters, props = _cast_items(script)
     return bool(characters or props)
+
+
+_VOICE_OVER = re.compile(r"^(旁白|VO|画外音|解说)")
+_NON_SPEAKER_FIELD = re.compile(
+    r"^(出场|情绪|道具|场景名称|音效|种类|格位|格\d|整板|时长|资产|镜号|画面|景别|运镜|地点|站位|朝向|光线|"
+    r"参考场景|统一|光照|画面标注|风格|全图|禁止|道具设定|场景定位|九宫格内容分配|场景画面描写|光照与曝光控制|风格分支)"
+)
+_SPEAKER_LINE = re.compile(r"^([^：:]{1,24})[：:]")
+
+
+def _has_character_dialogue(script):
+    """True when some line is a character speaking (not VO / a metadata field)."""
+    for line in str(script or "").splitlines():
+        plain = re.sub(r"\*+", "", line.strip())
+        if not plain or plain[0] in "-#▲【":
+            continue
+        match = _SPEAKER_LINE.match(plain)
+        if not match:
+            continue
+        name = match.group(1).strip()
+        if not name or _VOICE_OVER.match(name) or _NON_SPEAKER_FIELD.match(name):
+            continue
+        return True
+    return False
+
+
+def _is_characterless(script):
+    """A scenery / VO promo: no character cast and no character dialogue anywhere.
+
+    Props are allowed; their presence already makes _has_cast true. This predicate
+    only matters when the cast is empty, to tell an intentional character-less film
+    from an accidental drop of characters (which must stay fail-closed).
+    """
+    characters, _props = _cast_items(script)
+    return not characters and not _has_character_dialogue(script)
 
 
 def _cast_items(script):
@@ -309,7 +359,7 @@ def asset_skeleton_failures(text, skeleton):
     script = str(skeleton.get("script") or "")
     assets = list(skeleton.get("assets") or [])
     errors = []
-    if not _has_cast(script):
+    if not _has_cast(script) and not _is_characterless(script):
         errors.append("剧本缺出场，不能生成资产骨架")
         return errors
     expected = [item["id"] for item in assets]
