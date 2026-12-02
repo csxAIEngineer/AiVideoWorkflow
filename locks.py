@@ -55,6 +55,7 @@ _LOCK_KEYS = (
     "material_mode",
     "intel_confirmed",
     "scene_lock_mode",
+    "hook_required",
 )
 
 # AL-3: the A3 参考场景锁定模式 is one program-owned slot. "" means unselected;
@@ -150,6 +151,9 @@ def blank_locks():
         "material_mode": "M1",
         "intel_confirmed": False,
         "scene_lock_mode": "",
+        # 前10秒心理钩子（opening-hook-10s 能力）：用户创建时可选，默认关。
+        # 广告/短剧建议开；风景/宣传片可不勾。
+        "hook_required": False,
     }
 
 

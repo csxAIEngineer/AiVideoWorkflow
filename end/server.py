@@ -3343,6 +3343,16 @@ def rpc_create_project(params):
     # practically impossible, but keep the registries clean).
     clear_deleted(project_id)
     clear_stop(project_id)
+    # 钩子是创建时的可选项（默认关）：广告/短剧勾，风景/宣传片可不勾。
+    hook = params.get("hook_required")
+    if isinstance(hook, str):
+        hook = hook.strip().lower() in ("1", "true", "yes", "on")
+    if hook:
+        from locks import read_locks, write_locks
+
+        lk = read_locks(project_dir(project_id))
+        lk["hook_required"] = True
+        write_locks(project_dir(project_id), lk)
     try:
         materials = store_materials(project_id, files) if files else []
     except (ValueError, RuntimeError) as error:

@@ -10,6 +10,7 @@ const debugEl = document.querySelector("#debug-llm");
 const debugPromptEl = document.querySelector("#debug-prompt");
 const debugIntentEl = document.querySelector("#debug-intent");
 const soundtrackEl = document.querySelector("#soundtrack");
+const hookEl = document.querySelector("#hook");
 const modelEl = document.querySelector("#model");
 const qwenEnvEl = document.querySelector("#qwen-env");
 const minimaxVideoEl = document.querySelector("#minimax-video");
@@ -3461,6 +3462,7 @@ async function startBrief(text) {
       debug_llm: debugStop ? false : !!(debugEl && debugEl.checked),
       debug_stop: debugStop,
       soundtrack: soundtrackEl ? soundtrackEl.value : "off",
+      hook_required: !!(hookEl && hookEl.checked),
       model: selectedModel(),
       template: selectedTemplate(),
     };

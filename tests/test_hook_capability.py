@@ -76,5 +76,49 @@ class HookGateIntegrationTest(unittest.TestCase):
         self.assertTrue(ok, report)
 
 
+class HookCreateOptionTest(unittest.TestCase):
+    """Hook is a create-time option, default off (scenery promos skip it)."""
+
+    def setUp(self):
+        import end.db as db
+        from locks import blank_locks
+
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        self._old = (db.DATA, db.DB_PATH, db._CONN)
+        db.DATA = root / "projects"
+        db.DB_PATH = root / "hook.db"
+        db._CONN = None
+        db.DATA.mkdir()
+        self.assertEqual(blank_locks()["hook_required"], False)
+
+    def tearDown(self):
+        import end.db as db
+
+        db.DATA, db.DB_PATH, db._CONN = self._old
+
+    def _create(self, params):
+        import end.server as server
+        from unittest.mock import patch
+
+        with patch.object(server, "submit_agent_task", lambda task: True):
+            return server.rpc_create_project(params)
+
+    def test_default_create_hook_off(self):
+        from locks import read_locks
+        import end.db as db
+
+        project = self._create({"brief": "风景宣传片测试"})
+        self.assertFalse(read_locks(db.project_dir(project["id"]))["hook_required"])
+
+    def test_create_with_hook_option_on(self):
+        from locks import read_locks
+        import end.db as db
+
+        project = self._create({"brief": "广告测试", "hook_required": True})
+        self.assertTrue(read_locks(db.project_dir(project["id"]))["hook_required"])
+
+
 if __name__ == "__main__":
     unittest.main()
