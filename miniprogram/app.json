@@ -1,0 +1,17 @@
+{
+  "pages": [
+    "pages/index/index",
+    "pages/task/task",
+    "pages/result/result",
+    "pages/login/login"
+  ],
+  "window": {
+    "navigationBarBackgroundColor": "#F5F6FA",
+    "navigationBarTitleText": "AiVideo",
+    "navigationBarTextStyle": "black",
+    "backgroundColor": "#F5F6FA",
+    "backgroundTextStyle": "dark"
+  },
+  "style": "v2",
+  "sitemapLocation": "sitemap.json"
+}

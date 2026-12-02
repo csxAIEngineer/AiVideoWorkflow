@@ -86,6 +86,12 @@ const RPC_METHODS = {
     "owner_param": null,
     "track": false
   },
+  "auth.wx_login": {
+    "admin_only": false,
+    "audience": "user",
+    "owner_param": null,
+    "track": false
+  },
   "brief.optimize": {
     "admin_only": false,
     "audience": "any",
@@ -97,6 +103,12 @@ const RPC_METHODS = {
     "audience": "any",
     "owner_param": null,
     "track": false
+  },
+  "policy.decide": {
+    "admin_only": false,
+    "audience": "user",
+    "owner_param": "id",
+    "track": true
   },
   "projects.create": {
     "admin_only": false,

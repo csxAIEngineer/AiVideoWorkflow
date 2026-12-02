@@ -1,0 +1,140 @@
+/* pages/login/login.wxss */
+page {
+  background: #F5F6FA;
+}
+
+.page {
+  min-height: 100vh;
+  box-sizing: border-box;
+  padding: 24rpx 32rpx 64rpx;
+}
+
+/* 品牌区 */
+.brand {
+  padding: 64rpx 8rpx 48rpx;
+}
+.brand-name {
+  font-size: 60rpx;
+  font-weight: 700;
+  letter-spacing: 2rpx;
+  color: #1F2430;
+}
+.brand-slogan {
+  margin-top: 12rpx;
+  font-size: 28rpx;
+  color: #8A90A2;
+}
+
+/* 白卡片 */
+.card {
+  background: #FFFFFF;
+  border-radius: 24rpx;
+  box-shadow: 0 8rpx 32rpx rgba(31, 41, 85, 0.06);
+  padding: 40rpx 32rpx;
+}
+
+.login-title {
+  font-size: 34rpx;
+  font-weight: 600;
+  color: #1F2430;
+}
+.login-tip {
+  margin-top: 12rpx;
+  font-size: 24rpx;
+  line-height: 1.6;
+  color: #9AA0B2;
+}
+
+/* 微信身份静默登录 loading 态 */
+.wx-loading {
+  display: flex;
+  align-items: center;
+  margin-top: 32rpx;
+  padding: 8rpx 0;
+}
+.wx-loading-dot {
+  width: 20rpx;
+  height: 20rpx;
+  border-radius: 50%;
+  background: #3D5AFE;
+  margin-right: 16rpx;
+  animation: wx-loading-pulse 1s ease-in-out infinite;
+}
+.wx-loading-text {
+  font-size: 28rpx;
+  color: #5A6072;
+}
+@keyframes wx-loading-pulse {
+  0%, 100% { opacity: 0.35; transform: scale(0.8); }
+  50% { opacity: 1; transform: scale(1); }
+}
+
+/* 表单 */
+.field {
+  margin-top: 32rpx;
+}
+.field-label {
+  font-size: 26rpx;
+  color: #5A6072;
+}
+.field-input {
+  margin-top: 12rpx;
+  height: 88rpx;
+  padding: 0 24rpx;
+  border-radius: 16rpx;
+  background: #F5F6FA;
+  font-size: 30rpx;
+  color: #1F2430;
+}
+.field-placeholder {
+  color: #B4B9C9;
+}
+
+.login-error {
+  margin-top: 24rpx;
+  font-size: 26rpx;
+  line-height: 1.5;
+  color: #E5484D;
+}
+
+/* 主按钮 */
+.btn-primary {
+  margin-top: 40rpx;
+  width: 100%;
+  height: 92rpx;
+  line-height: 92rpx;
+  padding: 0;
+  border: none;
+  border-radius: 24rpx;
+  background: #3D5AFE;
+  color: #FFFFFF;
+  font-size: 32rpx;
+  font-weight: 600;
+  box-shadow: 0 12rpx 24rpx rgba(61, 90, 254, 0.25);
+}
+.btn-primary::after {
+  border: none;
+}
+.btn-primary[disabled] {
+  background: #C3CBE0;
+  color: #FFFFFF;
+  box-shadow: none;
+}
+.btn-hover {
+  opacity: 0.88;
+}
+
+/* 底部链接 */
+.login-links {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 32rpx;
+}
+.link {
+  padding: 8rpx;
+  font-size: 26rpx;
+  color: #3D5AFE;
+}
+.link-hover {
+  opacity: 0.7;
+}

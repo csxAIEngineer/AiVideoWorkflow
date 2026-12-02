@@ -3546,3 +3546,36 @@ html[data-theme="dark"] .script-revision-outside {
 html[data-theme="dark"] .script-revision-save {
   color: #16181f;
 }
+
+/* 快出徽标：历史行与舞台栏共用；mode==='fast' 时显示。 */
+.fast-badge {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: 11px;
+  line-height: 1.6;
+  font-weight: 600;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  white-space: nowrap;
+}
+
+.item span.fast-badge {
+  display: inline-block;
+  margin-top: 2px;
+  padding: 0 7px;
+  font-size: 11px;
+  color: var(--accent);
+}
+
+.stage-bar .fast-badge {
+  margin-left: 2px;
+}
+
+html[data-theme="dark"] .fast-badge {
+  border-color: #4a5680;
+  background: #22283a;
+}

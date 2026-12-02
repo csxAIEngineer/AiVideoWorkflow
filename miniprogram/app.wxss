@@ -1,0 +1,227 @@
+/* AiVideo 全局设计样式
+ * 浅色底 #F5F6FA · 白卡片圆角 24rpx · 主色 #3D5AFE · 柔和阴影
+ * 各页直接复用以下公共类，尺寸一律 rpx。
+ */
+
+page {
+  background: #F5F6FA;
+  color: #1F2430;
+  font-size: 28rpx;
+  line-height: 1.6;
+  font-family: -apple-system, BlinkMacSystemFont, 'Helvetica Neue', 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+}
+
+/* ---------- 布局 ---------- */
+
+.page-pad {
+  padding: 32rpx;
+  box-sizing: border-box;
+}
+
+.flex-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+
+.flex-between {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.flex-1 {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ---------- 卡片 ---------- */
+
+.card {
+  background: #FFFFFF;
+  border-radius: 24rpx;
+  padding: 32rpx;
+  margin-bottom: 24rpx;
+  box-shadow: 0 8rpx 24rpx rgba(31, 36, 48, 0.06);
+}
+
+.card-title {
+  font-size: 30rpx;
+  font-weight: 600;
+  color: #1F2430;
+  margin-bottom: 16rpx;
+}
+
+/* ---------- 文字 ---------- */
+
+.h1 {
+  font-size: 44rpx;
+  font-weight: 700;
+  color: #1F2430;
+  line-height: 1.35;
+}
+
+.h2 {
+  font-size: 34rpx;
+  font-weight: 600;
+  color: #1F2430;
+  line-height: 1.4;
+}
+
+.muted {
+  color: #8A90A2;
+  font-size: 24rpx;
+}
+
+.slogan {
+  color: #8A90A2;
+  font-size: 26rpx;
+  letter-spacing: 2rpx;
+}
+
+.brand {
+  color: #3D5AFE;
+  font-weight: 700;
+}
+
+.ellipsis {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* ---------- 按钮 ---------- */
+
+.btn-primary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #3D5AFE;
+  color: #FFFFFF;
+  font-size: 30rpx;
+  font-weight: 600;
+  border-radius: 999rpx;
+  padding: 0 48rpx;
+  height: 88rpx;
+  line-height: 88rpx;
+  border: none;
+  box-shadow: 0 8rpx 20rpx rgba(61, 90, 254, 0.25);
+}
+
+.btn-primary::after {
+  border: none;
+}
+
+.btn-primary[disabled] {
+  background: #B9C2FF;
+  color: #FFFFFF;
+  box-shadow: none;
+}
+
+.btn-ghost {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #FFFFFF;
+  color: #3D5AFE;
+  font-size: 28rpx;
+  font-weight: 500;
+  border-radius: 999rpx;
+  padding: 0 40rpx;
+  height: 80rpx;
+  line-height: 80rpx;
+  border: 2rpx solid #3D5AFE;
+}
+
+.btn-ghost::after {
+  border: none;
+}
+
+.btn-ghost[disabled] {
+  color: #B9C2FF;
+  border-color: #DDE2FF;
+  background: #FFFFFF;
+}
+
+.btn-block {
+  width: 100%;
+}
+
+.btn-danger {
+  color: #E5484D;
+  border-color: #E5484D;
+}
+
+/* ----------  chip / 标签 ---------- */
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 8rpx 24rpx;
+  border-radius: 999rpx;
+  background: #EEF1FF;
+  color: #3D5AFE;
+  font-size: 24rpx;
+  line-height: 1.5;
+  margin-right: 12rpx;
+}
+
+.chip-active {
+  background: #3D5AFE;
+  color: #FFFFFF;
+}
+
+.chip-plain {
+  background: #F1F2F6;
+  color: #5A6072;
+}
+
+.tag-success {
+  color: #18A058;
+  background: #E8F7EF;
+}
+
+.tag-error {
+  color: #E5484D;
+  background: #FDEBEC;
+}
+
+.tag-warn {
+  color: #B7791F;
+  background: #FFF4E0;
+}
+
+/* ---------- 其它 ---------- */
+
+.divider {
+  height: 2rpx;
+  background: #EEF0F4;
+  margin: 24rpx 0;
+}
+
+.input-area {
+  width: 100%;
+  box-sizing: border-box;
+  background: #F5F6FA;
+  border-radius: 16rpx;
+  padding: 24rpx;
+  font-size: 28rpx;
+  color: #1F2430;
+  min-height: 160rpx;
+}
+
+.progress-track {
+  height: 12rpx;
+  border-radius: 999rpx;
+  background: #EEF0F4;
+  overflow: hidden;
+}
+
+.progress-bar {
+  height: 100%;
+  border-radius: 999rpx;
+  background: #3D5AFE;
+  transition: width 0.3s ease;
+}

@@ -1,0 +1,137 @@
+<!-- pages/task/task.wxml —— 自动化流水线页 -->
+<view class="page">
+
+  <!-- 顶部：标题 + 状态徽标 + 自动/手动开关 -->
+  <view class="card header-card">
+    <view class="title-row">
+      <text class="title">{{titleShort || title || 'AiVideo 短片'}}</text>
+      <view class="badge badge-{{statusTone}}">{{statusText}}</view>
+    </view>
+    <view class="brief-box" wx:if="{{brief}}">
+      <view class="brief {{briefOpen ? 'brief-open' : ''}}">{{brief}}</view>
+      <view class="brief-toggle" bindtap="onToggleBrief" hover-class="btn-hover">
+        <text>{{briefOpen ? '收起' : '展开'}}</text>
+        <text class="brief-arrow {{briefOpen ? 'up' : ''}}">⌄</text>
+      </view>
+    </view>
+    <view class="mode-row">
+      <view class="mode-label">
+        <text class="mode-name">自动驾驶</text>
+        <text class="mode-hint">{{manual ? '手动模式：问题由你来答' : '自动模式：AI 替你决策'}}</text>
+      </view>
+      <switch checked="{{!manual}}" bindchange="onToggleMode" color="#3D5AFE" />
+    </view>
+  </view>
+
+  <!-- 进度区 -->
+  <view class="card progress-card">
+    <view class="percent-row">
+      <text class="percent">{{percent}}</text>
+      <text class="percent-sign">%</text>
+      <text class="phase-tag" wx:if="{{phaseText}}">{{phaseText}}</text>
+    </view>
+    <view class="bar">
+      <view class="bar-inner" style="width: {{percent}}%"></view>
+    </view>
+    <view class="stage-row" wx:if="{{stage}}">
+      <view class="stage-dot"></view>
+      <text class="stage">{{stage}}</text>
+    </view>
+    <view class="message" wx:if="{{message}}">{{message}}</view>
+    <view class="task-summary" wx:if="{{taskSummary}}">{{taskSummary}}</view>
+  </view>
+
+  <!-- 流水线步骤条（纵向） -->
+  <view class="card steps-card">
+    <view class="card-title">制作流水线</view>
+    <view class="step {{item.state}}" wx:for="{{steps}}" wx:key="label" wx:for-index="idx">
+      <view class="step-rail">
+        <view class="step-dot">
+          <text wx:if="{{item.state === 'done'}}">✓</text>
+          <text wx:elif="{{item.state === 'active'}}">●</text>
+          <text wx:else>{{idx + 1}}</text>
+        </view>
+        <view class="step-line" wx:if="{{idx < steps.length - 1}}"></view>
+      </view>
+      <text class="step-label">{{item.label}}</text>
+    </view>
+  </view>
+
+  <!-- 自动决策日志 -->
+  <view class="card answers-card" wx:if="{{answers.length}}">
+    <view class="card-title">决策记录</view>
+    <view class="chips">
+      <view class="chip" wx:for="{{answers}}" wx:key="k">
+        <view class="chip-label">{{item.label}}</view>
+        <view class="chip-note" wx:if="{{item.note}}" style="color:#6B7280;font-size:20rpx;white-space:normal;margin-top:2rpx;">{{item.note}}</view>
+      </view>
+    </view>
+  </view>
+
+  <!-- 实时动态 -->
+  <view class="card events-card">
+    <view class="card-title">实时动态</view>
+    <scroll-view class="events" scroll-y scroll-into-view="{{scrollTarget}}" scroll-with-animation>
+      <view class="event" wx:for="{{events}}" wx:key="id" id="{{item.id}}">
+        <text class="event-time">{{item.time}}</text>
+        <text class="event-msg">{{item.message}}</text>
+      </view>
+      <view class="events-empty" wx:if="{{!events.length}}">等待第一条动态…</view>
+    </scroll-view>
+  </view>
+
+  <!-- 错误卡片 -->
+  <view class="card error-card" wx:if="{{hasError}}">
+    <view class="error-title">出了点问题</view>
+    <view class="error-msg">{{errorText}}</view>
+    <view class="btn-row">
+      <button class="btn primary" bindtap="onRetry" hover-class="btn-hover">重试</button>
+      <button class="btn ghost" bindtap="onReset" hover-class="btn-hover">重置</button>
+    </view>
+  </view>
+
+  <!-- 手动/熔断：可出片（提示词就绪 或 废止交付门直接出片） -->
+  <view class="card ready-card" wx:if="{{showRender}}">
+    <view class="ready-text">{{readyText}}</view>
+    <button class="btn primary" bindtap="onRenderTap" loading="{{rendering}}" disabled="{{rendering}}" hover-class="btn-hover">开始出片</button>
+  </view>
+
+  <!-- 底部问题卡片 -->
+  <view class="card question-card" wx:if="{{pendingQuestion}}">
+    <view class="card-title">{{manual ? '请你来答' : '当前问题'}}</view>
+    <view class="question-text">{{pendingQuestion.text}}</view>
+    <view class="options" wx:if="{{pendingQuestion.options.length}}">
+      <button
+        class="option-btn"
+        wx:for="{{pendingQuestion.options}}"
+        wx:key="*this"
+        data-text="{{item}}"
+        bindtap="onAnswerTap"
+        disabled="{{answering}}"
+        hover-class="btn-hover">{{item}}</button>
+    </view>
+    <view class="free-answer" wx:else>
+      <input
+        class="free-input"
+        placeholder="输入回答，如：30秒"
+        value="{{freeText}}"
+        bindinput="onFreeInput"
+        confirm-type="send"
+        bindconfirm="onFreeSend" />
+      <button class="btn primary small" bindtap="onFreeSend" disabled="{{answering}}" hover-class="btn-hover">发送</button>
+    </view>
+    <view class="question-hint">{{manual ? '选择一项继续' : '自动驾驶会按规则作答，你也可以手动干预'}}</view>
+  </view>
+
+  <view class="foot-slogan">AiVideo · 一句话，自动出片</view>
+</view>
+
+<!-- 控制条（固定底部） -->
+<view class="control-bar">
+  <button
+    class="ctrl-btn {{canResume ? 'primary' : 'ghost'}}"
+    bindtap="onPauseResume"
+    disabled="{{(!canPause && !canResume) || controlling}}"
+    hover-class="btn-hover">{{pauseText}}</button>
+  <button class="ctrl-btn ghost" bindtap="onCollapse" hover-class="btn-hover">收起</button>
+</view>

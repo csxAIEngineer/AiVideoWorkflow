@@ -30,6 +30,7 @@
         <button id="view-canvas" class="seg on" type="button">画布</button>
         <button id="view-preview" class="seg" type="button">预览</button>
       </div>
+      <span id="fast-badge" class="fast-badge hidden" title="快出模式：停点由服务端策略表自动推进">快速稿</span>
       <div id="crew" class="crew settled">
         <button id="crew-toggle" class="crew-toggle" type="button" aria-expanded="false" aria-controls="crew-line" aria-label="分工，现在没有人在写">
           <span class="crew-roles" role="list"></span>
@@ -140,6 +141,12 @@
                   <button type="button" data-type="other" role="menuitem">其他</button>
                 </div>
               </span>
+              <label class="model-picker mode-picker" title="快出：停点由服务端策略表自动推进，快速出稿；精修：每个门停下等你确认（默认）">
+                <select id="create-mode" aria-label="出片模式">
+                  <option value="refine">精修</option>
+                  <option value="fast">快出</option>
+                </select>
+              </label>
               <label class="hook-picker" title="前10秒心理钩子：广告/短剧建议开启；风景/宣传片可不勾">
                 <input type="checkbox" id="hook" aria-label="前10秒钩子">
                 <span>前10秒钩子</span>
@@ -220,6 +227,7 @@
     </div>
   </main>
   <script src="/rpc.js?v=2"></script>
+  <script src="/fast-driver.js?v=1"></script>
   <script src="/script-edit.js?v=3"></script>
   <script src="/shot-contract-view.js?v=2"></script>
   <script src="/app.js?v=96"></script>

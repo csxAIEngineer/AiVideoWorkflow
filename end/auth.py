@@ -180,6 +180,58 @@ def login(username, password, audience="user", ip="", user_agent=""):
     return token, _user_out(fresh)
 
 
+# WeChat silent login (mini program): the wx_<openid> account is auto-provisioned
+# on first sight and never carries a typed password. Production resolves openid
+# via code2Session; local dev may fall back to a client wxid (server-gated).
+WX_USERNAME_PREFIX = "wx_"
+WX_OPENID_RE = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
+
+
+def wx_username(openid):
+    """Map a WeChat openid (or dev wxid) onto the local login-name space."""
+    raw = str(openid or "").strip()
+    if not WX_OPENID_RE.match(raw):
+        raise AuthError(400, "微信身份标识不合法")
+    name = (WX_USERNAME_PREFIX + raw.lower())[:32]
+    if not USERNAME_RE.match(name):
+        raise AuthError(400, "微信身份标识不合法")
+    return name
+
+
+def _mint_session(user_id, username, audience, ip="", user_agent=""):
+    """Issue a first-party session for an already-verified identity."""
+    token = secrets.token_urlsafe(32)
+    ttl = ADMIN_SESSION_TTL if audience == "admin" else USER_SESSION_TTL
+    with pg_store.pool().connection() as conn:
+        with conn.transaction():
+            conn.execute(
+                "INSERT INTO sessions(token_hash, user_id, audience, expires_at) VALUES (%s, %s, %s, %s)",
+                (_token_hash(token), user_id, audience, _now() + ttl),
+            )
+            conn.execute(
+                "UPDATE users SET prev_login_at = last_login_at, last_login_at = now() WHERE id = %s",
+                (user_id,),
+            )
+            _record_event(conn, user_id, username, True, audience, ip, user_agent)
+            row = conn.execute("SELECT * FROM users WHERE id = %s", (user_id,)).fetchone()
+    return token, _user_out(row)
+
+
+def wx_login(openid, ip="", user_agent=""):
+    """Silent WeChat login: find-or-create wx_<openid>, then mint a user session."""
+    name = wx_username(openid)
+    with pg_store.pool().connection() as conn:
+        row = conn.execute("SELECT * FROM users WHERE username = %s", (name,)).fetchone()
+    if row is None:
+        # Random unused password; must_change_password=False because it is never typed.
+        create_user(name, secrets.token_urlsafe(24), role="user", must_change_password=False)
+        with pg_store.pool().connection() as conn:
+            row = conn.execute("SELECT * FROM users WHERE username = %s", (name,)).fetchone()
+    if row is None or row["status"] != "active":
+        raise AuthError(401, "账号已停用")
+    return _mint_session(row["id"], name, "user", ip, user_agent)
+
+
 def session_user(token, audience="user"):
     """Resolve a bearer token to its user, enforcing audience and expiry."""
     if not token or audience not in AUDIENCES:

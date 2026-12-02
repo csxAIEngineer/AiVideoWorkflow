@@ -16,6 +16,7 @@ const qwenEnvEl = document.querySelector("#qwen-env");
 const minimaxVideoEl = document.querySelector("#minimax-video");
 const minimaxVideoLabel = document.querySelector("#minimax-video-label");
 const templateEl = document.querySelector("#template");
+const modeEl = document.querySelector("#create-mode");
 const modelFoot = document.querySelector("#model-foot");
 
 const stageBar = document.querySelector("#stage-bar");
@@ -41,6 +42,7 @@ let serverDebugDefault = false;
 let otherOpen = false;
 let sending = false;
 let produceError = "";
+let fastExecErrorKey = "";
 let surface = "canvas";
 let surfaceLock = "";
 let surfaced = "";
@@ -852,6 +854,7 @@ async function deleteProject(id) {
     current = null;
     clearInterval(timer);
     clearInterval(clock);
+    if (typeof FastDriver !== "undefined") FastDriver.stop();
   }
   renderHistory();
   renderThread();
@@ -871,7 +874,14 @@ function renderHistory() {
     title.textContent = project.title || project.brief;
     const meta = document.createElement("span");
     meta.textContent = statusText(project);
-    button.append(title, meta);
+    button.append(title);
+    if (project.mode === "fast") {
+      const badge = document.createElement("span");
+      badge.className = "fast-badge";
+      badge.textContent = "快速稿";
+      button.append(badge);
+    }
+    button.append(meta);
     button.addEventListener("click", () => openProject(project.id));
     const remove = document.createElement("button");
     remove.type = "button";
@@ -1583,6 +1593,7 @@ function syncComposer() {
   const busy = current && !["drilling", "done", "error"].includes(current.status);
   if (modelEl) modelEl.disabled = sending || thinking || busy;
   if (templateEl) templateEl.disabled = sending || !!current;
+  if (modeEl) modeEl.disabled = sending || !!current;
   const options = current ? latestOptions(current) : [];
   const replyClosed = !!(current && freeReplyClosed(current));
   if (replyClosed) otherOpen = false;
@@ -2331,6 +2342,7 @@ function redirectIfAuthError(error) {
   if (!rpcNeedsLogin(error)) return false;
   clearInterval(timer);
   clearInterval(clock);
+  if (typeof FastDriver !== "undefined") FastDriver.stop();
   location.href = "/login.html";
   return true;
 }
@@ -2466,6 +2478,7 @@ function menuSnapshot(project) {
     finished_at: project.finished_at,
     debug_llm: project.debug_llm,
     debug_stop: project.debug_stop,
+    mode: project.mode || "",
     progress: project.progress,
     worker_state: project.worker_state || "",
     worker_kind: project.worker_kind || "",
@@ -2486,7 +2499,7 @@ const TICK_FIELDS = [
   "brief", "title", "status", "stage", "error", "events", "tasks",
   "created_at", "started_at", "updated_at", "finished_at", "prompt_id",
   "video_file", "has_video", "has_spec", "model", "model_label", "template",
-  "template_label", "debug_llm", "debug_stop", "progress", "can_reply",
+  "template_label", "debug_llm", "debug_stop", "mode", "progress", "can_reply",
   "question", "generation_hold", "render_recovery", "option_effects",
   "content_revision", "worker_state", "worker_kind", "worker_wait_position",
 ];
@@ -2549,6 +2562,11 @@ function watch() {
     watch.lostNotice = false;
     setSaveState("");
   }
+  // 快出瘦驱动：fast 项目布防，其余撤防（refine 完全走现状）。
+  if (typeof FastDriver !== "undefined") {
+    if (current && current.mode === "fast" && keepWatching(current)) FastDriver.start(projectId);
+    else FastDriver.stop();
+  }
   if (!keepWatching(current)) return;
   timer = setInterval(async () => {
     if (watch.busy) return;
@@ -2578,6 +2596,8 @@ function watch() {
       const listed = projects.find((item) => item.id === current.id);
       if (listed) assignMenuFields(listed, current);
       renderHistory();
+      // fast 模式：把最新视图喂给瘦驱动，决策在服务端 policy.decide。
+      if (current && current.mode === "fast" && typeof FastDriver !== "undefined") FastDriver.feed(current);
       const reload = shouldReloadAfterTick(previous, tick);
       if (reload) {
         const project = await rpc("projects.get", { id: current.id });
@@ -2645,6 +2665,7 @@ newChat.addEventListener("click", async () => {
   restoreTemplate();
   clearInterval(timer);
   clearInterval(clock);
+  if (typeof FastDriver !== "undefined") FastDriver.stop();
   renderHistory();
   renderThread();
   syncComposer();
@@ -3501,6 +3522,8 @@ async function startBrief(text) {
       hook_required: !!(hookEl && hookEl.checked),
       model: selectedModel(),
       template: selectedTemplate(),
+      // 快出 / 精修二选一，默认精修（保持现状）；服务端 projects.create 收 mode。
+      mode: modeEl && modeEl.value === "fast" ? "fast" : "refine",
     };
     if (items.length) {
       params.materials = [];
@@ -4342,6 +4365,8 @@ async function uploadAsset(assetId, file, mode) {
 
 function syncControlButtons(project) {
   if (!project) return;
+  const fastBadge = document.querySelector("#fast-badge");
+  if (fastBadge) fastBadge.classList.toggle("hidden", project.mode !== "fast");
   const canPause = ["writing", "building", "rendering"].includes(project.status);
   const canResume = project.status === "paused" || project.status === "gate";
   const canReset = project.status === "paused" || project.status === "error";
@@ -5961,6 +5986,87 @@ function mountDurationFixture() {
   renderHistory();
   renderThread({ scroll: "top" });
   syncComposer();
+}
+
+// 快出决策 note 记入现有事件流（job-log / dock-events 渲染 event.message）。
+// 服务端 decide 也会把 {rule_id, note, rpc, at} 写进项目 events；下次 tick 以服务端为准。
+function noteFastDecision(directive) {
+  if (!current || !directive) return;
+  const rule = String(directive.rule_id || "");
+  const note = String(directive.note || "");
+  if (!rule && !note) return;
+  const message = "快出" + (rule ? "·" + rule : "") + (note ? "：" + note : "");
+  const events = current.events || (current.events = []);
+  const recent = events.slice(-6);
+  if (rule && recent.some((event) => String((event && event.message) || "").indexOf(rule) >= 0)) return;
+  const last = events[events.length - 1];
+  if (last && last.message === message) return;
+  events.push({ at: new Date().toISOString(), message: message });
+  if (events.length > 60) events.splice(0, events.length - 60);
+  paintTranscript.key = "";
+  syncDock(current);
+  renderThread();
+}
+
+// 快出瘦驱动接线：决策大脑在服务端 policy.decide，这里只提供执行、保护与展示回调。
+// refine 项目不会进这条路径（watch 里按 mode 布防/撤防）。
+if (typeof FastDriver !== "undefined") {
+  FastDriver.configure({
+    rpc: rpc,
+    getView: () => current,
+    isHumanBusy: () => sending
+      || !!(typeof ScriptRevisionEdit !== "undefined" && ScriptRevisionEdit.opinionInFlight
+        && current && ScriptRevisionEdit.opinionInFlight(current.id)),
+    onAuthError: (error) => redirectIfAuthError(error),
+    onDecision: (directive) => {
+      sending = true; // 自动执行期间复用现有 busy 保护，挡住并发手动操作
+      syncComposer();
+      noteFastDecision(directive);
+    },
+    onExecuted: (directive, result) => {
+      try {
+        if (directive.rpc === "projects.render") produceError = "";
+        if (result && current && result.id === current.id && result.status) adoptQuiet(result);
+      } finally {
+        sending = false;
+        fastExecErrorKey = "";
+        syncComposer();
+      }
+    },
+    onExecError: (directive, error) => {
+      try {
+        const message = (error && error.message) || "没有完成";
+        if (directive.rpc === "projects.render") {
+          produceError = message; // 现有出片错误卡
+          paintTranscript.key = "";
+          renderThread();
+          return;
+        }
+        setSaveState("快出执行失败：" + message);
+        const key = (directive.rule_id || "") + "|" + (directive.rpc || "");
+        if (fastExecErrorKey !== key) {
+          fastExecErrorKey = key;
+          alert(message);
+        }
+      } finally {
+        sending = false;
+        syncComposer();
+      }
+    },
+    onError: (directive) => {
+      const note = String(directive.note || directive.rule_id || "策略报错");
+      setSaveState("快出：" + note);
+      noteFastDecision(directive);
+      const key = "error|" + (directive.rule_id || "");
+      if (fastExecErrorKey !== key) {
+        fastExecErrorKey = key;
+        alert(note);
+      }
+    },
+    onWaitHuman: () => {
+      // 交现有问答 UI：问题卡片由现有 paintTranscript 渲染，无需额外动作。
+    },
+  });
 }
 
 // 启动引导：先过 auth.me；需要登录/改密时跳登录页并停止后续初始化。

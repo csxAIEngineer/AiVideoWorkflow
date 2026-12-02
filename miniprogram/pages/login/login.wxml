@@ -1,0 +1,64 @@
+<!--pages/login/login.wxml-->
+<view class="page login-page">
+  <!-- 品牌区 -->
+  <view class="brand">
+    <view class="brand-name">AiVideo</view>
+    <view class="brand-slogan">一句话，自动出片</view>
+  </view>
+
+  <view class="card login-card">
+    <view class="login-title">登录</view>
+
+    <!-- 微信身份静默登录 loading 态（onLoad 先自动尝试 auth.wx_login） -->
+    <view class="wx-loading" wx:if="{{autoLogging}}">
+      <view class="wx-loading-dot"></view>
+      <view class="wx-loading-text">微信身份自动登录中…</view>
+    </view>
+
+    <!-- 静默登录失败才展示账号密码表单兜底 -->
+    <block wx:else>
+    <view class="login-tip">微信自动登录不可用时才需账号密码（密码至少 10 位）</view>
+
+    <view class="field">
+      <view class="field-label">登录名</view>
+      <input
+        class="field-input"
+        value="{{username}}"
+        maxlength="32"
+        placeholder="3~32 位小写字母、数字或下划线"
+        placeholder-class="field-placeholder"
+        bindinput="onUsernameInput"
+      />
+    </view>
+
+    <view class="field">
+      <view class="field-label">密码</view>
+      <input
+        class="field-input"
+        password="{{true}}"
+        value="{{password}}"
+        placeholder="至少 10 位"
+        placeholder-class="field-placeholder"
+        confirm-type="done"
+        bindinput="onPasswordInput"
+        bindconfirm="onLogin"
+      />
+    </view>
+
+    <view class="login-error" wx:if="{{error}}">{{error}}</view>
+
+    <button
+      class="btn-primary"
+      disabled="{{!canSubmit}}"
+      hover-class="btn-hover"
+      bindtap="onLogin"
+    >{{submitting ? '登录中…' : '登录'}}</button>
+    </block>
+
+    <!-- 服务地址 / 返回：loading 态也保留，连错地址时可自救 -->
+    <view class="login-links">
+      <view class="link" hover-class="link-hover" bindtap="onBack">返回</view>
+      <view class="link" hover-class="link-hover" bindtap="onEditBaseUrl">服务地址</view>
+    </view>
+  </view>
+</view>

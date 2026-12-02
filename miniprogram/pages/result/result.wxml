@@ -1,0 +1,59 @@
+<!-- pages/result/result.wxml —— 成片页 -->
+<view class="page">
+
+  <!-- 加载中 -->
+  <view class="card state-card" wx:if="{{loading}}">
+    <view class="spinner"></view>
+    <view class="state-title">正在取成片…</view>
+    <view class="state-text" wx:if="{{downloading}}">正在缓存视频，稍候即可播放</view>
+  </view>
+
+  <!-- 空态 / 加载失败 -->
+  <view class="card state-card" wx:elif="{{empty}}">
+    <view class="state-emoji">🎬</view>
+    <view class="state-title">{{emptyTitle}}</view>
+    <view class="state-text">{{emptyText}}</view>
+    <button class="btn primary" bindtap="onBackTask" hover-class="btn-hover">回到进度页</button>
+    <button class="btn ghost" wx:if="{{loadFailed}}" bindtap="onRetryLoad" hover-class="btn-hover">重新加载</button>
+  </view>
+
+  <!-- 成片 -->
+  <block wx:else>
+    <view class="card head-card">
+      <view class="title-row">
+        <text class="title">{{title || 'AiVideo 成片'}}</text>
+        <view class="badge" wx:if="{{statusText}}">{{statusText}}</view>
+      </view>
+      <view class="brief" wx:if="{{brief}}">{{brief}}</view>
+    </view>
+
+    <view class="card video-card">
+      <video
+        wx:if="{{videoSrc && !videoError}}"
+        id="film"
+        class="video"
+        src="{{videoSrc}}"
+        controls
+        show-fullscreen-btn
+        show-center-play-btn
+        object-fit="contain"
+        binderror="onVideoError"></video>
+      <view class="video-fallback" wx:else>
+        <view class="state-emoji">📼</view>
+        <view class="state-text">视频加载失败，可能是网络或地址过期</view>
+        <button class="btn ghost small" bindtap="onRetryLoad" hover-class="btn-hover">重试</button>
+      </view>
+    </view>
+
+    <view class="actions">
+      <button class="btn primary" bindtap="onSave" loading="{{saving}}" disabled="{{saving}}" hover-class="btn-hover">保存到相册</button>
+      <button class="btn share" open-type="share" hover-class="btn-hover">分享给朋友</button>
+      <view class="btn-row">
+        <button class="btn ghost half" bindtap="onAgain" hover-class="btn-hover">再做一个</button>
+        <button class="btn ghost half" bindtap="onViewTask" hover-class="btn-hover">查看进度</button>
+      </view>
+    </view>
+
+    <view class="foot-slogan">AiVideo · 一句话，自动出片</view>
+  </block>
+</view>

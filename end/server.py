@@ -137,6 +137,9 @@ from end.stage_runner import (
 from end.soundtrack import normalize_soundtrack, project_soundtrack, soundtrack_enabled
 from end.workflow_from_spec import _safe_id, task_plan
 from end.task_queue import Task, TaskQueue
+# Declarative gate policy (docs/gate-policy.md): interpreter + project mode.
+from end import gate_policy
+from end.gate_policy import normalize_mode
 
 STATIC = ROOT / "front"
 HOST = os.environ.get("HOST", "127.0.0.1")
@@ -547,6 +550,7 @@ def menu_view(project):
         "finished_at": project.get("finished_at"),
         "debug_llm": project_debug_llm(project),
         "debug_stop": normalize_debug_stop((project.get("progress") or {}).get("debug_stop")),
+        "mode": project.get("mode") or gate_policy.read_mode(project_dir(project["id"])),
         "progress": attach_crew(project),
     }, project["id"])
 
@@ -608,6 +612,7 @@ def public_view(project):
         "model_label": model_label(project.get("model")),
         "template": normalize_template(project.get("template")),
         "template_label": template_label(project.get("template")),
+        "mode": project.get("mode") or gate_policy.read_mode(folder),
         "debug_llm": debug,
         "debug_stop": normalize_debug_stop((project.get("progress") or {}).get("debug_stop")),
         "debug_files": debug_files,
@@ -3268,6 +3273,7 @@ def rpc_tick_project(params):
         "model_label": model_label(project.get("model")),
         "template": normalize_template(project.get("template")),
         "template_label": template_label(project.get("template")),
+        "mode": project.get("mode") or gate_policy.read_mode(folder),
         "debug_llm": project_debug_llm(project),
         "debug_stop": normalize_debug_stop((project.get("progress") or {}).get("debug_stop")),
         "progress": attach_crew(project),
@@ -3279,6 +3285,24 @@ def rpc_tick_project(params):
         "content_revision": compose_content_revision(project_id, project),
         "worker_queue": worker_queue_snapshot(),
     }, project_id)
+
+
+def rpc_policy_decide(params):
+    """Declarative gate policy decision (docs/gate-policy.md §2).
+
+    Ownership is enforced by the METHODS entry (owner_param id). Reads the
+    lightweight tick view + locks, resolves the project mode, and returns a
+    directive the thin client executes with existing public RPCs (adds id).
+    """
+    project = _request_project(params)
+    project_id = project["id"]
+    view = read_project_tick(project_id)
+    if view is None:
+        raise RpcError(404, "没有这个项目")
+    folder = project_dir(project_id)
+    locks = read_locks(folder)
+    project["mode"] = project.get("mode") or gate_policy.read_mode(folder)
+    return gate_policy.decide(project, view, locks)
 
 
 def rpc_media_urls(params):
@@ -3334,6 +3358,7 @@ def rpc_create_project(params):
     elif debug:
         stop = "images"
     soundtrack = normalize_soundtrack(params.get("soundtrack"))
+    mode = normalize_mode(params.get("mode"))
     files = _materials_from_params(params)
     created = now()
     project_id = uuid.uuid4().hex[:12]
@@ -3390,12 +3415,25 @@ def rpc_create_project(params):
         "video_file": "",
         "model": normalize_model(params.get("model")),
         "template": normalize_template(params.get("template")),
+        "mode": mode,
         "created_at": created,
         "started_at": created,
         "updated_at": created,
         "finished_at": None,
     }
     owner = (_current_session("user") or {}).get("id") if _auth_active() else None
+    # Persist the project mode: store_rows COLUMNS drops unknown project keys,
+    # so a sidecar keeps it readable by tick/get/list/decide (docs §1).
+    gate_policy.write_mode(project_dir(project_id), mode)
+    # Honor the client's UI aspect choice (mini program / web) by locking it at
+    # create, so the fast intake aspect stop answers the user's value, not a default.
+    aspect_hint = str(params.get("aspect") or "").strip()
+    if aspect_hint in ("16:9", "9:16", "21:9"):
+        from locks import read_locks, write_locks
+
+        lk = read_locks(project_dir(project_id))
+        lk["aspect"] = aspect_hint
+        write_locks(project_dir(project_id), lk)
     if owner is not None:
         start_drill(project, user_id=owner)
     else:
@@ -3969,6 +4007,52 @@ def _cookie_header(name, token, max_age, secure=False):
     return "; ".join(parts)
 
 
+WX_CODE2SESSION_URL = "https://api.weixin.qq.com/sns/jscode2session"
+WX_DEV_WXID_RE = re.compile(r"^[a-f0-9]{24}$")
+
+
+def _wx_dev_login_allowed():
+    """The unverified wxid fallback is opt-in; require mode stays closed by default."""
+    flag = str(os.environ.get("AIVIDEO_WX_DEV_LOGIN") or "").strip().lower()
+    if flag in ("1", "true", "yes", "on"):
+        return True
+    return auth_mode() != "require"
+
+
+def _resolve_wx_openid(params):
+    """code2Session when WX_APPID/WX_SECRET are set; controlled dev wxid otherwise."""
+    import urllib.parse
+    import urllib.request
+
+    params = params or {}
+    code = str(params.get("code") or "").strip()
+    wxid = str(params.get("wxid") or "").strip().lower()
+    appid = str(os.environ.get("WX_APPID") or "").strip()
+    secret = str(os.environ.get("WX_SECRET") or "").strip()
+    if appid and secret:
+        if not code:
+            raise RpcError(400, "缺少微信登录 code")
+        query = urllib.parse.urlencode(
+            {"appid": appid, "secret": secret, "js_code": code, "grant_type": "authorization_code"}
+        )
+        try:
+            with urllib.request.urlopen(WX_CODE2SESSION_URL + "?" + query, timeout=10) as resp:
+                body = json.loads(resp.read().decode("utf-8"))
+        except RpcError:
+            raise
+        except Exception as error:
+            raise RpcError(502, "微信登录接口异常：%s" % error)
+        openid = str(body.get("openid") or "")
+        if not openid:
+            raise RpcError(401, "微信登录失败：%s" % (body.get("errmsg") or "code 无效"))
+        return openid
+    if not _wx_dev_login_allowed():
+        raise RpcError(503, "微信登录未配置（需 WX_APPID/WX_SECRET，或本地开启 AIVIDEO_WX_DEV_LOGIN）")
+    if not WX_DEV_WXID_RE.match(wxid):
+        raise RpcError(400, "微信身份标识不合法")
+    return wxid
+
+
 def _auth_rpc(method, params):
     from end import auth, pg_store
 
@@ -3986,6 +4070,15 @@ def _auth_rpc(method, params):
             token, user = auth.login(
                 params.get("username"), params.get("password"),
                 audience="user", ip=ctx.get("ip", ""), user_agent=ctx.get("ua", ""),
+            )
+            ctx.setdefault("set_cookies", []).append(
+                _cookie_header(USER_COOKIE, token, auth.USER_SESSION_TTL.total_seconds(), ctx.get("secure"))
+            )
+            return user
+        if method == "auth.wx_login":
+            openid = _resolve_wx_openid(params)
+            token, user = auth.wx_login(
+                openid, ip=ctx.get("ip", ""), user_agent=ctx.get("ua", ""),
             )
             ctx.setdefault("set_cookies", []).append(
                 _cookie_header(USER_COOKIE, token, auth.USER_SESSION_TTL.total_seconds(), ctx.get("secure"))
@@ -4111,6 +4204,7 @@ METHODS = {
     "projects.list": {"handler": lambda p: rpc_list_projects(p), "audience": "user", "owner_param": None, "admin_only": False, "track": True},
     "projects.get": {"handler": lambda p: rpc_get_project(p), "audience": "user", "owner_param": "id", "admin_only": False, "track": True},
     "projects.tick": {"handler": lambda p: rpc_tick_project(p), "audience": "user", "owner_param": "id", "admin_only": False, "track": True},
+    "policy.decide": {"handler": lambda p: rpc_policy_decide(p), "audience": "user", "owner_param": "id", "admin_only": False, "track": True},
     "projects.media_urls": {"handler": lambda p: rpc_media_urls(p), "audience": "user", "owner_param": "id", "admin_only": False, "track": True},
     "projects.create": {"handler": lambda p: rpc_create_project(p), "audience": "user", "owner_param": None, "admin_only": False, "track": False},
     "projects.delete": {"handler": lambda p: rpc_delete_project(p), "audience": "user", "owner_param": "id", "admin_only": False, "track": False},
@@ -4135,6 +4229,7 @@ METHODS = {
     "auth.me": {"handler": lambda p: _auth_rpc("auth.me", p), "audience": "user", "owner_param": None, "admin_only": False, "track": False},
     "auth.admin_me": {"handler": lambda p: _auth_rpc("auth.admin_me", p), "audience": "admin", "owner_param": None, "admin_only": False, "track": False},
     "auth.login": {"handler": lambda p: _auth_rpc("auth.login", p), "audience": "user", "owner_param": None, "admin_only": False, "track": False},
+    "auth.wx_login": {"handler": lambda p: _auth_rpc("auth.wx_login", p), "audience": "user", "owner_param": None, "admin_only": False, "track": False},
     "auth.admin_login": {"handler": lambda p: _auth_rpc("auth.admin_login", p), "audience": "admin", "owner_param": None, "admin_only": False, "track": False},
     "auth.logout": {"handler": lambda p: _auth_rpc("auth.logout", p), "audience": "user", "owner_param": None, "admin_only": False, "track": False},
     "auth.admin_logout": {"handler": lambda p: _auth_rpc("auth.admin_logout", p), "audience": "admin", "owner_param": None, "admin_only": False, "track": False},

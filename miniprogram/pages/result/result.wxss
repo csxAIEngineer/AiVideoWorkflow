@@ -1,0 +1,147 @@
+/* pages/result/result.wxss —— 浅色底 / 白卡片 / 主色 #3D5AFE */
+page {
+  background: #F5F6FA;
+  font-size: 28rpx;
+  color: #1F2430;
+}
+
+.page {
+  padding: 24rpx 24rpx 48rpx;
+  padding-bottom: calc(48rpx + env(safe-area-inset-bottom));
+}
+
+.card {
+  background: #FFFFFF;
+  border-radius: 24rpx;
+  padding: 28rpx;
+  margin-bottom: 24rpx;
+  box-shadow: 0 8rpx 24rpx rgba(31, 36, 48, 0.05);
+}
+
+/* 标题区 */
+.title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.title {
+  font-size: 34rpx;
+  font-weight: 700;
+  flex: 1;
+  margin-right: 16rpx;
+  word-break: break-all;
+}
+
+.badge {
+  flex-shrink: 0;
+  font-size: 22rpx;
+  padding: 6rpx 18rpx;
+  border-radius: 999rpx;
+  font-weight: 600;
+  background: rgba(0, 184, 122, 0.12);
+  color: #00A870;
+}
+
+.brief {
+  margin-top: 14rpx;
+  font-size: 26rpx;
+  color: #6B7280;
+  line-height: 1.6;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+
+/* 视频 */
+.video-card { padding: 16rpx; }
+
+.video {
+  width: 100%;
+  height: 420rpx;
+  border-radius: 16rpx;
+  background: #000000;
+}
+
+.video-fallback {
+  height: 420rpx;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: #F5F6FA;
+  border-radius: 16rpx;
+}
+
+/* 按钮组 */
+.actions { display: flex; flex-direction: column; }
+
+.btn {
+  font-size: 28rpx;
+  font-weight: 600;
+  border-radius: 999rpx;
+  height: 88rpx;
+  line-height: 88rpx;
+  border: none;
+  margin-bottom: 20rpx;
+}
+
+.btn::after { border: none; }
+.btn.primary { background: #3D5AFE; color: #FFFFFF; }
+.btn.share { background: rgba(61, 90, 254, 0.08); color: #3D5AFE; }
+.btn.ghost { background: #FFFFFF; color: #4B5162; box-shadow: 0 8rpx 24rpx rgba(31, 36, 48, 0.05); }
+.btn.small { height: 68rpx; line-height: 68rpx; font-size: 26rpx; padding: 0 36rpx; }
+.btn[disabled] { opacity: 0.6; }
+.btn-hover { opacity: 0.85; }
+
+.btn-row { display: flex; }
+.btn-row .half { flex: 1; margin-right: 20rpx; }
+.btn-row .half:last-child { margin-right: 0; }
+
+/* 状态卡（加载/空态） */
+.state-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 72rpx 40rpx;
+}
+
+.state-emoji { font-size: 80rpx; margin-bottom: 24rpx; }
+
+.state-title {
+  font-size: 32rpx;
+  font-weight: 700;
+  margin-bottom: 12rpx;
+}
+
+.state-text {
+  font-size: 26rpx;
+  color: #8A90A3;
+  text-align: center;
+  line-height: 1.6;
+  margin-bottom: 32rpx;
+}
+
+.state-card .btn { width: 70%; }
+
+.spinner {
+  width: 56rpx;
+  height: 56rpx;
+  border-radius: 50%;
+  border: 6rpx solid rgba(61, 90, 254, 0.15);
+  border-top-color: #3D5AFE;
+  animation: spin 0.9s linear infinite;
+  margin-bottom: 28rpx;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+.foot-slogan {
+  text-align: center;
+  font-size: 22rpx;
+  color: #B0B5C3;
+  padding: 12rpx 0 24rpx;
+}

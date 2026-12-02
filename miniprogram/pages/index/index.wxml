@@ -1,0 +1,84 @@
+<!--pages/index/index.wxml-->
+<view class="page">
+  <!-- 品牌区 -->
+  <view class="brand">
+    <view class="brand-name">AiVideo</view>
+    <view class="brand-slogan">一句话，自动出片</view>
+  </view>
+
+  <!-- 大输入卡片 -->
+  <view class="card input-card">
+    <textarea
+      class="brief-input"
+      value="{{brief}}"
+      maxlength="500"
+      auto-height
+      disable-default-padding="{{true}}"
+      cursor-spacing="40"
+      placeholder="雨夜都市里的一段悬疑短剧，女主在车站捡到一部旧手机…"
+      placeholder-class="brief-placeholder"
+      bindinput="onBriefInput"
+    />
+    <view class="input-foot">
+      <text class="count">{{briefLen}}/500</text>
+    </view>
+
+    <!-- 画幅选择 -->
+    <view class="aspect-row">
+      <view
+        wx:for="{{aspects}}"
+        wx:key="value"
+        class="chip {{aspect === item.value ? 'chip-on' : ''}}"
+        data-value="{{item.value}}"
+        bindtap="onAspectTap"
+      >{{item.label}}</view>
+    </view>
+
+    <button
+      class="btn-primary"
+      disabled="{{!canSubmit}}"
+      hover-class="btn-hover"
+      bindtap="onSubmit"
+    >一键生成</button>
+    <view class="btn-note">提交后全自动：想方向→写稿→分镜→出图出片</view>
+  </view>
+
+  <!-- 最近项目 -->
+  <view class="section-title">最近项目</view>
+  <view class="card list-card">
+    <block wx:if="{{projects.length > 0}}">
+      <view
+        wx:for="{{projects}}"
+        wx:key="id"
+        class="proj-row"
+        hover-class="proj-row-hover"
+        data-id="{{item.id}}"
+        bindtap="onProjectTap"
+        bindlongpress="onProjectLongPress"
+      >
+        <view class="proj-main">
+          <view class="proj-title">{{item.title}}</view>
+          <view class="proj-meta">
+            <text class="badge badge-{{item.badge}}">{{item.statusText}}</text>
+            <text class="proj-stage" wx:if="{{item.stage}}">{{item.stage}}</text>
+          </view>
+        </view>
+        <view class="proj-time">{{item.time}}</view>
+      </view>
+    </block>
+    <view wx:else class="empty">
+      <block wx:if="{{listFailed}}">
+        <view class="empty-title">暂时连不上服务</view>
+        <view class="empty-sub">请检查底部「服务地址」，或稍后重试</view>
+        <view class="empty-retry" bindtap="onRetryList">重试</view>
+      </block>
+      <block wx:else>
+        <view class="empty-title">{{listLoading ? '正在加载…' : '还没有项目'}}</view>
+        <view class="empty-sub">写下第一句话，让 AiVideo 自动出片</view>
+      </block>
+    </view>
+  </view>
+
+  <!-- 底部小入口 -->
+  <view class="foot-entry" hover-class="foot-entry-hover" bindtap="onEditBaseUrl">服务地址</view>
+</view>
