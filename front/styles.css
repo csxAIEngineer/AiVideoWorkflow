@@ -983,6 +983,35 @@ a.download,
   color: var(--accent);
 }
 
+/* 前10秒钩子：主输入行常驻、醒目（优化提示词旁），勾选后高亮。 */
+.hook-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 13px;
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+.hook-picker:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.hook-picker input {
+  accent-color: var(--accent);
+  margin: 0;
+}
+.hook-picker:has(input:checked) {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  font-weight: 600;
+}
+
 .optimize-brief:disabled {
   opacity: 0.6;
   cursor: default;

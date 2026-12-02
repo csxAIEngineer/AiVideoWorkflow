@@ -140,6 +140,10 @@
                   <button type="button" data-type="other" role="menuitem">其他</button>
                 </div>
               </span>
+              <label class="hook-picker" title="前10秒心理钩子：广告/短剧建议开启；风景/宣传片可不勾">
+                <input type="checkbox" id="hook" aria-label="前10秒钩子">
+                <span>前10秒钩子</span>
+              </label>
               <button id="settings-toggle" class="settings-toggle" type="button" aria-expanded="false" aria-controls="composer-settings">设置</button>
               <button id="send" type="submit" aria-label="发送">↑</button>
             </div>
@@ -169,10 +173,6 @@
                   <option value="off">声轨：关闭</option>
                   <option value="narration">声轨：旁白</option>
                 </select>
-              </label>
-              <label class="hook-picker" title="前10秒心理钩子：广告/短剧建议开启；风景/宣传片可不勾">
-                <input type="checkbox" id="hook" aria-label="前10秒钩子">
-                <span>前10秒钩子</span>
               </label>
               <label class="debug-toggle" title="写完提示词后只生成图片，不出视频、不拼接">
                 <input id="debug-llm" type="checkbox" />
