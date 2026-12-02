@@ -16,7 +16,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 # Root-level shared constants (process-split neutral: end/AI/Agents all import it).
-COPY product_names.py locks.py storyboard_contract.py json_object.py ./
+COPY product_names.py locks.py storyboard_contract.py json_object.py extensibility.py ./
 
 # Front is static, End serves it, Agents is the JSON-RPC process. AI stays on disk as its backend.
 COPY AI/__init__.py AI/script.py AI/api.py AI/server.py AI/vision.py ./AI/
