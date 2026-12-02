@@ -3075,6 +3075,41 @@ function editorSelectionRange(editor) {
   return null;
 }
 
+// Remember the last caret inside the brief so inserting a material label after
+// the file picker steals focus still lands at the cursor, not at the end.
+let lastBriefRange = null;
+
+function rememberBriefRange() {
+  const range = editorSelectionRange(briefEl);
+  if (range) {
+    try {
+      lastBriefRange = range.cloneRange();
+    } catch (_error) {
+      /* detached range: keep previous */
+    }
+  }
+}
+
+function savedBriefRange(editor) {
+  if (!lastBriefRange || !editor || !editor.contains) return null;
+  const node = lastBriefRange.commonAncestorContainer;
+  if (!node || (editor !== node && !editor.contains(node))) return null;
+  try {
+    return lastBriefRange.cloneRange();
+  } catch (_error) {
+    return null;
+  }
+}
+
+if (typeof document !== "undefined" && document.addEventListener) {
+  document.addEventListener("selectionchange", rememberBriefRange);
+}
+if (briefEl && briefEl.addEventListener) {
+  briefEl.addEventListener("keyup", rememberBriefRange);
+  briefEl.addEventListener("mouseup", rememberBriefRange);
+  briefEl.addEventListener("focus", rememberBriefRange);
+}
+
 function moveMaterialLabelToRange(label, range, root) {
   const editor = root || (label && label.closest && label.closest("#brief")) || briefEl;
   if (!label || !range || !editor) return false;
@@ -3115,7 +3150,7 @@ function insertMaterialLabelAtCaret(item, root) {
   const editor = root || briefEl;
   if (!item || !editor) return null;
   const label = buildMaterialLabel(item);
-  const range = editorSelectionRange(editor);
+  const range = editorSelectionRange(editor) || savedBriefRange(editor);
   if (range) {
     range.deleteContents && range.deleteContents();
     range.insertNode(label);
@@ -3123,6 +3158,7 @@ function insertMaterialLabelAtCaret(item, root) {
     editor.appendChild(label);
   }
   placeCaretAfter(label);
+  rememberBriefRange();
   syncDraftMaterialsFromEditor(editor);
   refreshMaterialLabels(editor);
   syncBriefEmpty(editor);
