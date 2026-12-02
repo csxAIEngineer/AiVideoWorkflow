@@ -1529,9 +1529,14 @@ def stage_instruction(stage, locks=None, known_ids=None):
     if stage != "feed":
         return _INSTRUCTION.get(stage, "")
     model = str((locks or {}).get("model") or "h3").lower()
-    if model == "h3":
-        return _INSTRUCTION["feed"]
-    return _FEED_SEEDANCE
+    base = _INSTRUCTION["feed"] if model == "h3" else _FEED_SEEDANCE
+    return base + "\n" + _FEED_METADATA_GUARD
+
+
+_FEED_METADATA_GUARD = (
+    "钩子：/情绪：/出场：/道具： 是剧本元数据字段，只读参考，绝不能写进台词/画外音，"
+    "也不要造「钩子说」这类说话人。台词只写角色真说的话；该镜无台词就写「无」。"
+)
 
 
 def advisory_qc_enabled():
@@ -2880,6 +2885,9 @@ def execute(project, folder, locks, write_model, load_pack):
         if current == "feed":
             raw_feed = feed_from_result(result)
             patched_feed = patch_h3_voiceover(raw_feed)
+            from end.hook import strip_hook_dialogue
+
+            patched_feed = strip_hook_dialogue(patched_feed, spec.get("script") or "")
             result = dict(result or {})
             result["feed"] = patched_feed
             preview = dict(spec)

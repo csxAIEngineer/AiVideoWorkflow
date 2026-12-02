@@ -76,6 +76,43 @@ class HookGateIntegrationTest(unittest.TestCase):
         self.assertTrue(ok, report)
 
 
+class StripHookDialogueTest(unittest.TestCase):
+    """Hook metadata must never be spoken: strip it from feed 台词/画外音."""
+
+    SCRIPT = (
+        "# 第001集｜收纳\n\n## EP001-SC01｜内·厨房·日（0s - 8s）\n\n"
+        "出场：年轻女性\n钩子：冲突前置：塞不进的杂物与即将溢出的秩序\n\n▲ 她塞杂物。\n"
+    )
+    FEED = (
+        "台词:\n"
+        "画外音：\"钩子：冲突前置：塞不进的杂物与即将溢出的秩序\"\n"
+        "画外音：\"塞不进的杂物与即将溢出的秩序\"\n"
+        "钩子说：\"冲突前置：塞不进的杂物与即将溢出的秩序\"\n"
+        "年轻女性：\"真的塞不进去？\"\n"
+        "音效 / BGM:\n塑料袋摩擦声\n"
+    )
+
+    def test_hook_lines_removed_real_dialogue_kept(self):
+        from end.hook import strip_hook_dialogue
+
+        cleaned = strip_hook_dialogue(self.FEED, self.SCRIPT)
+        self.assertNotIn("钩子：冲突前置", cleaned)
+        self.assertNotIn("钩子说", cleaned)
+        self.assertIn("真的塞不进去", cleaned)
+        self.assertIn("塑料袋摩擦声", cleaned)
+
+    def test_no_hook_field_feed_untouched(self):
+        from end.hook import strip_hook_dialogue
+
+        self.assertEqual(strip_hook_dialogue(self.FEED, "# 无钩子\n"), self.FEED)
+
+    def test_feed_instruction_forbids_hook_as_dialogue(self):
+        from end.stage_runner import stage_instruction
+
+        self.assertIn("钩子", stage_instruction("feed", {"model": "h3"}))
+        self.assertIn("绝不能写进台词", stage_instruction("feed", {"model": "h3"}))
+
+
 class HookCreateOptionTest(unittest.TestCase):
     """Hook is a create-time option, default off (scenery promos skip it)."""
 

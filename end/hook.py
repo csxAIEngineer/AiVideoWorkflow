@@ -51,6 +51,58 @@ def hook_enabled(locks):
     return bool((locks or {}).get("hook_required"))
 
 
+def hook_field_value(script):
+    """The 钩子： field value of the opening scene, or '' when absent."""
+    first = _first_scene(script)
+    if not first:
+        return ""
+    match = _HOOK_LINE.search(str(first.get("body") or ""))
+    return match.group(1).strip() if match else ""
+
+
+_FEED_FIELD_END = re.compile(
+    r"^(音效|风格|负向清单|总体描述|参考素材引用|分镜|时长|资产|情绪|出场)\s*[:：/]"
+)
+_SPEAKER_QUOTE = re.compile(r"^([^：:]{1,24})[：:]\s*[\"“](.+)[\"”]\s*$")
+
+
+def strip_hook_dialogue(feed, script):
+    """Remove hook metadata that leaked into 台词/画外音 (it must never be spoken).
+
+    The feed writer sometimes copies the 钩子： field into 画外音/钩子说 lines; the
+    video/narration then reads the hook aloud. Drop those lines; keep real dialogue.
+    """
+    value = hook_field_value(script)
+    if not value:
+        return feed
+    variants = {value, "钩子：" + value, value.split("：", 1)[-1].strip()}
+    variants = {v for v in variants if v}
+    out = []
+    in_dlg = False
+    removed = 0
+    for line in str(feed or "").splitlines():
+        stripped = line.strip()
+        if re.match(r"^台词\s*[:：]", stripped):
+            in_dlg = True
+            out.append(line)
+            continue
+        if in_dlg and (_FEED_FIELD_END.match(stripped) or stripped.startswith("#")):
+            in_dlg = False
+        if in_dlg:
+            match = _SPEAKER_QUOTE.match(stripped)
+            if match:
+                speaker, quoted = match.group(1).strip(), match.group(2).strip()
+                if speaker.startswith("钩子") or quoted in variants or quoted.startswith("钩子："):
+                    removed += 1
+                    continue
+        out.append(line)
+    text = "\n".join(out)
+    if removed:
+        # keep the 台词 field non-empty for downstream format checks
+        text = re.sub(r"(^台词\s*[:：]\s*)\n(?=\S*[:：]|\Z)", r"\1无\n", text, flags=re.M)
+    return text
+
+
 def check_hook(script, locks):
     """Return structured Failures for the opening hook; [] when disabled/pass."""
     if not hook_enabled(locks):
