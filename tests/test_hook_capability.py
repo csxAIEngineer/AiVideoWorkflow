@@ -113,6 +113,27 @@ class StripHookDialogueTest(unittest.TestCase):
         self.assertIn("绝不能写进台词", stage_instruction("feed", {"model": "h3"}))
 
 
+class HookBeatSemanticsTest(unittest.TestCase):
+    """Hook must LAND in first 10s; a longer SC01 with an early beat is valid."""
+
+    def _script(self, head, body):
+        return "# 第001集｜钩子\n\n## EP001-SC01｜内·厨房·日（%s）\n\n出场：女主\n钩子：冲突前置：越塞越乱\n\n%s\n" % (head, body)
+
+    def test_long_scene_with_early_beat_passes(self):
+        s = self._script("0s - 12s", "▲ [0s-8s] 她塞杂物，越塞越乱。\n▲ [8s-12s] 她停手叹气。")
+        self.assertEqual(check_hook(s, {"hook_required": True}), [])
+
+    def test_beat_over_10s_fails(self):
+        s = self._script("0s - 12s", "▲ [0s-12s] 她塞杂物。")
+        fails = check_hook(s, {"hook_required": True})
+        self.assertTrue(any("超出前 10 秒" in f.message for f in fails))
+
+    def test_long_scene_without_beat_fails(self):
+        s = self._script("0s - 12s", "▲ 她塞杂物。")
+        fails = check_hook(s, {"hook_required": True})
+        self.assertTrue(any("未标钩子 beat" in f.message for f in fails))
+
+
 class HookCreateOptionTest(unittest.TestCase):
     """Hook is a create-time option, default off (scenery promos skip it)."""
 

@@ -44,6 +44,7 @@ HOOK_TYPES = (
 )
 
 _HOOK_LINE = re.compile(r"^钩子\s*[:：]\s*(.+)$", re.M)
+_BEAT_RANGE = re.compile(r"\[\s*(\d+(?:\.\d+)?)\s*s\s*[-–—~至到]\s*(\d+(?:\.\d+)?)\s*s\s*\]")
 HOOK_MAX_SECONDS = 10
 
 
@@ -110,15 +111,28 @@ def check_hook(script, locks):
     first = _first_scene(script)
     if first is None:
         return [Failure("script", "EXT-HOOK-01", "没有场次，无法校验前10秒钩子",
-                        fix_hint="写 SC01（0s - 10s）并加 钩子： 字段")]
+                        fix_hint="写 SC01 并加 钩子： 字段，钩子 beat 标 [0s-≤10s]")]
     failures = []
     duration = first.get("duration")
-    if duration is None or float(duration) > HOOK_MAX_SECONDS:
+    # The hook must LAND in the first 10s; the first scene may run longer as long
+    # as its opening hook beat is annotated [0s-Xs] with X <= 10. Requiring the
+    # whole scene <= 10s over-constrains pacing and false-flags valid scripts.
+    beat = _BEAT_RANGE.search(str(first.get("body") or ""))
+    if beat:
+        hook_end = float(beat.group(2))
+        if hook_end > HOOK_MAX_SECONDS:
+            failures.append(Failure(
+                "script", "EXT-HOOK-01",
+                "钩子 beat [%ss-%ss] 超出前 %d 秒" % (beat.group(1), beat.group(2), HOOK_MAX_SECONDS),
+                scope=str(first.get("id") or ""),
+                fix_hint="把钩子 beat 收进 [0s-10s]",
+            ))
+    elif duration is None or float(duration) > HOOK_MAX_SECONDS:
         failures.append(Failure(
             "script", "EXT-HOOK-01",
-            "首场时长 %s 秒，钩子必须落在前 %d 秒" % (duration, HOOK_MAX_SECONDS),
+            "首场时长 %s 秒且未标钩子 beat，钩子必须落在前 %d 秒" % (duration, HOOK_MAX_SECONDS),
             scope=str(first.get("id") or ""),
-            fix_hint="把钩子戏放进 SC01 且起止秒不超过 10s",
+            fix_hint="给钩子戏标 [0s-≤10s] beat，或把首场缩到 10s 内",
         ))
     match = _HOOK_LINE.search(str(first.get("body") or ""))
     if not match:
