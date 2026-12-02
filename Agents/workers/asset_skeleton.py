@@ -2,6 +2,7 @@
 
 import re
 
+from extensibility import detect_film_type
 from Agents.workers.script_skeleton import parse_script_scenes
 from locks import (
     SCENE_LOCK_PHRASES,
@@ -191,8 +192,9 @@ def _is_characterless(script):
     only matters when the cast is empty, to tell an intentional character-less film
     from an accidental drop of characters (which must stay fail-closed).
     """
-    characters, _props = _cast_items(script)
-    return not characters and not _has_character_dialogue(script)
+    characters, props = _cast_items(script)
+    film = detect_film_type(characters, props, _has_character_dialogue(script))
+    return film in ("scenery", "vo")
 
 
 def _cast_items(script):

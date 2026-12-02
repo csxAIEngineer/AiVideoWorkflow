@@ -177,7 +177,7 @@ def upload_binding_note(items):
     if not items:
         return ""
     ids = "、".join(str(item.get("id")) for item in items if item.get("id")) or "（无）"
-    return (
+    note = (
         "上传图 id 只有：%s。references 只能填这些 id，剧本里也不要点名别的 U 编号。"
         "读图主体是产品、包装、药品、道具或载具时，把这个 id 写进对应道具资产的 references，不要写进角色图，不要另造一张和上传图同名的资产，提示词不要用「保持这张图里的人和场景」。"
         "读图主体是人物时，写进对应角色资产：女性对女主，男性对男主。"
@@ -185,6 +185,20 @@ def upload_binding_note(items):
         "没有上传的人物照片不要写成 U0。"
         % ids
     )
+    # P2: per-upload wiring target from the content-type registry (data-driven).
+    from extensibility import UPLOAD_SUBJECTS, classify_upload_subject, upload_target
+
+    target_cn = {"character": "角色资产", "prop": "道具资产", "scene": "场景资产"}
+    lines = []
+    for item in items:
+        if not item.get("id"):
+            continue
+        kind = classify_upload_subject(material_reading(item))
+        lines.append(
+            "- %s 读图主体=%s → 接线目标=%s的 references"
+            % (item["id"], UPLOAD_SUBJECTS[kind]["label"], target_cn[upload_target(kind)])
+        )
+    return note + ("\n" + "\n".join(lines) if lines else "")
 
 
 def writer_upload_block(items):

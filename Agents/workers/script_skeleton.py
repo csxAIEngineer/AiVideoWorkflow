@@ -79,7 +79,7 @@ def format_script_skeleton(skeleton):
 _CAST_LINE = re.compile(r"^出场\s*[:：]\s*(.*)$")
 _SPEAKER_LINE = re.compile(r"^(.+?)\s*[：:]\s*\S")
 _NARRATION_SPEAKER = re.compile(r"^(旁白|VO|V\.?O\.?|字幕|内心独白|独白|画外音|内心)$", re.I)
-_FIELD_LABELS = re.compile(r"^(情节|对白|情绪|出场|道具|角色|场景|音效|动作|画面|时间|地点|备注)$")
+_FIELD_LABELS = re.compile(r"^(情节|对白|情绪|出场|道具|角色|场景|音效|动作|画面|时间|地点|备注|钩子)$")
 # 技术/视觉指示字段（特写/特效/字幕/气泡特效N/镜头等）不是对白说话人；
 # 前缀匹配，带后缀或编号（气泡特效一、特效反转、字幕浮现）也跳过。
 _NON_DIALOGUE_FIELD = re.compile(

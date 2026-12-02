@@ -301,6 +301,15 @@ def check_stage(folder, stage, locks, title=""):
             text,
             script_skeleton({"locks": locks or {}, "draft": ""}),
         )
+        from end.hook import check_hook
+
+        hook_failures = check_hook(text, locks)
+        if hook_failures:
+            # P1: compose machine + hook failures into one repair brief.
+            from extensibility import Failure, compose_repair_brief
+
+            fails = [Failure("script", "SCRIPT-STRUCT", e) for e in skeleton_errors]
+            return False, compose_repair_brief(fails + hook_failures)
         if skeleton_errors:
             return False, "；".join(skeleton_errors)
         return True, ""
