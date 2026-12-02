@@ -1357,8 +1357,16 @@ def apply_script_review_gate(folder, spec, locks, brief, outcome, force=False, c
         options = ["再审一次", "根据建议修改"] if status == "failed" else ["根据建议修改"]
         pipeline["passed"] = False
         pipeline["retry_write"] = False
-        pipeline["report"] = detail
-        pipeline["repair"] = detail
+        # RC2: keep the machine-check failures already in repair (duration lock,
+        # missing cast, ...) instead of overwriting them with the semantic report.
+        # Otherwise the repair brief says "only fix named items" but never names
+        # the machine items, so they can never be repaired (gate loop).
+        machine = str(pipeline.get("repair") or "").strip()
+        combined = str(detail or "").strip()
+        if machine and machine not in combined:
+            combined = (machine + "\n" + combined).strip()
+        pipeline["report"] = combined
+        pipeline["repair"] = combined
     question.update({"id": "script", "kind": "single", "reply": reply, "options": options, "cards": []})
     message.update({"role": "assistant", "content": reply, "options": options, "choice_kind": "single", "cards": []})
     progress["pipeline"] = pipeline
