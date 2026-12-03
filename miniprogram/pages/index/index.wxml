@@ -2,7 +2,7 @@
 <view class="page">
   <!-- 品牌区 -->
   <view class="brand">
-    <view class="brand-name">AiVideo</view>
+    <view class="brand-name">reyvAI</view>
     <view class="brand-slogan">一句话，自动出片</view>
   </view>
 
@@ -74,7 +74,7 @@
       </block>
       <block wx:else>
         <view class="empty-title">{{listLoading ? '正在加载…' : '还没有项目'}}</view>
-        <view class="empty-sub">写下第一句话，让 AiVideo 自动出片</view>
+        <view class="empty-sub">写下第一句话，让 reyvAI 自动出片</view>
       </block>
     </view>
   </view>

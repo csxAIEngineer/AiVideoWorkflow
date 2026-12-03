@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * AiVideo 微信小程序 · 免后端演示 / 自动化联调 mock 服务
+ * reyvAI 微信小程序 · 免后端演示 / 自动化联调 mock 服务
  * =====================================================
  * 纯 Node（http 模块，零依赖），实现 End 的 JSON-RPC 子集。
  * 字段名与语义严格对照 miniprogram/docs/CONTRACT.md。
@@ -1115,7 +1115,7 @@ function mp4Box(type, payload) {
 const MP4_BYTES = Buffer.concat([
   mp4Box('ftyp', Buffer.concat([Buffer.from('isom'), (function () { const x = Buffer.alloc(4); x.writeUInt32BE(0x200, 0); return x; })(), Buffer.from('isomiso2mp41')])),
   mp4Box('free', Buffer.alloc(0)),
-  mp4Box('mdat', Buffer.from('AiVideo mock film payload'))
+  mp4Box('mdat', Buffer.from('reyvAI mock film payload'))
 ]);
 
 function handleMedia(req, res, id) {
@@ -1193,7 +1193,7 @@ server.on('error', function (e) {
 });
 
 server.listen(PORT, HOST, function () {
-  console.log('[mock-server] AiVideo mock RPC 已启动：' + BASE + '/rpc');
+  console.log('[mock-server] reyvAI mock RPC 已启动：' + BASE + '/rpc');
   console.log('[mock-server] 鉴权：' + (AUTH
     ? '开启（微信静默登录 auth.wx_login → Cookie ' + COOKIE_NAME + '=' + WX_TOKEN_PREFIX + '<wxid>；账号密码兜底 demo / demo1234567 → ' + MOCK_TOKEN + '）'
     : '关闭（免登录直接可用）'));

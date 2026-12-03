@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * AiVideo 小程序 · 静态检查（QA 名下文件，零依赖）
+ * reyvAI 小程序 · 静态检查（QA 名下文件，零依赖）
  * 用法：在 miniprogram/ 下 `node dev/check.js`；发现问题 exit 1。
  *
  * 检查项：

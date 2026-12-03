@@ -81,7 +81,7 @@ Page({
       if (self._leaving) return;
       if (view) {
         self.setData({
-          title: view.title || 'AiVideo 成片',
+          title: view.title || 'reyvAI 成片',
           brief: view.brief || '',
           statusText: format.statusLabel(view.status)
         });
@@ -272,7 +272,7 @@ Page({
   // —— 分享 ——
   onShareAppMessage: function () {
     return {
-      title: (this.data.title || 'AiVideo') + ' · 一句话，自动出片',
+      title: (this.data.title || 'reyvAI') + ' · 一句话，自动出片',
       path: '/pages/result/result?id=' + this.data.id
     };
   },

@@ -1,4 +1,4 @@
-// AiVideo 小程序入口。
+// reyvAI 小程序入口。
 // 启动先 auth.me（CONTRACT §1.4）：required===true 且未登录 → 先微信身份静默登录
 // （auth.wx_login，CONTRACT §1.6），成功直接进首页；失败才回落登录页账号密码表单。
 // 运行期 401 仍由 utils/rpc.js 统一清会话并跳登录页（双保险，登录页 onLoad 也会先静默）。

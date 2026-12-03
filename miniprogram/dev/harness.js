@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * AiVideo 小程序 · 端到端联调 harness（QA 名下文件，零依赖）
+ * reyvAI 小程序 · 端到端联调 harness（QA 名下文件，零依赖）
  * 用法：在 miniprogram/ 下 `node dev/harness.js`。
  *
  * 流程：

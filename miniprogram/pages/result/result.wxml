@@ -21,7 +21,7 @@
   <block wx:else>
     <view class="card head-card">
       <view class="title-row">
-        <text class="title">{{title || 'AiVideo 成片'}}</text>
+        <text class="title">{{title || 'reyvAI 成片'}}</text>
         <view class="badge" wx:if="{{statusText}}">{{statusText}}</view>
       </view>
       <view class="brief" wx:if="{{brief}}">{{brief}}</view>
@@ -54,6 +54,6 @@
       </view>
     </view>
 
-    <view class="foot-slogan">AiVideo · 一句话，自动出片</view>
+    <view class="foot-slogan">reyvAI · 一句话，自动出片</view>
   </block>
 </view>

@@ -1,9 +1,9 @@
-# AiVideo 微信小程序
+# reyvAI 微信小程序
 
 **一句话，自动出片。**
 
 原生微信小程序客户端（WXML / WXSS / JS，CommonJS），无 npm 依赖、无 TS、无插件。
-后端复用现有 AiVideo 服务（Front → End → Agents/AI），小程序只通过 JSON-RPC 与 End 通信。
+后端复用现有 reyvAI 服务（Front → End → Agents/AI），小程序只通过 JSON-RPC 与 End 通信。
 后端契约的唯一事实来源是 [`docs/CONTRACT.md`](docs/CONTRACT.md)，实现有疑义时以 `end/server.py` 源码为准。
 autopilot 是**瘦执行器**：停点决策大脑在服务端 `policy.decide`（声明式门策略表，见仓库
 `docs/gate-policy.md` 与 `config/gate_policy.json`），客户端不再内置硬编码决策矩阵。
@@ -197,4 +197,4 @@ miniprogram/
 
 ---
 
-产品名「AiVideo」 · 口号「一句话，自动出片」 · 浅色底 `#F5F6FA` / 主色 `#3D5AFE` / 白卡片圆角 24rpx。
+产品名「reyvAI」 · 口号「一句话，自动出片」 · 浅色底 `#F5F6FA` / 主色 `#3D5AFE` / 白卡片圆角 24rpx。

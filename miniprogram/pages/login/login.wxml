@@ -2,7 +2,7 @@
 <view class="page login-page">
   <!-- 品牌区 -->
   <view class="brand">
-    <view class="brand-name">AiVideo</view>
+    <view class="brand-name">reyvAI</view>
     <view class="brand-slogan">一句话，自动出片</view>
   </view>
 

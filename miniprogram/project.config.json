@@ -1,7 +1,7 @@
 {
   "appid": "wxf7517a22e23c6a47",
-  "projectname": "aivideo-miniprogram",
-  "description": "AiVideo 微信小程序 · 一句话，自动出片",
+  "projectname": "reyvai-miniprogram",
+  "description": "reyvAI 微信小程序 · 一句话，自动出片",
   "compileType": "miniprogram",
   "miniprogramRoot": "./",
   "setting": {

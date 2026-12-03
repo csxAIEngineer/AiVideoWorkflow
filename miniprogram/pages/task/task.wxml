@@ -4,7 +4,7 @@
   <!-- 顶部：标题 + 状态徽标 + 自动/手动开关 -->
   <view class="card header-card">
     <view class="title-row">
-      <text class="title">{{titleShort || title || 'AiVideo 短片'}}</text>
+      <text class="title">{{titleShort || title || 'reyvAI 短片'}}</text>
       <view class="badge badge-{{statusTone}}">{{statusText}}</view>
     </view>
     <view class="brief-box" wx:if="{{brief}}">
@@ -126,7 +126,7 @@
     <view class="question-hint">{{manual ? '选择一项继续' : '自动驾驶会按规则作答，你也可以手动干预'}}</view>
   </view>
 
-  <view class="foot-slogan">AiVideo · 一句话，自动出片</view>
+  <view class="foot-slogan">reyvAI · 一句话，自动出片</view>
 </view>
 
 <!-- 控制条（固定底部） -->

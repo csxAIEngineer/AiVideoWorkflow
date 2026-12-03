@@ -1,4 +1,4 @@
-# AiVideo 微信小程序 · 后端契约（CONTRACT）
+# reyvAI 微信小程序 · 后端契约（CONTRACT）
 
 > 本文件是小程序全部实现 agent 的**后端契约唯一事实来源**。
 > 勘察自 `end/server.py`（4295 行）、`end/http_transport.py`、`end/auth.py`、`end/stage_gates.py`、
@@ -8,7 +8,7 @@
 > 有疑义时以 `end/server.py` 源码为准（只读查阅，绝不修改 end/front/AI/Agents）。
 > 文中行号均指勘察时的源码行号，供回查。
 
-产品名「AiVideo」，口号「一句话，自动出片」。小程序只做客户端，不引入 npm 依赖。
+产品名「reyvAI」，口号「一句话，自动出片」。小程序只做客户端，不引入 npm 依赖。
 
 ---
 
