@@ -582,16 +582,19 @@ def _persist(project_id, new_policy, directive, sig, project_lock, read_project,
         pipeline["policy"] = new_policy
         progress["pipeline"] = pipeline
         fresh["progress"] = progress
-        events = list(fresh.get("events") or [])
-        events.append({
-            "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-            "message": "门策略：%s" % (directive.get("note") or directive.get("rule_id") or "等待"),
-            "rule_id": directive.get("rule_id") or "",
-            "rpc": directive.get("rpc"),
-            "sig": sig,
-            "policy": True,
-        })
-        fresh["events"] = events
+        # Only log decisions that actually fire a rule / action / error. A no-match
+        # no-op (normal in-progress state) must not spam the event feed every poll.
+        if directive.get("rule_id") or directive.get("rpc") or directive.get("error"):
+            events = list(fresh.get("events") or [])
+            events.append({
+                "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                "message": "门策略：%s" % (directive.get("note") or directive.get("rule_id") or "等待"),
+                "rule_id": directive.get("rule_id") or "",
+                "rpc": directive.get("rpc"),
+                "sig": sig,
+                "policy": True,
+            })
+            fresh["events"] = events
         write_project(fresh)
 
 
