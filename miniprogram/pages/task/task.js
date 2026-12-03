@@ -15,7 +15,25 @@ var STEPS = [
 // 纯函数：phase → 当前步骤索引。未知/停点 phase 保持上一步。
 // gate_machine/gate_fail 是「当前阶段机检失败」的覆写相位，只有 percent>=80
 // （出片前技术校验 qc=88）才算进入「机检」步；其余按所处阶段保持。
-function mapPhaseToStep(phase, prevIndex, percent) {
+// writing 相位覆盖剧本/资产/分镜/投喂/段缝多个子阶段：优先按 stage 文案定位，
+// 否则按 percent 对齐各阶段门百分比（script30/asset46/storyboard62/feed69/seam76/qc88），
+// 避免"已到分镜但步骤条还停在写剧本"。
+function writingStep(stage, percent) {
+  var s = String(stage || '');
+  if (/剧本/.test(s)) return 2;
+  if (/资产/.test(s)) return 3;
+  if (/分镜/.test(s)) return 4;
+  if (/投喂|段缝/.test(s)) return 5;
+  if (/机检|质检/.test(s)) return 6;
+  var p = Number(percent) || 0;
+  if (p >= 88) return 6;
+  if (p >= 69) return 5;
+  if (p >= 62) return 4;
+  if (p >= 46) return 3;
+  return 2;
+}
+
+function mapPhaseToStep(phase, prevIndex, percent, stage) {
   var prev = (typeof prevIndex === 'number' && prevIndex >= 0) ? prevIndex : 0;
   switch (phase) {
     case 'drill_think':
@@ -28,8 +46,8 @@ function mapPhaseToStep(phase, prevIndex, percent) {
     case 'gate_script':
       return 2;
     case 'writing':
-      // writing 覆盖剧本/资产/分镜/提示词与各阶段返修，不回退已走过的步
-      return Math.max(2, prev);
+      // writing 覆盖多个子阶段：按 stage/percent 前进，且不回退已走过的步
+      return Math.max(writingStep(stage, percent), prev);
     case 'gate_asset':
       return 3;
     case 'gate_storyboard':
@@ -39,7 +57,7 @@ function mapPhaseToStep(phase, prevIndex, percent) {
       return 5;
     case 'gate_machine':
     case 'gate_fail':
-      return (typeof percent === 'number' && percent >= 80) ? 6 : Math.max(2, prev);
+      return (typeof percent === 'number' && percent >= 80) ? 6 : Math.max(writingStep(stage, percent), prev);
     case 'prompts_ready':
     case 'building':
       return 6;
@@ -197,7 +215,7 @@ Page({
     if (this._leaving || !state) return;
     this._lastState = state;
 
-    var stepIndex = mapPhaseToStep(state.phase, this.data.stepIndex, state.percent);
+    var stepIndex = mapPhaseToStep(state.phase, this.data.stepIndex, state.percent, state.stage);
     var steps = STEPS.map(function (label, i) {
       return {
         label: label,
