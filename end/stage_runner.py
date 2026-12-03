@@ -1338,6 +1338,12 @@ _ENGINE = {
     "R3": "sd-xuanhuan-engine/",
 }
 REPAIR_LIMIT = 3
+# 完整性/自愈共用底座（fast 与 refine 一致，不读 project.mode）：资产结构机检
+# 仅因填写槽未填失败、且常规返修（REPAIR_LIMIT）已耗尽时，允许一次有界的模型
+# 槽位补全，再重跑结构机检。计数存 pipeline["slot_fills"][stage]，每项目每阶段
+# 至多 SLOT_FILL_LIMIT 次；补全后仍须过检，不得删除已通过块（history_keep 契约）。
+SLOT_FILL_LIMIT = 1
+_SLOT_FILL_MARKS = ("填写槽", "【填写】")
 _DRAFT_FILE = {
     "recon": "对标情报卡.md",
     "script": "剧本.md",
@@ -2668,6 +2674,174 @@ def _announce_write_stage(project, current, pipeline=None):
     return read_project(project["id"]) or project
 
 
+def _slot_fill_marks(text):
+    return any(mark in str(text or "") for mark in _SLOT_FILL_MARKS)
+
+
+def _slot_fill_only_failure(folder, locks, report):
+    """(eligible, previous, skeleton, asset_locks) for a slot-only asset failure.
+
+    Mode-agnostic: re-decompose the structural check on disk. The block checker
+    must pass (code 0) and every skeleton error must be the leftover-【填写】
+    error, so a mixed failure never enters the completion fallback.
+    """
+    if not _slot_fill_marks(report):
+        return False, "", None, {}
+    from Agents.workers.asset_skeleton import asset_skeleton, asset_skeleton_failures
+
+    folder = Path(folder)
+    path = folder / "_内部_" / "assets.md"
+    previous = _read(path)
+    if not previous.strip() or "【填写】" not in previous:
+        return False, previous, None, {}
+    code, _block_report = check_asset_blocks(path)
+    if code != 0:
+        return False, previous, None, {}
+    asset_locks = dict(locks or {})
+    asset_locks["scene_lock_mode"] = _scene_lock_mode(folder, locks)
+    skeleton = asset_skeleton({
+        "script": _read(folder / "_内部_" / "剧本.md"),
+        "locks": asset_locks,
+    })
+    errors = asset_skeleton_failures(previous, skeleton)
+    if not errors or not all(_slot_fill_marks(error) for error in errors):
+        return False, previous, skeleton, asset_locks
+    return True, previous, skeleton, asset_locks
+
+
+def _keep_filled_asset_blocks(previous, fresh):
+    """Slot-fill merge: a previous block without 【填写】 already passed; keep it verbatim.
+
+    Only blocks that still carry a 【填写】 slot take the model's filled body.
+    Blocks the model omitted stay (history_keep); extra fresh blocks are appended
+    for keep_missing_asset_blocks/skeleton pruning to judge.
+    """
+    old = _asset_pieces(previous)
+    if not old:
+        return fresh
+    new_by_id = {}
+    for number, body in _asset_pieces(fresh):
+        new_by_id.setdefault(number, body)
+    parts = []
+    seen = set()
+    for number, body in old:
+        if number in seen:
+            continue
+        seen.add(number)
+        if "【填写】" not in body:
+            parts.append(body)
+        else:
+            parts.append(new_by_id.get(number, body))
+    for number, body in _asset_pieces(fresh):
+        if number not in seen:
+            seen.add(number)
+            parts.append(body)
+    return "\n\n".join(part.strip() for part in parts if part.strip()) + "\n"
+
+
+def _slot_fill_brief(folder, locks, previous, report):
+    script = _read(Path(folder) / "_内部_" / "剧本.md")
+    lines = [
+        mount_header("asset", locks, "", ""),
+        _TASK_LINE["asset"],
+        lock_brief(locks),
+        "机检没过：" + str(report or "").strip(),
+        "这次只做槽位补全：仅补全资产稿里剩余的【填写】槽位，按剧本和锁填写各格外形、服装或场景描述。",
+        "已填好的块和锁定项（图号、标题、种类、格位、场景名称、参考场景锁定模式）原样保留，不要重写、不要删除、不要自增图号。",
+        _REPAIR_FIELD["asset"],
+        "",
+        "剧本（锁定参考，整段保留）：",
+        script,
+        "",
+        "当前资产稿（只补【填写】槽）：",
+        previous,
+    ]
+    return "\n".join(line for line in lines if line is not None).strip()
+
+
+def _slot_fill_completion(project, folder, locks, pipeline, write_model, report, spec):
+    """One bounded model slot-fill when regular asset repairs are exhausted.
+
+    Shared completeness floor for fast and refine: never reads project.mode,
+    never bypasses check_stage, never deletes a passed block. Returns
+    (passed, report, pipeline, spec) after re-running the structural check, or
+    None when this failure is not slot-only or the per-stage budget is used.
+    The model call reuses the injected write_model channel (offline-testable).
+    """
+    eligible, previous, skeleton, asset_locks = _slot_fill_only_failure(folder, locks, report)
+    if not eligible:
+        return None
+    counts = pipeline.get("slot_fills")
+    counts = dict(counts) if isinstance(counts, dict) else {}
+    used = int(counts.get("asset") or 0)
+    if used >= SLOT_FILL_LIMIT:
+        return None
+    # Consume the budget before the call so a crash cannot grant unlimited retries.
+    counts["asset"] = used + 1
+    pipeline["slot_fills"] = counts
+    from end.trace import begin_trace, finish_trace, stage_output
+
+    brief = _slot_fill_brief(folder, locks, previous, report)
+    debug = bool((project.get("progress") or {}).get("debug_llm"))
+    debug_dir = Path(folder) / "debug" if debug or (project.get("progress") or {}).get("debug_stop") else None
+    prompts = begin_trace(folder, "asset", True, brief, label="资产槽补全")
+    try:
+        result = _write_model(
+            write_model,
+            brief,
+            "",
+            debug_dir=debug_dir,
+            model=project.get("model"),
+            template=project.get("template"),
+            prompts=prompts,
+        )
+    except Exception as error:
+        finish_trace(folder, {}, error=str(error))
+        return False, report, pipeline, spec
+    if not isinstance(result, dict):
+        finish_trace(folder, {}, error="槽位补全没有写成 JSON")
+        return False, report, pipeline, spec
+    result = _coerce_asset_prompts(result)
+    image = asset_markdown(result)
+    if not _asset_pieces(image):
+        image = markdown_from_asset_items(result.get("assets"))
+    if not _asset_pieces(image):
+        finish_trace(folder, {}, error="槽位补全没有图块")
+        return False, report, pipeline, spec
+    script = _read(Path(folder) / "_内部_" / "剧本.md")
+    restored = _restore_asset_result({"image_prompts": image}, script, asset_locks)
+    merged = _keep_filled_asset_blocks(previous, str(restored.get("image_prompts") or image))
+    # history_keep: a skeleton shrink must archive before any deletion; a failed
+    # snapshot forbids pruning (skeleton=None keeps every old block).
+    if _skeleton_drops_previous(previous, skeleton):
+        from end.history_keep import ArchiveError, archive_file
+
+        try:
+            archive_file(folder, Path(folder) / "_内部_" / "assets.md", "asset-slot-fill")
+        except ArchiveError:
+            skeleton = None
+    kept = keep_missing_asset_blocks(previous, merged, skeleton=skeleton)
+    # Rule-only kind classification keeps this fallback to exactly one model call.
+    kept = patch_asset_phrases(
+        kept,
+        model=project.get("model"),
+        classify=lambda pieces: [
+            _rule_asset_kind(body.splitlines()[0] if body else "", body)
+            for _number, body in pieces
+        ],
+        scene_lock_mode=asset_locks["scene_lock_mode"],
+    )
+    result = {"image_prompts": kept, "assets": assets_from_markdown(kept, (spec or {}).get("assets"))}
+    store_stage(folder, "asset", result)
+    finish_trace(folder, stage_output("asset", result))
+    spec = _spec_patch("asset", result, spec)
+    passed, new_report = check_stage(folder, "asset", locks, (spec or {}).get("title") or "")
+    pipeline["repair"] = "" if passed else (new_report or report)
+    if passed:
+        pipeline.pop("worker_exhausted", None)
+    return passed, new_report, pipeline, spec
+
+
 def execute(project, folder, locks, write_model, load_pack):
     """Write the current stage, or finish. Stop at the gate. Do not continue into the next stage.
 
@@ -2932,6 +3106,12 @@ def execute(project, folder, locks, write_model, load_pack):
                 spec["shots"] = []
         if worker_loop or passed or current in ("asset", "storyboard", "seam", "feed") or attempts >= REPAIR_LIMIT:
             break
+    # 共用底座（不读 mode）：资产仅因填写槽未填失败且常规返修耗尽时，做一次有界
+    # 模型槽位补全并重跑结构机检；通过则继续推进，仍不过才落原有失败路径。
+    if not passed and current == "asset" and attempts >= REPAIR_LIMIT:
+        filled = _slot_fill_completion(project, folder, locks, pipeline, write_model, report, spec)
+        if filled is not None:
+            passed, report, pipeline, spec = filled
     if passed:
         pipeline.pop("repair_round", None)
         pipeline.pop("repair_choices", None)
