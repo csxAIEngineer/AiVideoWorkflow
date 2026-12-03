@@ -529,15 +529,17 @@ def decide(project, view, locks):
         timed_out = (now_ts - started_at) > effective_wall
 
     # Idempotent repeat: same stop signature, same rule, within the watchdog ->
-    # same directive, no count increment, no re-write.
-    if same_sig and policy.get("last_rule") and not timed_out:
-        last_row = _row_by_id(rows, policy.get("last_rule"))
-        if last_row is not None:
-            directive = _build(last_row, facts, project, view, locks, folder)
-            model, _wall = _budget(last_row)
-            if model is not None:
-                directive["budget_left"] = max(0, model - int(counts.get(last_row.get("id"), 0)))
-            return directive
+    # same directive, no count increment, no re-write. A bounded ERROR is sticky:
+    # once reported for a signature it must not re-fire/re-log every poll (that
+    # inflated counts and spammed the event feed while the user reads the card).
+    last_row = _row_by_id(rows, policy.get("last_rule")) if policy.get("last_rule") else None
+    sticky_error = bool(last_row is not None and (last_row.get("do") or {}).get("error"))
+    if same_sig and last_row is not None and (not timed_out or sticky_error):
+        directive = _build(last_row, facts, project, view, locks, folder)
+        model, _wall = _budget(last_row)
+        if model is not None:
+            directive["budget_left"] = max(0, model - int(counts.get(last_row.get("id"), 0)))
+        return directive
 
     row = matched
     if row is None:

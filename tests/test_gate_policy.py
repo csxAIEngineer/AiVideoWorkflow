@@ -645,6 +645,26 @@ class WriteStallWatchdogTest(unittest.TestCase):
         self.assertNotIn(d["rule_id"], ("fast-write-stall-pause", "fast-write-stall-resume"))
 
 
+class ErrorStickyTest(unittest.TestCase):
+    """有界错误一旦对某 sig 报过，重复 decide 不再增计数/写事件（防刷屏）。"""
+
+    def test_error_repeat_is_idempotent(self):
+        view = gate_view(current="asset", phase="gate_asset", passed=False,
+                         pipeline={"repairs": 3, "current": "asset"}, options=["根据建议修改"])
+        facts = g.normalize(view, {})
+        sig = g.compute_sig(facts)
+        now = time.time()
+        project = {"id": "e1", "mode": "fast", "progress": {"pipeline": {"policy": {
+            "counts": {"fast-stage-error": 1}, "last_sig": sig, "last_rule": "fast-stage-error",
+            "started_at": now - 10000, "stage": "asset", "stage_started_at": now - 10000}}}}
+        with patch("end.db.write_project") as wp:
+            d1 = g.decide(project, view, {})
+            d2 = g.decide(project, view, {})
+        self.assertTrue(d1.get("error"))
+        self.assertEqual(d2["rule_id"], d1["rule_id"])
+        self.assertEqual(wp.call_count, 0)  # 幂等早返，不写库不写事件
+
+
 class AspectChoiceTest(unittest.TestCase):
     """The client's UI aspect (create params.aspect) must win over brief/default."""
 
