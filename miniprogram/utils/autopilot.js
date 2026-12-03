@@ -698,8 +698,8 @@ class Autopilot {
       this.stop();
       return;
     }
-    // 3. paused → 不动作（用户暂停优先），resume() 时再恢复。
-    if (status === 'paused') return;
+    // 3. paused → 不自动执行普通决策；但看门狗自动暂停(stall_paused)需低频问 decide
+    //    以便服务端 resume 重踢（用户手动暂停时 decide 返回 no-op，不会自动继续）。
     // 4. done+done 但无片：异常态，media_urls 核实；仍无 → onError。
     if (status === 'done' && phase === 'done' && !view.has_video) {
       await this._finish(gen, true);
@@ -710,7 +710,16 @@ class Autopilot {
     // 触发条件：can_reply（含 drill/lock/aspect/prompts_ready）或 gate。
     // 其余（drill_think/writing/building/rendering）→ 等待，不动作。
     const isGate = status === 'gate' && phase.indexOf('gate_') === 0;
-    if (!canReply(view) && !isGate) return;
+    if (!canReply(view) && !isGate) {
+      // writing/building/paused 无门停点：低频问服务端看门狗（stage_age_s / stall_paused），
+      // 回收 worker 耗尽/模型挂起造成的静默卡死；其余状态等待不动作。
+      const idle = status === 'writing' || status === 'building' || status === 'paused';
+      if (!idle) return;
+      const exhausted = !!(((view.progress || {}).pipeline) || {}).worker_exhausted;
+      const now = Date.now();
+      if (!exhausted && now - (this._lastWriteDecide || 0) < 15000) return;
+      this._lastWriteDecide = now;
+    }
 
     // 决策大脑在服务端：只传 id（ownership 门由服务端把）。
     this._lastAction = 'decide';

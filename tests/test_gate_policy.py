@@ -64,6 +64,7 @@ class NormalizeFactsTest(unittest.TestCase):
             "worker_exhausted", "budget_exhausted", "question_id", "options",
             "all_options_reject", "has_video", "has_error", "can_reply", "render_recovery",
             "generation_hold", "needs_human_storyboard", "has_storyboard_draft", "aspect", "brief",
+            "stage_age_s", "stall_paused",
         }
         self.assertEqual(set(facts), expected)
 
@@ -610,6 +611,38 @@ class ExplainTest(unittest.TestCase):
         self.assertEqual(code, 0)
         printed = json.loads(buf.getvalue())
         self.assertEqual(printed["hit"]["id"], "fast-stage-revise")
+
+
+class WriteStallWatchdogTest(unittest.TestCase):
+    """writing/building 无门静默卡死：看门狗 pause→resume 重踢一次，仍卡转错误卡。"""
+
+    def _project(self, pid, age, stall_pause=False):
+        now = time.time()
+        return {"id": pid, "mode": "fast", "progress": {"pipeline": {"policy": {
+            "stage": "asset", "stage_started_at": now - age, "counts": {},
+            "stall_pause": stall_pause}}}}
+
+    def _view(self, status="writing"):
+        return {"status": status, "brief": "b", "progress": {"phase": status, "percent": 30,
+                "pipeline": {"current": "asset", "action": "write", "worker_loop": True}}}
+
+    def test_stalled_write_pauses_once(self):
+        d = g.decide(self._project("w1", 300), self._view(), {})
+        self.assertEqual(d["rule_id"], "fast-write-stall-pause")
+        self.assertEqual(d["rpc"], "projects.pause")
+
+    def test_watchdog_pause_auto_resumes(self):
+        d = g.decide(self._project("w2", 300, stall_pause=True), self._view("paused"), {})
+        self.assertEqual(d["rule_id"], "fast-write-stall-resume")
+        self.assertEqual(d["rpc"], "projects.resume")
+
+    def test_user_pause_not_auto_resumed(self):
+        d = g.decide(self._project("w3", 300, stall_pause=False), self._view("paused"), {})
+        self.assertNotEqual(d["rule_id"], "fast-write-stall-resume")
+
+    def test_fresh_write_not_stalled(self):
+        d = g.decide(self._project("w4", 5), self._view(), {})
+        self.assertNotIn(d["rule_id"], ("fast-write-stall-pause", "fast-write-stall-resume"))
 
 
 class AspectChoiceTest(unittest.TestCase):

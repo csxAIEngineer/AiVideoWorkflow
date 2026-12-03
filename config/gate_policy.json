@@ -91,6 +91,45 @@
   ],
   "fast": [
     {
+      "id": "fast-write-stall-pause",
+      "when": {
+        "status": {
+          "in": [
+            "writing",
+            "building"
+          ]
+        },
+        "stage_age_s": {
+          "gt": 240
+        }
+      },
+      "do": {
+        "rpc": "projects.pause",
+        "params": {}
+      },
+      "budget": {
+        "model": 1
+      },
+      "fallback": "error",
+      "note": "快出看门狗：写稿/装配同阶段停留>240s（worker 耗尽或模型挂起，无门可停），先暂停以便重踢；一次为限"
+    },
+    {
+      "id": "fast-write-stall-resume",
+      "when": {
+        "status": "paused",
+        "stall_paused": true
+      },
+      "do": {
+        "rpc": "projects.resume",
+        "params": {}
+      },
+      "budget": {
+        "model": 1
+      },
+      "fallback": "error",
+      "note": "快出看门狗：看门狗自动暂停后立即继续，重踢写稿 worker；用户手动暂停不会被自动继续"
+    },
+    {
       "id": "fast-done",
       "when": {
         "has_video": true

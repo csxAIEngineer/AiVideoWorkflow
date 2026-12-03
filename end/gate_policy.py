@@ -217,6 +217,9 @@ def normalize(view, locks, folder=None):
         "has_storyboard_draft": has_storyboard_draft,
         "aspect": aspect,
         "brief": brief,
+        # Watchdog facts (filled with real values by decide; defaults keep normalize pure).
+        "stage_age_s": 0.0,
+        "stall_paused": False,
     }
 
 
@@ -505,6 +508,17 @@ def decide(project, view, locks):
     same_sig = policy.get("last_sig") == sig
     started_at = float(policy.get("started_at") or now_ts) if same_sig else now_ts
 
+    # Per-stage wall clock (docs §5 watchdog): a writing/building stage that never
+    # reaches a gate (hung/exhausted write worker) must still be observable so the
+    # fast table can pause+resume it instead of stalling silently.
+    cur_stage = str(facts.get("current") or facts.get("phase") or "")
+    if policy.get("stage") != cur_stage:
+        stage_started = now_ts
+    else:
+        stage_started = float(policy.get("stage_started_at") or now_ts)
+    facts["stage_age_s"] = now_ts - stage_started
+    facts["stall_paused"] = bool(policy.get("stall_pause")) and facts.get("status") == "paused"
+
     matched = match(facts, rows)
     # Watchdog (docs §5): a stop persisting past its wall timeout falls back even
     # when the signature is unchanged, so an identical stuck gate cannot loop forever.
@@ -548,6 +562,10 @@ def decide(project, view, locks):
         "last_sig": sig,
         "last_rule": last_rule,
         "started_at": started_at,
+        "stage": cur_stage,
+        "stage_started_at": stage_started,
+        # Only a watchdog-initiated pause may be auto-resumed; a user pause never.
+        "stall_pause": last_rule == "fast-write-stall-pause",
     }
     _persist(project_id, new_policy, directive, sig, project_lock, read_project, write_project)
     return directive
