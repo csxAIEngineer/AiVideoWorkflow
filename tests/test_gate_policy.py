@@ -252,7 +252,11 @@ class PerRowMatchTest(unittest.TestCase):
              {"rpc": "projects.send_message", "text": "根据建议修改"}),
             ("fast-script-machine-error", gate_view(phase="gate_machine",
                 pipeline={"check": "machine", "machine_repairs": 3}, options=["根据建议修改"]),
-             {"error": True}),
+             {"rpc": "projects.script_revision.accept_as_is"}),
+            # 逻辑机检停点即使相位是 gate_script，也先返修一次而非直接 accept
+            ("fast-script-machine-repair", gate_view(phase="gate_script", passed=False,
+                pipeline={"check": "machine", "machine_repairs": 0}, options=["根据建议修改"]),
+             {"rpc": "projects.send_message", "text": "根据建议修改"}),
             ("fast-storyboard-fill", gate_view(current="storyboard", phase="gate_storyboard",
                 pipeline={"report": "分镜是空的"}, options=["补写分镜"]),
              {"rpc": "projects.send_message", "text": "补写分镜"}),

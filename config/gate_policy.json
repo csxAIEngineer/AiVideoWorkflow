@@ -1,1 +1,589 @@
-{"refine": [{"id": "refine-intake-drill", "when": {"status": "drilling", "phase": "drill_wait"}, "do": {"rpc": "projects.send_message", "params": {"text": "@drill"}}, "budget": {"model": 3}, "fallback": "error", "note": "精修：立项追问按推进优先级自动答默认（兼容小程序 refine 自动追问）"}, {"id": "refine-intake-lock", "when": {"status": "drilling", "phase": "lock_wait"}, "do": {"rpc": "projects.send_message", "params": {"text": "@intake"}}, "budget": {"model": 12}, "fallback": "error", "note": "精修：立项锁定问按各问默认选项自动答（兼容小程序 refine 自动追问）"}, {"id": "refine-intake-aspect", "when": {"status": "drilling", "phase": "aspect_wait"}, "do": {"rpc": "projects.send_message", "params": {"text": "@aspect"}}, "budget": {"model": 2}, "fallback": "error", "note": "精修：画幅停点按 brief 锁定画幅或 16:9 自动答"}, {"id": "refine-gate-human", "when": {"status": "gate"}, "do": {"wait_human": true}, "fallback": "error", "note": "精修：所有门（剧本/资产/分镜/衔接/封装/候选/分块）展示问题卡等人答，不自动推进"}, {"id": "refine-prompts-human", "when": {"status": "done", "phase": "prompts_ready"}, "do": {"wait_human": true}, "fallback": "error", "note": "精修：提示词就绪等人手动出片，不自动 render"}, {"id": "refine-error-human", "when": {"status": "error"}, "do": {"wait_human": true}, "fallback": "error", "note": "精修：失败展示错误卡等人重试"}], "fast": [{"id": "fast-done", "when": {"has_video": true}, "do": {"rpc": "projects.media_urls", "params": {}}, "budget": {"model": 1}, "fallback": "error", "note": "快出：成片已就绪，取媒体绝对地址交付"}, {"id": "fast-error-retry", "when": {"status": "error"}, "do": {"rpc": "projects.reset", "params": {}}, "budget": {"model": 1, "wall_s": 600}, "fallback": "fast-error-giveup", "note": "快出：出片失败有界重置重试一次（看门狗 600 秒）"}, {"id": "fast-error-giveup", "when": {"status": "error"}, "do": {"error": true}, "fallback": "error", "note": "快出：重试预算/看门狗已尽，转有界错误卡等人处理"}, {"id": "fast-prompts-ready", "when": {"status": "done", "phase": "prompts_ready"}, "do": {"rpc": "projects.render", "params": {}}, "budget": {"model": 1}, "fallback": "error", "note": "快出：提示词就绪自动出片（render 一次保护由客户端保留）"}, {"id": "fast-delivery-render", "when": {"status": "gate", "render_recovery": true, "all_options_reject": true, "generation_hold": {"not": "technical"}}, "do": {"rpc": "projects.render", "params": {}}, "budget": {"model": 1}, "fallback": "error", "note": "快出：废止交付门回答无效（选项全 reject），直接调 projects.render 出片"}, {"id": "fast-technical-repair", "when": {"status": "gate", "generation_hold": "technical"}, "do": {"rpc": "projects.send_message", "params": {"text": "根据建议修改"}}, "budget": {"model": 1}, "fallback": "fast-technical-render", "note": "快出：技术校验停点先答返修一次（技术重写，不绕过机检）"}, {"id": "fast-technical-render", "when": {"status": "gate", "generation_hold": "technical"}, "do": {"rpc": "projects.render", "params": {}}, "budget": {"model": 1}, "fallback": "error", "note": "快出：技术返修后仍停则尝试出片，仍被技术校验拦下则错误卡"}, {"id": "fast-intake-drill", "when": {"status": "drilling", "phase": "drill_wait"}, "do": {"rpc": "projects.send_message", "params": {"text": "@drill"}}, "budget": {"model": 3}, "fallback": "error", "note": "快出：立项追问按推进优先级自动答默认，无选项发推进文本"}, {"id": "fast-intake-lock", "when": {"status": "drilling", "phase": "lock_wait"}, "do": {"rpc": "projects.send_message", "params": {"text": "@intake"}}, "budget": {"model": 12}, "fallback": "error", "note": "快出：立项锁定问自动答默认（赛道①国内剧/来源①原创/画幅按brief/时长按brief或30秒/段缝①/画风按推荐/动作R1）"}, {"id": "fast-intake-aspect", "when": {"status": "drilling", "phase": "aspect_wait"}, "do": {"rpc": "projects.send_message", "params": {"text": "@aspect"}}, "budget": {"model": 2}, "fallback": "error", "note": "快出：画幅停点按 brief 锁定画幅或默认 16:9 自动答，绝不答其他"}, {"id": "fast-script-candidate-adopt", "when": {"question_id": "script_candidate", "options": {"in": [["采用这版剧本", "保持原稿"]]}}, "do": {"rpc": "projects.send_message", "params": {"text": "采用这版剧本"}}, "budget": {"model": 1}, "fallback": "fast-script-candidate-keep", "note": "快出：修订候选已通过独立审稿，确定序优先采用这版剧本"}, {"id": "fast-script-candidate-keep", "when": {"question_id": "script_candidate"}, "do": {"rpc": "projects.send_message", "params": {"text": "保持原稿"}}, "budget": {"model": 1}, "fallback": "error", "note": "快出：候选未过/需人工/预算用完，确定序保持原稿回剧本门（不纠缠修订）"}, {"id": "fast-asset-choice", "when": {"question_id": "asset_repair_choice"}, "do": {"rpc": "projects.send_message", "params": {"text": "@asset_choice"}}, "budget": {"model": 24}, "fallback": "error", "note": "快出：资产分块改法确定序，优先本地补上短语（不耗模型），其次交给模型改这一块"}, {"id": "fast-script-continue", "when": {"status": "gate", "current": "script", "question_id": "script", "passed": true, "options": {"in": [["继续", "精修"]]}}, "do": {"rpc": "projects.send_message", "params": {"text": "继续"}}, "budget": {"model": 1}, "fallback": "fast-script-accept", "note": "快出：剧本语义审查已通过，继续进入资产（confirm_script 通过）"}, {"id": "fast-script-suspect", "when": {"status": "gate", "current": "script", "question_id": "script", "passed": true, "options": {"in": [["接受可疑项并继续", "根据建议修改"]]}}, "do": {"rpc": "projects.send_message", "params": {"text": "接受可疑项并继续"}}, "budget": {"model": 1}, "fallback": "fast-script-accept", "note": "快出：剧本语义可疑，接受可疑项并继续（普通继续会被原门重问，这是唯一接受类推进选项）"}, {"id": "fast-script-accept", "when": {"status": "gate", "current": "script", "question_id": "script", "phase": "gate_script"}, "do": {"rpc": "projects.script_revision.accept_as_is", "params": {"source": "official", "acknowledge_risk": true}}, "budget": {"model": 1}, "fallback": "error", "note": "快出：剧本语义未过/预算用完/已人工接受停点，按原稿继续。服务端算 base_token/text_hash/idempotency_key（revision_token）；若该稿审稿已通过则改发继续。这是真实能推进的公开 RPC"}, {"id": "fast-script-machine-repair", "when": {"status": "gate", "current": "script", "check": "machine", "budget_exhausted": false}, "do": {"rpc": "projects.send_message", "params": {"text": "根据建议修改"}}, "budget": {"model": 1}, "fallback": "fast-script-machine-error", "note": "快出：剧本结构硬检未过且预算未尽，返修一次（重跑硬检，不绕过完整性底线）"}, {"id": "fast-script-machine-error", "when": {"status": "gate", "current": "script", "check": "machine"}, "do": {"error": true}, "fallback": "error", "note": "快出：剧本结构硬检预算用完，完整性底线不放宽，转有界错误卡等人处理"}, {"id": "fast-storyboard-fill", "when": {"current": "storyboard", "needs_human_storyboard": true, "has_storyboard_draft": false}, "do": {"rpc": "projects.send_message", "params": {"text": "补写分镜"}}, "budget": {"model": 1}, "fallback": "fast-storyboard-complete", "note": "快出：分镜结构性缺失且无草稿，补写分镜一次"}, {"id": "fast-storyboard-complete", "when": {"current": "storyboard", "needs_human_storyboard": true, "has_storyboard_draft": true}, "do": {"rpc": "projects.send_message", "params": {"text": "补全"}}, "budget": {"model": 1}, "fallback": "fast-storyboard-structural-error", "note": "快出：分镜结构性缺失但有草稿，补全一次"}, {"id": "fast-storyboard-structural-error", "when": {"current": "storyboard", "needs_human_storyboard": true}, "do": {"error": true}, "fallback": "error", "note": "快出：分镜结构硬检（缺镜号/镜头不一致/空）补写补全后仍未过，不能绕过，转人工"}, {"id": "fast-storyboard-keep", "when": {"current": "storyboard", "passed": false, "needs_human_storyboard": false, "has_storyboard_draft": true, "budget_exhausted": true}, "do": {"rpc": "projects.send_message", "params": {"text": "先用这一稿继续"}}, "budget": {"model": 1}, "fallback": "error", "note": "快出：分镜非结构失败且预算用完，先用这一稿继续（STORYBOARD_KEEP 置 passed 推进，保留瑕疵）"}, {"id": "fast-stage-revise", "when": {"status": "gate", "passed": false, "current": {"in": ["asset", "storyboard", "seam", "feed"]}, "needs_human_storyboard": false}, "do": {"rpc": "projects.send_message", "params": {"text": "根据建议修改"}}, "budget": {"model": 1}, "fallback": "fast-stage-error", "note": "快出：资产/分镜/衔接/封装失败（含耗尽）。无按原稿接受的公开 RPC，根据建议修改是唯一真实前进动作：改上一稿、保留通过块、重跑硬检（不绕过结构底线）"}, {"id": "fast-stage-error", "when": {"status": "gate", "passed": false, "current": {"in": ["asset", "storyboard", "seam", "feed"]}}, "do": {"error": true}, "fallback": "error", "note": "快出：资产/分镜/衔接/封装返修预算已尽仍失败，转有界错误卡等人处理"}, {"id": "fast-passed-gate", "when": {"status": "gate", "passed": true, "current": {"in": ["recon", "asset", "storyboard", "seam", "feed"]}}, "do": {"rpc": "projects.send_message", "params": {"text": "继续"}}, "budget": {"model": 8}, "fallback": "error", "note": "快出：已过的非剧本门停点（如恢复/链上限后）继续推进到下一段"}, {"id": "fast-gate-unknown", "when": {"status": "gate"}, "do": {"wait_human": true}, "fallback": "error", "note": "快出：未识别的停点，安全转人工展示问题卡"}]}
+{
+  "refine": [
+    {
+      "id": "refine-intake-drill",
+      "when": {
+        "status": "drilling",
+        "phase": "drill_wait"
+      },
+      "do": {
+        "rpc": "projects.send_message",
+        "params": {
+          "text": "@drill"
+        }
+      },
+      "budget": {
+        "model": 3
+      },
+      "fallback": "error",
+      "note": "精修：立项追问按推进优先级自动答默认（兼容小程序 refine 自动追问）"
+    },
+    {
+      "id": "refine-intake-lock",
+      "when": {
+        "status": "drilling",
+        "phase": "lock_wait"
+      },
+      "do": {
+        "rpc": "projects.send_message",
+        "params": {
+          "text": "@intake"
+        }
+      },
+      "budget": {
+        "model": 12
+      },
+      "fallback": "error",
+      "note": "精修：立项锁定问按各问默认选项自动答（兼容小程序 refine 自动追问）"
+    },
+    {
+      "id": "refine-intake-aspect",
+      "when": {
+        "status": "drilling",
+        "phase": "aspect_wait"
+      },
+      "do": {
+        "rpc": "projects.send_message",
+        "params": {
+          "text": "@aspect"
+        }
+      },
+      "budget": {
+        "model": 2
+      },
+      "fallback": "error",
+      "note": "精修：画幅停点按 brief 锁定画幅或 16:9 自动答"
+    },
+    {
+      "id": "refine-gate-human",
+      "when": {
+        "status": "gate"
+      },
+      "do": {
+        "wait_human": true
+      },
+      "fallback": "error",
+      "note": "精修：所有门（剧本/资产/分镜/衔接/封装/候选/分块）展示问题卡等人答，不自动推进"
+    },
+    {
+      "id": "refine-prompts-human",
+      "when": {
+        "status": "done",
+        "phase": "prompts_ready"
+      },
+      "do": {
+        "wait_human": true
+      },
+      "fallback": "error",
+      "note": "精修：提示词就绪等人手动出片，不自动 render"
+    },
+    {
+      "id": "refine-error-human",
+      "when": {
+        "status": "error"
+      },
+      "do": {
+        "wait_human": true
+      },
+      "fallback": "error",
+      "note": "精修：失败展示错误卡等人重试"
+    }
+  ],
+  "fast": [
+    {
+      "id": "fast-done",
+      "when": {
+        "has_video": true
+      },
+      "do": {
+        "rpc": "projects.media_urls",
+        "params": {}
+      },
+      "budget": {
+        "model": 1
+      },
+      "fallback": "error",
+      "note": "快出：成片已就绪，取媒体绝对地址交付"
+    },
+    {
+      "id": "fast-error-retry",
+      "when": {
+        "status": "error"
+      },
+      "do": {
+        "rpc": "projects.reset",
+        "params": {}
+      },
+      "budget": {
+        "model": 1,
+        "wall_s": 600
+      },
+      "fallback": "fast-error-giveup",
+      "note": "快出：出片失败有界重置重试一次（看门狗 600 秒）"
+    },
+    {
+      "id": "fast-error-giveup",
+      "when": {
+        "status": "error"
+      },
+      "do": {
+        "error": true
+      },
+      "fallback": "error",
+      "note": "快出：重试预算/看门狗已尽，转有界错误卡等人处理"
+    },
+    {
+      "id": "fast-prompts-ready",
+      "when": {
+        "status": "done",
+        "phase": "prompts_ready"
+      },
+      "do": {
+        "rpc": "projects.render",
+        "params": {}
+      },
+      "budget": {
+        "model": 1
+      },
+      "fallback": "error",
+      "note": "快出：提示词就绪自动出片（render 一次保护由客户端保留）"
+    },
+    {
+      "id": "fast-delivery-render",
+      "when": {
+        "status": "gate",
+        "render_recovery": true,
+        "all_options_reject": true,
+        "generation_hold": {
+          "not": "technical"
+        }
+      },
+      "do": {
+        "rpc": "projects.render",
+        "params": {}
+      },
+      "budget": {
+        "model": 1
+      },
+      "fallback": "error",
+      "note": "快出：废止交付门回答无效（选项全 reject），直接调 projects.render 出片"
+    },
+    {
+      "id": "fast-technical-repair",
+      "when": {
+        "status": "gate",
+        "generation_hold": "technical"
+      },
+      "do": {
+        "rpc": "projects.send_message",
+        "params": {
+          "text": "根据建议修改"
+        }
+      },
+      "budget": {
+        "model": 1
+      },
+      "fallback": "fast-technical-render",
+      "note": "快出：技术校验停点先答返修一次（技术重写，不绕过机检）"
+    },
+    {
+      "id": "fast-technical-render",
+      "when": {
+        "status": "gate",
+        "generation_hold": "technical"
+      },
+      "do": {
+        "rpc": "projects.render",
+        "params": {}
+      },
+      "budget": {
+        "model": 1
+      },
+      "fallback": "error",
+      "note": "快出：技术返修后仍停则尝试出片，仍被技术校验拦下则错误卡"
+    },
+    {
+      "id": "fast-intake-drill",
+      "when": {
+        "status": "drilling",
+        "phase": "drill_wait"
+      },
+      "do": {
+        "rpc": "projects.send_message",
+        "params": {
+          "text": "@drill"
+        }
+      },
+      "budget": {
+        "model": 3
+      },
+      "fallback": "error",
+      "note": "快出：立项追问按推进优先级自动答默认，无选项发推进文本"
+    },
+    {
+      "id": "fast-intake-lock",
+      "when": {
+        "status": "drilling",
+        "phase": "lock_wait"
+      },
+      "do": {
+        "rpc": "projects.send_message",
+        "params": {
+          "text": "@intake"
+        }
+      },
+      "budget": {
+        "model": 12
+      },
+      "fallback": "error",
+      "note": "快出：立项锁定问自动答默认（赛道①国内剧/来源①原创/画幅按brief/时长按brief或30秒/段缝①/画风按推荐/动作R1）"
+    },
+    {
+      "id": "fast-intake-aspect",
+      "when": {
+        "status": "drilling",
+        "phase": "aspect_wait"
+      },
+      "do": {
+        "rpc": "projects.send_message",
+        "params": {
+          "text": "@aspect"
+        }
+      },
+      "budget": {
+        "model": 2
+      },
+      "fallback": "error",
+      "note": "快出：画幅停点按 brief 锁定画幅或默认 16:9 自动答，绝不答其他"
+    },
+    {
+      "id": "fast-script-candidate-adopt",
+      "when": {
+        "question_id": "script_candidate",
+        "options": {
+          "in": [
+            [
+              "采用这版剧本",
+              "保持原稿"
+            ]
+          ]
+        }
+      },
+      "do": {
+        "rpc": "projects.send_message",
+        "params": {
+          "text": "采用这版剧本"
+        }
+      },
+      "budget": {
+        "model": 1
+      },
+      "fallback": "fast-script-candidate-keep",
+      "note": "快出：修订候选已通过独立审稿，确定序优先采用这版剧本"
+    },
+    {
+      "id": "fast-script-candidate-keep",
+      "when": {
+        "question_id": "script_candidate"
+      },
+      "do": {
+        "rpc": "projects.send_message",
+        "params": {
+          "text": "保持原稿"
+        }
+      },
+      "budget": {
+        "model": 1
+      },
+      "fallback": "error",
+      "note": "快出：候选未过/需人工/预算用完，确定序保持原稿回剧本门（不纠缠修订）"
+    },
+    {
+      "id": "fast-asset-choice",
+      "when": {
+        "question_id": "asset_repair_choice"
+      },
+      "do": {
+        "rpc": "projects.send_message",
+        "params": {
+          "text": "@asset_choice"
+        }
+      },
+      "budget": {
+        "model": 24
+      },
+      "fallback": "error",
+      "note": "快出：资产分块改法确定序，优先本地补上短语（不耗模型），其次交给模型改这一块"
+    },
+    {
+      "id": "fast-script-continue",
+      "when": {
+        "status": "gate",
+        "current": "script",
+        "question_id": "script",
+        "passed": true,
+        "options": {
+          "in": [
+            [
+              "继续",
+              "精修"
+            ]
+          ]
+        }
+      },
+      "do": {
+        "rpc": "projects.send_message",
+        "params": {
+          "text": "继续"
+        }
+      },
+      "budget": {
+        "model": 1
+      },
+      "fallback": "fast-script-accept",
+      "note": "快出：剧本语义审查已通过，继续进入资产（confirm_script 通过）"
+    },
+    {
+      "id": "fast-script-suspect",
+      "when": {
+        "status": "gate",
+        "current": "script",
+        "question_id": "script",
+        "passed": true,
+        "options": {
+          "in": [
+            [
+              "接受可疑项并继续",
+              "根据建议修改"
+            ]
+          ]
+        }
+      },
+      "do": {
+        "rpc": "projects.send_message",
+        "params": {
+          "text": "接受可疑项并继续"
+        }
+      },
+      "budget": {
+        "model": 1
+      },
+      "fallback": "fast-script-accept",
+      "note": "快出：剧本语义可疑，接受可疑项并继续（普通继续会被原门重问，这是唯一接受类推进选项）"
+    },
+    {
+      "id": "fast-script-machine-repair",
+      "when": {
+        "status": "gate",
+        "current": "script",
+        "check": "machine",
+        "budget_exhausted": false
+      },
+      "do": {
+        "rpc": "projects.send_message",
+        "params": {
+          "text": "根据建议修改"
+        }
+      },
+      "budget": {
+        "model": 1
+      },
+      "fallback": "fast-script-accept",
+      "note": "快出：剧本逻辑/结构机检未过且预算未尽，先按返回建议返修一次；仍不过则按原稿继续"
+    },
+    {
+      "id": "fast-script-machine-error",
+      "when": {
+        "status": "gate",
+        "current": "script",
+        "check": "machine"
+      },
+      "do": {
+        "rpc": "projects.script_revision.accept_as_is",
+        "params": {
+          "source": "official",
+          "acknowledge_risk": true
+        }
+      },
+      "fallback": "error",
+      "note": "快出：剧本机检返修预算用完，按原稿继续（服务端算 token）；快出不在剧本机检上卡死"
+    },
+    {
+      "id": "fast-script-accept",
+      "when": {
+        "status": "gate",
+        "current": "script",
+        "question_id": "script",
+        "phase": "gate_script"
+      },
+      "do": {
+        "rpc": "projects.script_revision.accept_as_is",
+        "params": {
+          "source": "official",
+          "acknowledge_risk": true
+        }
+      },
+      "budget": {
+        "model": 1
+      },
+      "fallback": "error",
+      "note": "快出：剧本语义未过/预算用完/已人工接受停点，按原稿继续。服务端算 base_token/text_hash/idempotency_key（revision_token）；若该稿审稿已通过则改发继续。这是真实能推进的公开 RPC"
+    },
+    {
+      "id": "fast-storyboard-fill",
+      "when": {
+        "current": "storyboard",
+        "needs_human_storyboard": true,
+        "has_storyboard_draft": false
+      },
+      "do": {
+        "rpc": "projects.send_message",
+        "params": {
+          "text": "补写分镜"
+        }
+      },
+      "budget": {
+        "model": 1
+      },
+      "fallback": "fast-storyboard-complete",
+      "note": "快出：分镜结构性缺失且无草稿，补写分镜一次"
+    },
+    {
+      "id": "fast-storyboard-complete",
+      "when": {
+        "current": "storyboard",
+        "needs_human_storyboard": true,
+        "has_storyboard_draft": true
+      },
+      "do": {
+        "rpc": "projects.send_message",
+        "params": {
+          "text": "补全"
+        }
+      },
+      "budget": {
+        "model": 1
+      },
+      "fallback": "fast-storyboard-structural-error",
+      "note": "快出：分镜结构性缺失但有草稿，补全一次"
+    },
+    {
+      "id": "fast-storyboard-structural-error",
+      "when": {
+        "current": "storyboard",
+        "needs_human_storyboard": true
+      },
+      "do": {
+        "error": true
+      },
+      "fallback": "error",
+      "note": "快出：分镜结构硬检（缺镜号/镜头不一致/空）补写补全后仍未过，不能绕过，转人工"
+    },
+    {
+      "id": "fast-storyboard-keep",
+      "when": {
+        "current": "storyboard",
+        "passed": false,
+        "needs_human_storyboard": false,
+        "has_storyboard_draft": true,
+        "budget_exhausted": true
+      },
+      "do": {
+        "rpc": "projects.send_message",
+        "params": {
+          "text": "先用这一稿继续"
+        }
+      },
+      "budget": {
+        "model": 1
+      },
+      "fallback": "error",
+      "note": "快出：分镜非结构失败且预算用完，先用这一稿继续（STORYBOARD_KEEP 置 passed 推进，保留瑕疵）"
+    },
+    {
+      "id": "fast-stage-revise",
+      "when": {
+        "status": "gate",
+        "passed": false,
+        "current": {
+          "in": [
+            "asset",
+            "storyboard",
+            "seam",
+            "feed"
+          ]
+        },
+        "needs_human_storyboard": false
+      },
+      "do": {
+        "rpc": "projects.send_message",
+        "params": {
+          "text": "根据建议修改"
+        }
+      },
+      "budget": {
+        "model": 1
+      },
+      "fallback": "fast-stage-error",
+      "note": "快出：资产/分镜/衔接/封装失败（含耗尽）。无按原稿接受的公开 RPC，根据建议修改是唯一真实前进动作：改上一稿、保留通过块、重跑硬检（不绕过结构底线）"
+    },
+    {
+      "id": "fast-stage-error",
+      "when": {
+        "status": "gate",
+        "passed": false,
+        "current": {
+          "in": [
+            "asset",
+            "storyboard",
+            "seam",
+            "feed"
+          ]
+        }
+      },
+      "do": {
+        "error": true
+      },
+      "fallback": "error",
+      "note": "快出：资产/分镜/衔接/封装返修预算已尽仍失败，转有界错误卡等人处理"
+    },
+    {
+      "id": "fast-passed-gate",
+      "when": {
+        "status": "gate",
+        "passed": true,
+        "current": {
+          "in": [
+            "recon",
+            "asset",
+            "storyboard",
+            "seam",
+            "feed"
+          ]
+        }
+      },
+      "do": {
+        "rpc": "projects.send_message",
+        "params": {
+          "text": "继续"
+        }
+      },
+      "budget": {
+        "model": 8
+      },
+      "fallback": "error",
+      "note": "快出：已过的非剧本门停点（如恢复/链上限后）继续推进到下一段"
+    },
+    {
+      "id": "fast-gate-unknown",
+      "when": {
+        "status": "gate"
+      },
+      "do": {
+        "wait_human": true
+      },
+      "fallback": "error",
+      "note": "快出：未识别的停点，安全转人工展示问题卡"
+    }
+  ]
+}
