@@ -59,11 +59,14 @@
 
   <!-- 自动决策日志 -->
   <view class="card answers-card" wx:if="{{answers.length}}">
-    <view class="card-title">决策记录</view>
+    <view class="answers-head">
+      <text class="card-title">决策记录</text>
+      <text class="answers-count">{{answersCount}} 步 · 按规则自动作答</text>
+    </view>
     <view class="chips">
       <view class="chip" wx:for="{{answers}}" wx:key="k">
-        <view class="chip-label">{{item.label}}</view>
-        <view class="chip-note" wx:if="{{item.note}}" style="color:#6B7280;font-size:20rpx;white-space:normal;margin-top:2rpx;">{{item.note}}</view>
+        <text class="chip-tick">✓</text>
+        <text class="chip-text">{{item.label}}</text>
       </view>
     </view>
   </view>

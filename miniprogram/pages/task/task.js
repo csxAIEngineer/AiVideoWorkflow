@@ -211,17 +211,11 @@ Page({
       return { id: 'evt-' + i, time: format.timeAgo(e.at), message: e.message || '' };
     });
 
-    var prefix = state.auto ? '已自动选择：' : '已选择：';
-    var answers = (state.answers || []).slice(-8).map(function (a, i) {
+    // 决策胶囊只展示「选了什么」，紧凑单行；规则说明(note)在实时动态里可查，不逐条重复。
+    var all = state.answers || [];
+    var answers = all.slice(-8).map(function (a, i) {
       a = a || {};
-      // 决策日志 chips：label 是执行内容，note 是服务端 policy.decide 给的中文规则说明。
-      return {
-        k: 'a' + i,
-        label: prefix + (a.choice || ''),
-        note: a.note || '',
-        ruleId: a.rule_id || '',
-        time: format.timeAgo(a.at)
-      };
+      return { k: 'a' + i, label: a.choice || '' };
     });
 
     var status = state.status || '';
@@ -250,6 +244,7 @@ Page({
       steps: steps,
       events: events,
       answers: answers,
+      answersCount: all.length,
       scrollTarget: events.length ? 'evt-' + (events.length - 1) : '',
       taskSummary: summarizeTasks(state.tasks),
       pendingQuestion: state.pendingQuestion || null,

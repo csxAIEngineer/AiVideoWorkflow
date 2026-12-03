@@ -245,17 +245,38 @@ page {
 }
 .step.active .step-label { color: #1F2430; font-weight: 700; }
 
-/* 决策胶囊 */
-.chips { display: flex; flex-wrap: wrap; }
+/* 决策胶囊：紧凑单行，只展示选了什么 */
+.answers-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.answers-count {
+  font-size: 22rpx;
+  color: #9AA1B1;
+}
+
+.chips { display: flex; flex-wrap: wrap; gap: 12rpx; margin-top: 16rpx; }
 
 .chip {
-  font-size: 22rpx;
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  font-size: 24rpx;
   color: #3D5AFE;
   background: rgba(61, 90, 254, 0.08);
   border-radius: 999rpx;
-  padding: 8rpx 20rpx;
-  margin: 0 12rpx 12rpx 0;
-  max-width: 100%;
+  padding: 8rpx 22rpx;
+}
+
+.chip-tick {
+  margin-right: 8rpx;
+  font-size: 22rpx;
+  color: #00A870;
+}
+
+.chip-text {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
