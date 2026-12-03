@@ -217,6 +217,9 @@ def normalize(view, locks, folder=None):
         "has_storyboard_draft": has_storyboard_draft,
         "aspect": aspect,
         "brief": brief,
+        # Semantic block owned upstream: accepting such a script as-is leaves
+        # downstream asset slots unfilled (unrecoverable by asset-side repair).
+        "semantic_blocked": str(pipeline.get("semantic_status") or "") == "blocked",
         # Watchdog facts (filled with real values by decide; defaults keep normalize pure).
         "stage_age_s": 0.0,
         "stall_paused": False,

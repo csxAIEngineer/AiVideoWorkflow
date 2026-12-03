@@ -411,6 +411,27 @@
       "note": "快出：剧本语义可疑，接受可疑项并继续（普通继续会被原门重问，这是唯一接受类推进选项）"
     },
     {
+      "id": "fast-script-blocked-repair",
+      "when": {
+        "status": "gate",
+        "current": "script",
+        "question_id": "script",
+        "semantic_blocked": true,
+        "budget_exhausted": false
+      },
+      "do": {
+        "rpc": "projects.send_message",
+        "params": {
+          "text": "根据建议修改"
+        }
+      },
+      "budget": {
+        "model": 1
+      },
+      "fallback": "fast-script-accept",
+      "note": "快出：剧本语义 blocked 先按建议返修一次再接受，补全信息避免下游资产填写槽填不满（提高一次跑通率）"
+    },
+    {
       "id": "fast-script-accept",
       "when": {
         "status": "gate",

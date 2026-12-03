@@ -50,6 +50,7 @@ status, phase, current(pipeline.current), passed, check, repairs, auto_retries,
 worker_exhausted, budget_exhausted, question_id, options(list), all_options_reject,
 has_video, has_error, can_reply, render_recovery(bool), generation_hold,
 needs_human_storyboard, has_storyboard_draft, aspect, brief,
+semantic_blocked（语义审稿 blocked；快出先返修一次再接受，避免下游资产填不满）,
 stage_age_s（同阶段停留秒数，decide 维护 stage/stage_started_at）,
 stall_paused（是否看门狗自动暂停；用户手动暂停为 false，不会被自动 resume）。
 

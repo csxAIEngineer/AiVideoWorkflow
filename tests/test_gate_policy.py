@@ -64,7 +64,7 @@ class NormalizeFactsTest(unittest.TestCase):
             "worker_exhausted", "budget_exhausted", "question_id", "options",
             "all_options_reject", "has_video", "has_error", "can_reply", "render_recovery",
             "generation_hold", "needs_human_storyboard", "has_storyboard_draft", "aspect", "brief",
-            "stage_age_s", "stall_paused",
+            "stage_age_s", "stall_paused", "semantic_blocked",
         }
         self.assertEqual(set(facts), expected)
 
@@ -246,6 +246,9 @@ class PerRowMatchTest(unittest.TestCase):
              {"rpc": "projects.send_message", "text": "继续"}),
             ("fast-script-suspect", gate_view(passed=True, options=["接受可疑项并继续", "根据建议修改"]),
              {"rpc": "projects.send_message", "text": "接受可疑项并继续"}),
+            ("fast-script-blocked-repair", gate_view(passed=False,
+                pipeline={"semantic_status": "blocked", "current": "script"}, options=["根据建议修改"]),
+             {"rpc": "projects.send_message", "text": "根据建议修改"}),
             ("fast-script-accept", gate_view(passed=False, options=["根据建议修改"]),
              {"rpc": "projects.script_revision.accept_as_is"}),
             ("fast-script-machine-repair", gate_view(phase="gate_machine",
