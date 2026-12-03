@@ -235,19 +235,28 @@ class AssetSlotFillTest(unittest.TestCase):
         self.assertFalse(outcome["progress"]["pipeline"]["passed"])
         self.assertNotIn("slot_fills", outcome["progress"]["pipeline"])
 
-    def test_fallback_does_not_fire_before_regular_repairs_are_exhausted(self):
-        folder = _folder(SCRIPT, DRAFT_UNFILLED)
+    def test_completion_does_not_fire_while_regular_repair_can_progress(self):
+        # 原场景（repairs=1 + 仅填写槽报告）是无可执行 unit 的空转轮：按 no-op
+        # 分账修复，现在立即直路由有界补全（见 tests/test_noop_repair_accounting.py）。
+        # 本用例保留原不变量：常规返修仍可执行（缺锁定图3，有 append unit）且预算
+        # 未尽时，走真实返修，不触发槽位补全兜底。
+        assets = "\n\n".join((_role_block(1, "女主"), _role_block(2, "小怪兽", unfilled=True))) + "\n"
+        folder = _folder(SCRIPT_THREE, patch_asset_phrases(assets, classify=_roles))
         calls = []
         outcome = execute(
-            _project(_exhausted_pipeline(repairs=1)),
+            _project(_exhausted_pipeline(report="锁定图号缺失：图3；" + SLOT_REPORT, repairs=1)),
             folder,
             _locks(),
-            self._writer(calls, {"image_prompts": DRAFT_FILLED}),
+            self._writer(calls, {"image_prompts": _role_block(3, "旧角色", unfilled=True)}),
             lambda *a, **k: "pack",
         )
-        self.assertEqual(calls, [], "regular repair budget still has room; no completion yet")
-        self.assertFalse(outcome["progress"]["pipeline"]["passed"])
-        self.assertNotIn("slot_fills", outcome["progress"]["pipeline"])
+        self.assertEqual(len(calls), 1, "regular repair runs while its budget has room")
+        self.assertIn("建议修补", calls[0])
+        pipeline = outcome["progress"]["pipeline"]
+        self.assertFalse(pipeline["passed"])
+        self.assertNotIn("slot_fills", pipeline)
+        self.assertEqual(pipeline["repairs"], 2, "a real repair round still counts")
+        self.assertNotIn("noop_skips", pipeline)
 
     def test_fast_and_refine_behave_identically_and_never_read_mode(self):
         results = {}

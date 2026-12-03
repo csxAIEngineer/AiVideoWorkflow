@@ -732,7 +732,12 @@ class HumanReleaseWorkerTest(unittest.TestCase):
         self.assertEqual(saved["progress"]["phase"], "gate_asset")
         self.assertEqual(pipeline["current"], "asset")
         self.assertFalse(pipeline.get("passed"))
-        self.assertEqual(pipeline.get("repairs"), REPAIR_LIMIT)
+        # no-op 分账：首写是真实轮（repairs=1），空转轮记 noop_skips 不烧预算，
+        # noop_stop 有界停门；仍停在资产门修复预算内（旧口径把空转算成 3）。
+        self.assertEqual(pipeline.get("repairs"), 1)
+        self.assertLessEqual(pipeline.get("repairs"), REPAIR_LIMIT)
+        self.assertEqual(pipeline.get("noop_skips"), {"asset": 1})
+        self.assertTrue(pipeline.get("noop_stop"))
         self.assertEqual(len(self.calls), 1)
         self.assertIn("任务：资产锁定", self.calls[0])
         self.assertTrue(all("任务：分镜" not in call and "任务：提示词封装" not in call for call in self.calls))

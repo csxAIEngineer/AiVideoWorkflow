@@ -69,6 +69,7 @@ from end.stage_gates import (
     _GATE_LABEL,
     _PERCENT,
     _gate_copy,
+    _repair_ledger_tail,
     gate_result,
     auto_gate_action,
     _spec_patch,
@@ -427,13 +428,24 @@ def _repair_with_graph(
     if stage == "asset" and chosen:
         asset, indexes, units = apply_repair_choices(asset, units, chosen)
         if not units:
-            return {"image_prompts": asset, "_figure_repair": True, "_figure_indexes": indexes}
+            saved = {"image_prompts": asset, "_figure_repair": True, "_figure_indexes": indexes}
+            if not indexes:
+                # No model call and no mechanical change: a no-op repair round.
+                saved["_noop_repair"] = True
+            return saved
     elif stage == "asset" and units:
         asset, indexes, units = prepare_asset_repair(asset, units, mode=mode, skeleton=skeleton)
         if not units:
-            return {"image_prompts": asset, "_figure_repair": True, "_figure_indexes": indexes}
+            saved = {"image_prompts": asset, "_figure_repair": True, "_figure_indexes": indexes}
+            if not indexes:
+                saved["_noop_repair"] = True
+            return saved
     if not units:
-        return _saved_stage(stage, asset, previs, storyboard, feed)
+        # No executable repair unit: the draft goes back untouched and the model
+        # is never called. Mark it so execute() does not burn the repair budget.
+        saved = _saved_stage(stage, asset, previs, storyboard, feed)
+        saved["_noop_repair"] = True
+        return saved
     brief = repair_brief(stage, units)
     prompts = begin_trace(folder, stage, repair=True, brief="建议修补 %s 项" % len(units))
     result = _write_model(
@@ -1339,10 +1351,17 @@ _ENGINE = {
 }
 REPAIR_LIMIT = 3
 # 完整性/自愈共用底座（fast 与 refine 一致，不读 project.mode）：资产结构机检
-# 仅因填写槽未填失败、且常规返修（REPAIR_LIMIT）已耗尽时，允许一次有界的模型
-# 槽位补全，再重跑结构机检。计数存 pipeline["slot_fills"][stage]，每项目每阶段
-# 至多 SLOT_FILL_LIMIT 次；补全后仍须过检，不得删除已通过块（history_keep 契约）。
+# 仅因填写槽未填失败时，允许一次有界的模型槽位补全，再重跑结构机检。触发点：
+# 常规返修（REPAIR_LIMIT）耗尽、首检即仅填写槽、或返修空转（无可执行 unit）。
+# 计数存 pipeline["slot_fills"][stage]，每项目每阶段至多 SLOT_FILL_LIMIT 次；
+# 补全后仍须过检，不得删除已通过块（history_keep 契约）。
 SLOT_FILL_LIMIT = 1
+# 返修分账（additive 键，fast/refine 共用）：pipeline["repairs"] 只计真实返修轮
+# （含首写，沿用旧口径）；rule_repairs=规则层改动，model_repairs=计入预算的模型
+# 轮次，noop_skips[stage]=无可执行 unit 的空转轮（不烧 repairs），slot_fills[stage]
+# =槽位补全。
+# 空转轮立即路由失败类兜底；兜底不可用/已耗尽/仍失败时置 pipeline["noop_stop"]，
+# auto_gate_action 据此有界停门，不再无限重写。
 _SLOT_FILL_MARKS = ("填写槽", "【填写】")
 _DRAFT_FILE = {
     "recon": "对标情报卡.md",
@@ -2960,6 +2979,9 @@ def execute(project, folder, locks, write_model, load_pack):
                     status["report"] = report
                 return _keep_previous_draft(current, status, folder)
             return _unfinished_write(current, pipeline, error)
+        # no-op 返修判定：修复图没有可执行 unit、未调模型、原稿返回（_noop_repair）。
+        # 后面的机械补丁若仍改动了草稿，会在存稿前撤销该标记（算真实返修轮）。
+        noop_repair = bool(isinstance(result, dict) and result.pop("_noop_repair", False))
         if current == "asset":
             figure_repair = False
             figure_indexes = []
@@ -3067,6 +3089,16 @@ def execute(project, folder, locks, write_model, load_pack):
             preview = dict(spec)
             preview["feed"] = patched_feed
             result["feed"] = apply_feed_binding(preview).get("feed") or patched_feed
+        if noop_repair and current in ("asset", "storyboard", "feed"):
+            # 机械补丁（keep/patch/binding）若真的改动了草稿，这一轮就有真实修改，
+            # 不再按空转计，仍走原有返修计数。
+            internal = Path(folder) / "_内部_"
+            field = {"asset": "image_prompts", "storyboard": "storyboard", "feed": "feed"}[current]
+            changed = str((result or {}).get(field) or "").strip() != _read(internal / _DRAFT_FILE[current]).strip()
+            if current == "storyboard" and "previs" in (result or {}):
+                changed = changed or str(result.get("previs") or "").strip() != _read(internal / "previs.md").strip()
+            if changed:
+                noop_repair = False
         store_stage(folder, current, result)
         finish_trace(folder, stage_output(current, result))
         spec = _spec_patch(current, result, spec)
@@ -3076,13 +3108,24 @@ def execute(project, folder, locks, write_model, load_pack):
         checked = True
         if passed:
             pipeline.pop("worker_exhausted", None)
+        first_check = attempts == 0
         if healed_feed:
             pipeline["rule_repairs"] = int(pipeline.get("rule_repairs") or 0) + 1
+        elif noop_repair and not passed:
+            # no-op：没有可执行 unit、草稿未变。不 increments attempts/repairs，
+            # 只记分账 noop_skips[stage]（与 slot_fills 同形，按阶段分账）；
+            # 下面立即路由失败类兜底，不再空转烧预算。
+            skips = pipeline.get("noop_skips")
+            skips = dict(skips) if isinstance(skips, dict) else {}
+            skips[current] = int(skips.get(current) or 0) + 1
+            pipeline["noop_skips"] = skips
         else:
             attempts += 1
             if worker_attempts:
                 attempts = worker_attempts
             pipeline["repairs"] = attempts
+            pipeline["model_repairs"] = int(pipeline.get("model_repairs") or 0) + 1
+            pipeline.pop("noop_stop", None)
         pipeline["repair"] = "" if passed else (report or "")
         if current == "script" and not passed and not pipeline["repair"]:
             pipeline["repair"] = "机检没过"
@@ -3104,10 +3147,33 @@ def execute(project, folder, locks, write_model, load_pack):
                 pipeline["machine_repairs"] = 0
             if str(report or "").strip() == "分镜是空的" and shots_are_placeholder(spec.get("shots")):
                 spec["shots"] = []
+        if noop_repair and not passed:
+            # P0：空转轮立即路由该失败类兜底（asset 仅填写槽→有界槽位补全，
+            # SLOT_FILL_LIMIT 约束不变）。兜底不可用/已耗尽/仍失败→置 noop_stop，
+            # 落原 gate 失败路径，auto_gate_action 有界停门，不再无限重写。
+            if current == "asset":
+                filled = _slot_fill_completion(project, folder, locks, pipeline, write_model, report, spec)
+                if filled is not None:
+                    passed, report, pipeline, spec = filled
+            if not passed:
+                pipeline["noop_stop"] = True
+            break
+        if (
+            current == "asset"
+            and not passed
+            and first_check
+            and _slot_fill_only_failure(folder, locks, report)[0]
+        ):
+            # P1：首检即「仅填写槽未填」→跳过常规空转返修，直接进有界槽位补全；
+            # 补全过→推进，仍不过→落原失败路径（后续重写轮由上面 no-op 分支有界收口）。
+            filled = _slot_fill_completion(project, folder, locks, pipeline, write_model, report, spec)
+            if filled is not None:
+                passed, report, pipeline, spec = filled
         if worker_loop or passed or current in ("asset", "storyboard", "seam", "feed") or attempts >= REPAIR_LIMIT:
             break
     # 共用底座（不读 mode）：资产仅因填写槽未填失败且常规返修耗尽时，做一次有界
     # 模型槽位补全并重跑结构机检；通过则继续推进，仍不过才落原有失败路径。
+    # （首检直路由与 no-op 直路由在循环内处理，同样受 SLOT_FILL_LIMIT 约束。）
     if not passed and current == "asset" and attempts >= REPAIR_LIMIT:
         filled = _slot_fill_completion(project, folder, locks, pipeline, write_model, report, spec)
         if filled is not None:
@@ -3197,6 +3263,7 @@ def accept_pipeline(pipeline, locks, folder=None, brief=""):
     nxt = next_pending(stages, accepted)
     pipeline["repairs"] = 0
     pipeline["auto_retries"] = 0
+    pipeline.pop("noop_stop", None)
     pipeline["repair"] = ""
     pipeline["report"] = ""
     pipeline["retry_write"] = False

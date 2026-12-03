@@ -68,7 +68,25 @@ _GATE_LABEL = {
 _PERCENT = {"recon": 18, "script": 30, "asset": 46, "storyboard": 62, "feed": 69, "seam": 76, "qc": 88}
 
 
-def _gate_copy(stage, passed, report, tries=0, has_draft=False):
+def _repair_ledger_tail(accounting):
+    """分账文案：空转轮与槽位补全不算「自动改了」，单独如实列出。
+
+    accounting: {"noop_skips": 空转轮数, "slot_fills": 槽位补全次数}。全 0 返回空串，
+    旧调用（不传 accounting）文案不变。
+    """
+    noop = int((accounting or {}).get("noop_skips") or 0)
+    fills = int((accounting or {}).get("slot_fills") or 0)
+    parts = []
+    if noop:
+        parts.append("%d 轮无可改项（未改稿，不计入返修）" % noop)
+    if fills:
+        parts.append("%d 次槽位补全" % fills)
+    if not parts:
+        return ""
+    return "（另：%s）" % "、".join(parts)
+
+
+def _gate_copy(stage, passed, report, tries=0, has_draft=False, accounting=None):
     from end import stage_runner
     if passed and stage == "script":
         return (
@@ -101,6 +119,7 @@ def _gate_copy(stage, passed, report, tries=0, has_draft=False):
         else:
             reply = "分镜还缺字段，没有自动改写。"
             options = [stage_runner.STORYBOARD_COMPLETE]
+        reply += _repair_ledger_tail(accounting)
         if tail:
             reply = reply + "\n" + tail
         return reply, options
@@ -110,7 +129,9 @@ def _gate_copy(stage, passed, report, tries=0, has_draft=False):
         else:
             reply = "机检没过。根据建议修改会按下面这些项改。"
         if tries:
+            # tries 只含真实返修轮（pipeline["repairs"] 不再计 no-op 空转）。
             reply = "已自动改了%d次，还是没过。%s" % (tries, reply)
+        reply += _repair_ledger_tail(accounting)
         if tail:
             reply = reply + "\n" + tail
         options = [stage_runner.ASSET_REVISE]
@@ -125,14 +146,27 @@ def _gate_copy(stage, passed, report, tries=0, has_draft=False):
         reply = "机检没过。已按检查结果自动改了%d次，还剩这些。根据建议修改会按这些项改上一稿，%s。" % (tries, keep)
     else:
         reply = "机检没过。下面是还要改的地方。根据建议修改会按这些项改上一稿，%s。" % keep
+    reply += _repair_ledger_tail(accounting)
     if tail:
         reply = reply + "\n" + tail
     return reply, [stage_runner.ASSET_REVISE]
 
 
 def gate_result(stage, passed, report, pipeline, has_draft=False):
+    # tries 只认真实返修计数（no-op 空转记在 noop_skips，不进 repairs）。
     tries = int((pipeline or {}).get("repairs") or 0)
-    reply, options = _gate_copy(stage, passed, report, tries, has_draft=has_draft)
+    fills = (pipeline or {}).get("slot_fills")
+    if isinstance(fills, dict):
+        fills = sum(int(value or 0) for value in fills.values())
+    skips = (pipeline or {}).get("noop_skips")
+    if isinstance(skips, dict):
+        # 按阶段分账：门文案只列本阶段的空转轮，不把上一阶段的账算进来。
+        skips = int(skips.get(stage) or 0)
+    accounting = {
+        "noop_skips": int(skips or 0),
+        "slot_fills": int(fills or 0),
+    }
+    reply, options = _gate_copy(stage, passed, report, tries, has_draft=has_draft, accounting=accounting)
     phase = _GATE_PHASE.get(stage, "gate_fail")
     label = _GATE_LABEL.get(stage, "停在门上")
     if not passed and str((pipeline or {}).get("check") or "") == "machine":
@@ -203,10 +237,15 @@ def auto_gate_action(outcome):
             return "stop"
         return "retry_write"
     if not passed:
+        # 空转轮已路由失败类兜底且仍失败（或兜底不可用/已耗尽）：有界停门，
+        # 落原 gate 失败路径等人处理。no-op 本身不增 repairs，不会提前烧尽预算。
+        if pipeline.get("noop_stop"):
+            return "stop"
         if str(pipeline.get("check") or "") == "machine":
             if int(pipeline.get("machine_repairs") or 0) >= stage_runner.REPAIR_LIMIT:
                 return "stop"
             return "rewrite"
+        # REPAIR_LIMIT 只认真实返修计数（repairs 已排除 no-op 空转轮）。
         if repairs >= stage_runner.REPAIR_LIMIT:
             return "stop"
         return "rewrite"
