@@ -130,6 +130,36 @@
       "note": "快出看门狗：看门狗自动暂停后立即继续，重踢写稿 worker；用户手动暂停不会被自动继续"
     },
     {
+      "id": "fast-render-failed-retry",
+      "when": {
+        "status": "paused",
+        "render_failed": true,
+        "has_video": false
+      },
+      "do": {
+        "rpc": "projects.reset",
+        "params": {}
+      },
+      "budget": {
+        "model": 2
+      },
+      "fallback": "fast-render-failed-error",
+      "note": "快出：单步生图/出镜上游瞬时失败→重置当前失败步重试（有界，最多2次），已完成步骤不重复计费；只认 run_state.paused_by=failure，用户手动暂停(paused_by=user)绝不走到这里"
+    },
+    {
+      "id": "fast-render-failed-error",
+      "when": {
+        "status": "paused",
+        "render_failed": true,
+        "has_video": false
+      },
+      "do": {
+        "error": true
+      },
+      "fallback": "error",
+      "note": "快出：同一渲染步连续失败超预算，转有界错误卡（可手动重试/转精修），不再自动重试避免重复计费"
+    },
+    {
       "id": "fast-done",
       "when": {
         "has_video": true
@@ -660,6 +690,26 @@
       },
       "fallback": "error",
       "note": "快出：未识别的停点，安全转人工展示问题卡"
+    },
+    {
+      "id": "fast-unmatched-human",
+      "when": {
+        "status": {
+          "not": {
+            "in": [
+              "drilling",
+              "writing",
+              "building",
+              "rendering"
+            ]
+          }
+        }
+      },
+      "do": {
+        "wait_human": true
+      },
+      "fallback": "error",
+      "note": "快出兜底：真·未知停点（不在推进中的 drilling/writing/building/rendering，也没有任何专门行命中，例如用户手动暂停、done 却没有成片）交人工展示，绝不静默停住；推进中的静默卡死由上面的看门狗行有界处理"
     }
   ]
 }

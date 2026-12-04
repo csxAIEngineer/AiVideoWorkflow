@@ -45,6 +45,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 TABLE_PATH = ROOT / "config" / "gate_policy.json"
 MODE_NAME = "mode.json"
+# The render loop's own state file (end/render_loop.py write_locked/save_run_state).
+# It is the only place that records WHO paused a rendering run.
+RUN_STATE_NAME = "run_state.json"
 
 # Project-level watchdog cap (docs §5): every stop is bounded even when a row
 # omits budget.wall_s. Effective timeout = min(row.wall_s or inf, PROJECT_WALL_S).
@@ -142,12 +145,70 @@ def _all_options_reject(view, options):
     return True
 
 
+def _read_run_state(folder):
+    """Read `<folder>/run_state.json` for facts. Never raises, never mutates.
+
+    end/render_loop.load_run_state() quarantines a corrupt file (it renames it
+    aside, to preserve in-flight paid task ids). A policy read must stay pure,
+    so anything unreadable/missing/broken degrades to an empty state here; the
+    render loop itself keeps the quarantine behaviour.
+    """
+    if folder is None:
+        return {}
+    try:
+        path = Path(folder) / RUN_STATE_NAME
+        if not path.is_file():
+            return {}
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def render_failed(view, folder):
+    """Public helper for the tick view: True only when the render loop paused on a
+    step failure (run_state.paused_by == "failure"). Never true for a user pause."""
+    return bool(_render_facts(view or {}, folder)[0])
+
+
+def _render_facts(view, folder):
+    """(render_failed, render_step, render_epoch) — docs §4, case 5695a4053fc5.
+
+    A render pause and a user pause look identical from the project view:
+    status/phase are both `paused`. Only the render loop knows who paused it, and
+    it writes that into run_state.json `paused_by` (end/render_loop.py:
+    "" | "user" (mark_user_pause) | "failure" (pause_for_failure)).
+
+    - render_failed is True **only** for `status == "paused"` + `paused_by ==
+      "failure"`. A user pause ("user"), a watchdog pause, a resumed/rebuilt run
+      (paused_by "") and a missing/corrupt file are all False, so the fast table
+      never auto-resets or auto-resumes something the user stopped.
+    - render_step is the failing step id (run_state `current_step`).
+    - render_epoch is that step's reset epoch (bumped by reset_current_step).
+      It is what makes two failures of the same step two different signatures,
+      so `budget.model` really bounds the retries instead of looping idempotently.
+    """
+    state = _read_run_state(folder)
+    step = str(state.get("current_step") or "")
+    paused = str((view or {}).get("status") or "")
+    render_failed = paused == "paused" and str(state.get("paused_by") or "") == "failure"
+    epoch = ""
+    steps = state.get("steps")
+    if isinstance(steps, dict):
+        row = steps.get(step)
+        if isinstance(row, dict) and row.get("epoch") is not None:
+            epoch = str(row.get("epoch"))
+    return render_failed, step, epoch
+
+
 def normalize(view, locks, folder=None):
     """Produce the fact dict. Fact names are strictly those in docs §4.
 
     Complex judgments are precomputed here into booleans so the table only
     references fact names. `folder` (optional) lets us read the storyboard
-    draft on disk; without it we fall back to the view text / KEEP option.
+    draft and the render loop's run_state.json on disk; without them we fall
+    back to the view text / KEEP option and to the safe defaults
+    (render_failed=False, render_step="").
     """
     from end.stage_runner import REPAIR_LIMIT, STORYBOARD_KEEP
 
@@ -195,6 +256,7 @@ def normalize(view, locks, folder=None):
     aspect = str(locks.get("aspect") or "") or locked_aspect(brief)
 
     status = str(view.get("status") or "")
+    render_failed, render_step, render_epoch = _render_facts(view, folder)
     return {
         "status": status,
         "phase": str(progress.get("phase") or ""),
@@ -212,6 +274,11 @@ def normalize(view, locks, folder=None):
         "has_error": status == "error" or bool(view.get("error")),
         "can_reply": _can_reply(view),
         "render_recovery": (view.get("render_recovery") == "projects.render"),
+        # 案例6：单步生图/出镜上游瞬时失败 → 渲染循环 pause_for_failure 写
+        # run_state.json paused_by='failure'。project 视图本身分不清是谁暂停的。
+        "render_failed": render_failed,
+        "render_step": render_step,
+        "render_epoch": render_epoch,
         "generation_hold": str(view.get("generation_hold") or ""),
         "needs_human_storyboard": needs_human_storyboard,
         "has_storyboard_draft": has_storyboard_draft,
@@ -280,6 +347,12 @@ def compute_sig(facts):
         str(facts.get("question_id") or ""),
         ",".join(facts.get("options") or []),
     ])
+    if facts.get("render_failed"):
+        # 案例6 的关键边界：projects.reset 会把失败步的 epoch +1，于是「同一步再
+        # 次失败」是一个**新停点**而不是同 sig 的幂等重复。没有这两段，同 sig 的
+        # 幂等早返会绕过 budget.model，让自动重置（= 重复付费）无限循环。
+        payload += "|render:" + str(facts.get("render_step") or "")
+        payload += "|epoch:" + str(facts.get("render_epoch") or "")
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
@@ -546,7 +619,12 @@ def decide(project, view, locks):
 
     row = matched
     if row is None:
-        directive = _directive("", "没有命中的策略行，等待状态变化", wait_human=False)
+        # 绝不静默停住（docs §7 完整性底线）：表末行 fast-unmatched-human 已覆盖所有
+        # 「不在推进中」的停点，走到这里说明连 status 取值都不认识。同样返回
+        # wait_human（交人工、可见），不发任何自动动作、不写事件流（无 rule_id）。
+        directive = _directive(
+            "", "没有命中的策略行：不自动动作，交人工并等待状态变化", wait_human=True
+        )
         last_rule = ""
     else:
         model, wall = _budget(row)
@@ -624,6 +702,9 @@ def _main(argv=None):
     parser.add_argument("--explain", metavar="VIEW_JSON", help="录制的 gate view（JSON 字符串或文件路径）")
     parser.add_argument("--mode", default="fast", choices=MODES)
     parser.add_argument("--locks", default=None, help="locks JSON（字符串或文件路径）")
+    parser.add_argument("--folder", default=None,
+                        help="项目目录（读 run_state.json 出 render_failed/render_step 事实，"
+                             "用于人工复核案例 5695a4053fc5 这类渲染暂停停点）")
     args = parser.parse_args(argv)
     if not args.explain:
         parser.print_help()
@@ -640,7 +721,7 @@ def _main(argv=None):
 
     view = _load(args.explain)
     locks = _load(args.locks)
-    print(json.dumps(explain(view, locks, args.mode), ensure_ascii=False, indent=2))
+    print(json.dumps(explain(view, locks, args.mode, args.folder), ensure_ascii=False, indent=2))
     return 0
 
 

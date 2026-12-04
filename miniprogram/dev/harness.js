@@ -27,6 +27,11 @@
  *    创建透传 mode=fast、执行 directive.rpc、answers 含 rule_id/note、render 一次、
  *    sig 去重（同 rule_id+sig 不重复执行）、manual 不调 decide、refine wait_human 交页面、
  *    error directive → onError。mock 自管（主 mock 已实现 policy.decide）。
+ *  - 场景 H 第二条主链路（H7，本会话真实卡死案例 5695a4053fc5）：单步生图/出镜上游瞬时失败
+ *    → mock 写 run_state.paused_by='failure' 停在 paused；
+ *    H7a autopilot 按 directive 执行 projects.reset 后恢复，最终 onDone 且有片（reset 仅 1 次）；
+ *    H7d 必败演练：retry→retry→有界 error，reset 绝不无限（预算 2，避免重复计费）；
+ *    H7e/H7f 用户手动暂停（paused_by='user'）只 wait_human，autopilot 不自动 resume/reset。
  *
  * 每个断言打印 PASS/FAIL；有 FAIL 则 exit 1。
  */
@@ -1012,6 +1017,88 @@ async function scenarioH() {
   check('H6 sig 去重直接取证：decide≥3 次（updated_at/events 每轮变化）但同 rule_id+sig 只执行一次 send（实际 ' + dedupSends + '）',
     countMethod(stubCalls, 'policy.decide') >= 3 && dedupSends === 1,
     'decide=' + countMethod(stubCalls, 'policy.decide') + ' send=' + dedupSends);
+
+  /* ---------------- H7：案例6——单步生图失败暂停的有界恢复（本会话真实卡死） ----------------
+     mock 用 p.runState 等价真实 <folder>/run_state.json：
+     pause_for_failure → paused_by='failure'（视图只有 status=paused，看不出是谁暂停的）；
+     projects.reset → paused_by='' 且该步 epoch+1（同一步再失败 = 新停点 sig）。 */
+
+  /* H7a：失败暂停 → autopilot 按 directive 走 projects.reset → 最终 onDone，reset 只有 1 次 */
+  const promptsA = await driveUntil('模拟生图失败 双镜头短片（H7）', function (v) {
+    return v.status === 'done' && ((v.progress || {}).phase === 'prompts_ready');
+  }, 120, 'fast');
+  const callsF = [];
+  let doneF = null, errF = null;
+  const apF = new Autopilot({
+    rpc: makeRpc(callsF),
+    projectId: promptsA.id,
+    onState: function () {},
+    onDone: function (d) { doneF = d; },
+    onError: function (e) { errF = e; }
+  });
+  await apF.start();
+  await waitFor(function () { return doneF || errF; }, 90000);
+  const resetsF = countMethod(callsF, 'projects.reset');
+  check('H7a 失败暂停被自动恢复：onDone 有片、无 onError（reset=' + resetsF + ', decide=' + countMethod(callsF, 'policy.decide') + '）',
+    !!doneF && !errF && resetsF === 1 && countMethod(callsF, 'policy.decide') >= 1,
+    'done=' + !!doneF + ' err=' + (errF && errF.code + ' ' + errF.message) + ' reset=' + resetsF);
+  const rulesF = apF.answers.map(function (a) { return a.rule_id; });
+  check('H7b 决策日志含 fast-render-failed-retry（真实执行 projects.reset 而非 resume）',
+    rulesF.indexOf('fast-render-failed-retry') >= 0 &&
+    apF.answers.some(function (a) { return a.rule_id === 'fast-render-failed-retry' && a.choice === 'projects.reset'; }),
+    'rules=' + JSON.stringify(rulesF));
+  check('H7c 渲染只发起一次（render=' + countMethod(callsF, 'projects.render') + '）且 reset 不重复计费（≤2）',
+    countMethod(callsF, 'projects.render') === 1 && resetsF <= 2,
+    'render=' + countMethod(callsF, 'projects.render') + ' reset=' + resetsF);
+  apF.stop();
+
+  /* H7d：必败演练——服务端预算真的耗尽：retry → retry → error，reset 绝不无限 */
+  const promptsB = await driveUntil('模拟生图必败 双镜头短片（H7）', function (v) {
+    return v.status === 'done' && ((v.progress || {}).phase === 'prompts_ready');
+  }, 120, 'fast');
+  await rpcMod.rpc('projects.render', { id: promptsB.id });
+  const chain = [];
+  let resetsB = 0;
+  for (let round = 0; round < 5; round += 1) {
+    let v = null;
+    for (let i = 0; i < 8; i += 1) {
+      v = await rpcMod.rpc('projects.tick', { id: promptsB.id });
+      if (v.status === 'paused') break;
+    }
+    if (!v || v.status !== 'paused') break;
+    const d = await rpcMod.rpc('policy.decide', { id: promptsB.id });
+    chain.push(d.rule_id + ':' + (d.rpc || (d.error ? 'error' : 'wait')));
+    if (d.error) break;
+    if (d.rpc === 'projects.reset') { resetsB += 1; await rpcMod.rpc('projects.reset', { id: promptsB.id }); continue; }
+    break;
+  }
+  check('H7d 同一步连续失败被有界住：retry→retry→error（reset 实际 ' + resetsB + ' 次，期望 2）',
+    resetsB === 2 && chain.length === 3 && chain[2] === 'fast-render-failed-error:error' &&
+    chain[0] === 'fast-render-failed-retry:projects.reset' &&
+    chain[1] === 'fast-render-failed-retry:projects.reset',
+    'chain=' + JSON.stringify(chain) + ' resets=' + resetsB);
+
+  /* H7e：用户手动暂停（run_state.paused_by='user'）绝不自动继续/重置 */
+  const promptsC = await driveUntil('用户暂停演练 双镜头短片（H7）', function (v) {
+    return v.status === 'done' && ((v.progress || {}).phase === 'prompts_ready');
+  }, 120, 'fast');
+  await rpcMod.rpc('projects.render', { id: promptsC.id });
+  await rpcMod.rpc('projects.tick', { id: promptsC.id });
+  const pausedUser = await rpcMod.rpc('projects.pause', { id: promptsC.id });
+  const decideUser = await rpcMod.rpc('policy.decide', { id: promptsC.id });
+  check('H7e 用户暂停 decide 只交人工：wait_human=true、rpc=null、无 error',
+    pausedUser.status === 'paused' && decideUser.wait_human === true &&
+    decideUser.rpc == null && !decideUser.error,
+    'status=' + pausedUser.status + ' decide=' + JSON.stringify(decideUser));
+  const callsU = [];
+  const apU = new Autopilot({ rpc: makeRpc(callsU), projectId: promptsC.id, onState: function () {}, onError: function () {} });
+  await apU.start();
+  await sleep(7000);
+  check('H7f autopilot 不会自动继续/重置用户暂停（resume=' + countMethod(callsU, 'projects.resume') +
+    ', reset=' + countMethod(callsU, 'projects.reset') + '）',
+    countMethod(callsU, 'projects.resume') === 0 && countMethod(callsU, 'projects.reset') === 0,
+    'calls=' + JSON.stringify(callsU.map(function (c) { return c.method; })));
+  apU.stop();
 }
 
 /* ---------------- 主流程 ---------------- */

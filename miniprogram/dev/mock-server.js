@@ -36,6 +36,13 @@
  * - 「模拟技术块」：gate_machine 技术停点，generation_hold='technical'，
  *   直接 render 409 technical_block；答「根据建议修改」返修后才能出片。
  * - 「模拟决策错误」：gate 停点 policy.decide 返回 error directive，演练瘦执行器 onError。
+ * - 「模拟生图失败」：进入出片首个子任务时置**失败暂停**（等价
+ *   end/render_loop.pause_for_failure → run_state.paused_by='failure'，
+ *   status='paused'、error 仍为 null）；收到 projects.reset 后重试并推进到 has_video。
+ * - 「模拟生图必败」：同上，但每次重试都失败 → 有界重试（最多 2 次）后
+ *   policy.decide 返回 error directive，绝不再自动重置（避免重复计费）。
+ * - 用户手动暂停走 projects.pause（等价 run_state.paused_by='user'）：
+ *   policy.decide 只返回 wait_human，绝不自动 resume/reset。
  *
  * 门策略（docs/gate-policy.md）：
  * - projects.create 接收 mode（'fast'|'refine'，默认 refine，与真实服务端一致）与
@@ -283,6 +290,16 @@ function createProject(params) {
     policy: { counts: {}, last_sig: '', last_rule: '', last_directive: null },
     simulateError: brief.indexOf('模拟失败') !== -1,
     simulatePolicyError: brief.indexOf('模拟决策错误') !== -1,
+    /* 案例 6（5695a4053fc5）演练：单步生图/出镜上游瞬时失败。
+       p.runState 是真实 <folder>/run_state.json 的内存等价物（end/render_loop.py）：
+       paused_by ∈ '' | 'user' | 'failure'，current_step = 失败/暂停的那一步，
+       epoch = 该步被 projects.reset 重置的次数（reset_current_step 里 +1）。 */
+    simulateRenderFail: brief.indexOf('模拟生图失败') !== -1,
+    simulateRenderFailAlways: brief.indexOf('模拟生图必败') !== -1,
+    armRenderFail: false,
+    renderFails: 0,
+    renderEpoch: 0,
+    runState: { paused_by: '', current_step: '', epoch: 0, paused: false, pause_reason: '' },
     errorFired: false,
     variant: variantOfBrief(brief),
     generationHold: '',
@@ -380,6 +397,15 @@ function advanceOnTick(p) {
   const s = SCRIPT[p.step];
   if (s.wait) return;
   if (p.step >= STEP_FINAL) return;
+  /* 案例 6 演练：进入第一个出片子任务 → 上游瞬时失败，置失败暂停（不是 error）。
+     「模拟生图失败」只失败这一次，重置后即推进到 has_video；
+     「模拟生图必败」每次尝试都失败，用于演练有界重试预算耗尽 → error。 */
+  if (p.armRenderFail && SCRIPT[p.step + 1] && SCRIPT[p.step + 1].status === 'rendering') {
+    p.armRenderFail = false;
+    p.step += 1;
+    pauseForRenderFailure(p, TASK_DEFS[0].id, '上游没有返回图片（no image generated）');
+    return;
+  }
   p.step += 1;
   /* 「模拟失败」演练：进入出片阶段时置 error */
   if (p.simulateError && !p.errorFired && SCRIPT[p.step].status === 'rendering') {
@@ -554,7 +580,31 @@ function wantsRender(text) {
 function startRender(p) {
   p.step = STEP_BUILDING;
   p.contentVersion += 1;
+  // 案例 6 演练：装配完成后进入第一个渲染子任务时置失败暂停（只失败一次）。
+  p.armRenderFail = p.simulateRenderFail || p.simulateRenderFailAlways;
   applyStep(p, '已触发出片，准备装配任务');
+}
+
+/* 等价 end/render_loop.RenderRun.pause_for_failure：写 run_state.paused_by='failure'
+   并把项目置成 status=paused / phase=paused（不是 error 终态，视图里看不出是谁暂停的）。 */
+function pauseForRenderFailure(p, stepId, reason) {
+  p.renderFails += 1;
+  p.pausedFrom = { status: 'rendering', phase: p.progress.phase, step: p.step };
+  p.runState = {
+    paused_by: 'failure', current_step: stepId, paused: true,
+    epoch: p.renderEpoch, pause_reason: reason
+  };
+  p.status = 'paused';
+  p.stage = '已暂停：出片子任务失败';
+  p.error = null; // 瞬时失败停在 paused，不是 error
+  p.progress.phase = 'paused';
+  p.progress.message = '已暂停：' + reason;
+  if (p.tasks && p.tasks.length) {
+    p.tasks = p.tasks.map(function (t) {
+      return t.id === stepId ? Object.assign({}, t, { state: 'error', detail: reason }) : t;
+    });
+  }
+  pushEvent(p, '渲染失败暂停：' + stepId + '（run_state.paused_by=failure）');
 }
 
 function sendMessage(p, text) {
@@ -697,10 +747,16 @@ function sendMessage(p, text) {
 function policySig(p) {
   const q = p.progress.question || {};
   const pipeline = p.progress.pipeline || {};
-  return sha1([
+  let sig = [
     p.status, p.progress.phase, q.id || '', (q.options || []).join(','),
     pipeline.current || '', String(pipeline.passed === true)
-  ].join('|'));
+  ].join('|');
+  // 真实解释器（end/gate_policy.py compute_sig）一致：失败暂停用 run_state 的
+  // current_step + epoch 当停点指纹，重置后同一步再失败 = 新停点（预算才会耗尽）。
+  if (p.status === 'paused' && p.runState && p.runState.paused_by === 'failure') {
+    sig += '|render:' + p.runState.current_step + '|epoch:' + p.runState.epoch;
+  }
+  return sig;
 }
 
 function policyIsRejected(p, label) {
@@ -737,6 +793,23 @@ function fastRow(p) {
   if (p.simulatePolicyError && p.status === 'gate') {
     return { id: 'fast-policy-error', note: '快出：策略预算耗尽且无可用兜底（模拟硬错误）', error: true };
   }
+  if (p.has_video) {
+    // 真实表 fast-done：成片已就绪 → 取媒体地址交付（有片时绝不自动重置重烧）
+    return { id: 'fast-done', note: '快出：成片已就绪，取媒体地址交付', rpc: 'projects.media_urls', params: {} };
+  }
+  if (p.status === 'paused') {
+    const rs = p.runState || {};
+    if (rs.paused_by === 'failure' && !p.has_video) {
+      // config/gate_policy.json: fast-render-failed-retry → fast-render-failed-error
+      const used = p.policy.counts['fast-render-failed-retry'] || 0;
+      if (used >= 2) {
+        return { id: 'fast-render-failed-error', note: '快出：同一渲染步连续失败超预算（2 次），转有界错误卡：可手动重试或转精修，不再自动重置以免重复计费', error: true };
+      }
+      return { id: 'fast-render-failed-retry', note: '快出：单步生图/出镜上游瞬时失败→重置当前失败步重试（有界，最多 2 次），已完成步骤不重复计费', rpc: 'projects.reset', params: {}, budget: 2 };
+    }
+    // 用户手动暂停（paused_by=user）：只交人工，绝不自动 resume/reset
+    return { id: 'fast-unmatched-human', note: '快出：真·未知停点（含用户手动暂停）交人工，绝不自动继续或重置', wait_human: true };
+  }
   if (p.status === 'drilling' && phase === 'drill_wait') {
     return { id: 'fast-intake-drill', note: '快出：立项追问按默认方向推进', rpc: 'projects.send_message', params: { text: DRILL_QUESTION.options[0] } };
   }
@@ -768,7 +841,8 @@ function fastRow(p) {
   if (promptsReady(p)) {
     return { id: 'fast-prompts-render', note: '快出：提示词就绪→出片', rpc: 'projects.render', params: {} };
   }
-  return { id: 'fast-wait-human', note: '快出：此停点交人工确认', wait_human: true };
+  // 与真实表末行同名：fast 真·未知停点交人工（可见），绝不静默 no-op。
+  return { id: 'fast-unmatched-human', note: '快出：真·未知停点交人工确认，不自动动作', wait_human: true };
 }
 
 function buildDirective(row, budgetLeft) {
@@ -989,7 +1063,12 @@ const METHODS = {
     p.stage = '已暂停';
     p.progress.phase = 'paused';
     p.progress.message = '已暂停，可随时继续';
-    pushEvent(p, '用户暂停');
+    // 等价 end/render_loop.mark_user_pause：paused_by='user' 绝不会被策略自动继续/重置
+    p.runState = {
+      paused_by: 'user', current_step: TASK_DEFS[0].id, paused: true,
+      epoch: p.renderEpoch, pause_reason: '已暂停'
+    };
+    pushEvent(p, '用户暂停（run_state.paused_by=user）');
     return publicView(p);
   },
 
@@ -999,6 +1078,8 @@ const METHODS = {
     const from = p.pausedFrom || { step: p.step };
     p.pausedFrom = null;
     p.step = from.step;
+    p.runState = { paused_by: '', current_step: p.runState.current_step, paused: false,
+                   epoch: p.renderEpoch, pause_reason: '' };
     applyStep(p, '继续执行');
     return publicView(p);
   },
@@ -1010,7 +1091,13 @@ const METHODS = {
     }
     p.pausedFrom = null;
     p.error = null;
+    // 等价 end/render_loop.reset_current_step：清 paused_by、该步 epoch +1
+    // （+1 让下一次同一步的失败成为新停点 sig，fast 表的预算才真的能耗尽）
+    p.renderEpoch += 1;
+    p.runState = { paused_by: '', current_step: TASK_DEFS[0].id, paused: false,
+                   epoch: p.renderEpoch, pause_reason: '' };
     p.step = STEP_RENDER_START; // 重置当前出片步骤并重新 rendering（phase images）
+    if (p.simulateRenderFailAlways) p.armRenderFail = true; // 必败演练：这次尝试仍会失败
     applyStep(p, '重置出片步骤，重新生静帧');
     return publicView(p);
   },

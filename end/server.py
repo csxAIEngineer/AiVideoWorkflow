@@ -3283,6 +3283,9 @@ def rpc_tick_project(params):
         "question": _storyboard_question(project),
         "generation_hold": _generation_hold(project),
         "render_recovery": "projects.render" if _explicit_render_recovery(project) else "",
+        # Lightweight flag for fast clients (web driver): the render loop paused on a
+        # step failure (vs user pause). Authoritative source: run_state.paused_by.
+        "render_failed": gate_policy.render_failed(project, folder),
         "option_effects": _option_effects(project),
         "content_revision": compose_content_revision(project_id, project),
         "worker_queue": worker_queue_snapshot(),

@@ -65,6 +65,7 @@ class NormalizeFactsTest(unittest.TestCase):
             "all_options_reject", "has_video", "has_error", "can_reply", "render_recovery",
             "generation_hold", "needs_human_storyboard", "has_storyboard_draft", "aspect", "brief",
             "stage_age_s", "stall_paused", "semantic_blocked",
+            "render_failed", "render_step", "render_epoch",
         }
         self.assertEqual(set(facts), expected)
 
@@ -195,8 +196,44 @@ class TableIntegrityTest(unittest.TestCase):
             "fast-script-candidate-keep", "fast-asset-choice", "fast-delivery-render",
             "fast-technical-repair", "fast-technical-render", "fast-error-retry",
             "fast-error-giveup", "fast-prompts-ready",
+            "fast-write-stall-pause", "fast-write-stall-resume",
+            "fast-render-failed-retry", "fast-render-failed-error",
+            "fast-unmatched-human",
         }
         self.assertTrue(required <= ids, required - ids)
+
+    def test_fast_has_no_silent_stop(self):
+        """每条 status 都命中或有兜底行：fast 不允许 match=None 的静默停（案例6 类）。"""
+        rows = self.table["fast"]
+        progressing = {"drilling", "writing", "building", "rendering"}
+        for status in ("drilling", "writing", "building", "rendering", "gate",
+                       "paused", "done", "error", "", "unknown-status"):
+            view = gate_view(status=status, phase="", current="", question_id="", options=[])
+            hit = g.match(g.normalize(view, {}), rows)
+            if status in progressing:
+                # 推进中允许无命中（不是停点），但绝不允许停点无命中。
+                continue
+            self.assertIsNotNone(hit, status)
+        self.assertEqual(rows[-1]["id"], "fast-unmatched-human")
+        self.assertEqual(rows[-1]["do"], {"wait_human": True})
+
+    def test_render_recovery_rows_placement_and_bounds(self):
+        rows = self.table["fast"]
+        ids = [r["id"] for r in rows]
+        # 有界渲染恢复行：紧跟看门狗行之后、其余动作行之前（案例6 优先级）。
+        self.assertEqual(ids[:4], ["fast-write-stall-pause", "fast-write-stall-resume",
+                                   "fast-render-failed-retry", "fast-render-failed-error"])
+        retry = [r for r in rows if r["id"] == "fast-render-failed-retry"][0]
+        error = [r for r in rows if r["id"] == "fast-render-failed-error"][0]
+        self.assertEqual(retry["do"], {"rpc": "projects.reset", "params": {}})
+        self.assertLessEqual(int(retry["budget"]["model"]), 2)
+        self.assertEqual(retry["fallback"], "fast-render-failed-error")
+        self.assertEqual(error["do"], {"error": True})
+        # 安全：两条恢复行都只在 render_failed 为真时命中（用户手动暂停为假）。
+        for row in (retry, error):
+            self.assertIs(row["when"]["render_failed"], True)
+            self.assertEqual(row["when"]["status"], "paused")
+            self.assertIs(row["when"]["has_video"], False)
 
     def test_when_only_references_section4_fact_names(self):
         allowed = set(g.normalize(gate_view(), {}))
@@ -400,11 +437,12 @@ class DecideTest(unittest.TestCase):
         self.assertEqual(directive["rule_id"], "fast-stage-error")
 
     def test_no_match_returns_wait_directive(self):
+        """无命中绝不静默 no-op：交人工（wait_human）且不带自动动作。"""
         view = gate_view(status="writing", phase="writing", current="script", question_id="")
         project = self._project(view)
         directive = g.decide(project, view, {})
         self.assertIsNone(directive["rpc"])
-        self.assertFalse(directive["wait_human"])
+        self.assertTrue(directive["wait_human"])
         self.assertEqual(directive["rule_id"], "")
 
     def test_refine_mode_gate_waits_human(self):
@@ -619,6 +657,105 @@ class ExplainTest(unittest.TestCase):
         printed = json.loads(buf.getvalue())
         self.assertEqual(printed["hit"]["id"], "fast-stage-revise")
 
+    def test_main_explain_folder_reports_render_facts(self):
+        """人工复核工具：--folder 读真实 run_state.json，直接打印案例6 命中行。"""
+        import io
+        from contextlib import redirect_stdout
+
+        tmp = tempfile.TemporaryDirectory()
+        folder = Path(tmp.name)
+        (folder / "run_state.json").write_text(json.dumps(
+            {"paused": True, "paused_by": "failure", "current_step": "图1",
+             "steps": {"图1": {"kind": "image", "status": "failed", "epoch": 0}}},
+            ensure_ascii=False), encoding="utf-8")
+        view = {"status": "paused", "brief": "x", "progress": {
+            "phase": "paused", "pipeline": {"current": "feed", "passed": True},
+            "question": {"id": "", "options": []}}}
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = g._main(["--explain", json.dumps(view, ensure_ascii=False),
+                            "--mode", "fast", "--folder", str(folder)])
+        printed = json.loads(buf.getvalue())
+        tmp.cleanup()
+        self.assertEqual(code, 0)
+        self.assertIs(printed["facts"]["render_failed"], True)
+        self.assertEqual(printed["facts"]["render_step"], "图1")
+        self.assertEqual(printed["hit"]["id"], "fast-render-failed-retry")
+        self.assertEqual(printed["hit"]["do"]["rpc"], "projects.reset")
+
+
+class RenderFailureFactsTest(unittest.TestCase):
+    """案例6 事实来源：run_state.json 的 paused_by/current_step（docs §4）。"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.folder = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _run_state(self, **over):
+        state = {"phase": "paused", "paused": True, "paused_by": "failure",
+                 "pause_reason": "上游没有返回图片", "current_step": "图1",
+                 "steps": {"图1": {"kind": "image", "status": "failed", "error": "no image generated", "epoch": 0}}}
+        state.update(over)
+        (self.folder / "run_state.json").write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+        return state
+
+    def test_folder_none_is_safe(self):
+        facts = g.normalize({"status": "paused", "progress": {"phase": "paused"}}, {})
+        self.assertIs(facts["render_failed"], False)
+        self.assertEqual(facts["render_step"], "")
+        self.assertEqual(facts["render_epoch"], "")
+
+    def test_missing_folder_never_raises(self):
+        facts = g.normalize({"status": "paused"}, {}, self.folder / "nope")
+        self.assertIs(facts["render_failed"], False)
+
+    def test_corrupt_run_state_is_ignored_not_mutated(self):
+        path = self.folder / "run_state.json"
+        path.write_text("{not json", encoding="utf-8")
+        facts = g.normalize({"status": "paused"}, {}, self.folder)
+        self.assertIs(facts["render_failed"], False)
+        # 纯读：策略解释器绝不隔离/重命名 run_state（在途付费任务 id 在里面）。
+        self.assertTrue(path.is_file())
+
+    def test_failure_pause_sets_facts(self):
+        self._run_state()
+        facts = g.normalize({"status": "paused", "progress": {"phase": "paused"}}, {}, self.folder)
+        self.assertIs(facts["render_failed"], True)
+        self.assertEqual(facts["render_step"], "图1")
+        self.assertEqual(facts["render_epoch"], "0")
+        hit = g.match(facts, g.load_table()["fast"])
+        self.assertEqual(hit["id"], "fast-render-failed-retry")
+        self.assertEqual(g._build(hit, facts, {"id": PID}, {}, {}, self.folder)["rpc"], "projects.reset")
+
+    def test_user_pause_never_render_failed(self):
+        self._run_state(paused_by="user", current_step="图1",
+                        steps={"图1": {"kind": "image", "status": "paused", "epoch": 0}})
+        facts = g.normalize({"status": "paused", "progress": {"phase": "paused"}}, {}, self.folder)
+        self.assertIs(facts["render_failed"], False)
+        hit = g.match(facts, g.load_table()["fast"])
+        self.assertEqual(hit["id"], "fast-unmatched-human")
+        self.assertTrue(g._build(hit, facts, {"id": PID}, {}, {}, self.folder)["wait_human"])
+
+    def test_cleared_pause_after_resume_not_render_failed(self):
+        self._run_state(paused=False, paused_by="",
+                        steps={"图1": {"kind": "image", "status": "done", "epoch": 1}})
+        facts = g.normalize({"status": "rendering", "progress": {"phase": "videos"}}, {}, self.folder)
+        self.assertIs(facts["render_failed"], False)
+
+    def test_two_failures_of_same_step_are_different_stops(self):
+        """reset 递增 epoch → 新 sig → 预算真的能耗尽（否则同 sig 幂等早返会无限 reset）。"""
+        self._run_state()
+        first = g.normalize({"status": "paused", "progress": {"phase": "paused"}}, {}, self.folder)
+        self._run_state(steps={"图1": {"kind": "image", "status": "failed", "epoch": 1}})
+        second = g.normalize({"status": "paused", "progress": {"phase": "paused"}}, {}, self.folder)
+        self.assertNotEqual(g.compute_sig(first), g.compute_sig(second))
+        # 同一次停点内重复 decide 仍是同 sig（幂等，不烧预算）。
+        again = g.normalize({"status": "paused", "progress": {"phase": "paused"}}, {}, self.folder)
+        self.assertEqual(g.compute_sig(second), g.compute_sig(again))
+
 
 class WriteStallWatchdogTest(unittest.TestCase):
     """writing/building 无门静默卡死：看门狗 pause→resume 重踢一次，仍卡转错误卡。"""
@@ -691,6 +828,31 @@ class ErrorStickyTest(unittest.TestCase):
         self.assertTrue(d1.get("error"))
         self.assertEqual(d2["rule_id"], d1["rule_id"])
         self.assertEqual(wp.call_count, 0)  # 幂等早返，不写库不写事件
+
+
+class RenderFailedPublicHelperTest(unittest.TestCase):
+    """server.tick 透出用的公共 render_failed(view, folder)：仅失败暂停为真。"""
+
+    def _run_state(self, paused_by):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        Path(d.name, "run_state.json").write_text(json.dumps(
+            {"paused": True, "paused_by": paused_by, "current_step": "图16",
+             "steps": {"图16": {"epoch": 1}}}), encoding="utf-8")
+        return d.name
+
+    def test_failure_pause_true(self):
+        self.assertTrue(g.render_failed({"status": "paused"}, self._run_state("failure")))
+
+    def test_user_pause_false(self):
+        self.assertFalse(g.render_failed({"status": "paused"}, self._run_state("user")))
+
+    def test_missing_or_bad_folder_false(self):
+        self.assertFalse(g.render_failed({"status": "paused"}, None))
+        self.assertFalse(g.render_failed({"status": "paused"}, "/no/such/dir"))
+
+    def test_not_paused_false(self):
+        self.assertFalse(g.render_failed({"status": "rendering"}, self._run_state("failure")))
 
 
 class AspectChoiceTest(unittest.TestCase):

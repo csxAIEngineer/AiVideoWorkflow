@@ -304,12 +304,23 @@ nodes, debug_files, debug_trace, traces, deliverables, content_revision, …
 
 | 方法 | 前置 | 失败 | 效果 |
 | --- | --- | --- | --- |
-| `projects.pause` | `status ∈ writing|building|rendering`（PAUSABLE_STATUSES，L144） | 409「现在还不能暂停」 | `status:'paused'`、`phase:'paused'`、`progress.paused_from` 记录原状态 |
+| `projects.pause` | `status ∈ writing / building / rendering`（PAUSABLE_STATUSES，L144） | 409「现在还不能暂停」 | `status:'paused'`、`phase:'paused'`、`progress.paused_from` 记录原状态 |
 | `projects.resume` | `status==='paused'` | 409「现在没有暂停」；分镜与出片冲突时 409 冲突文案；paused_from 出片但无 spec → 409「提示词还没写完，不能继续出片」 | 恢复原流程（可能回 writing/rendering/aspect_wait/prompts_ready） |
-| `projects.reset` | `status ∈ paused|error` | 409「只有暂停或失败的步骤可以重置」 | 重置当前出片步骤并重新 rendering（`phase:'images'`） |
+| `projects.reset` | `status ∈ paused / error` | 409「只有暂停或失败的步骤可以重置」 | 重置当前出片步骤并重新 rendering（`phase:'images'`）；等价 `reset_current_step`：清 `run_state.paused_by`、该步 `epoch+1` |
 
 - 三者参数均 `{id}`，返回 public_view。
 - Autopilot 的 `pause()/resume()` 映射 pause/resume；`retry()` 见 §5.4。
+- **`paused` 有两种，视图分不出来**（案例 5695a4053fc5）：渲染循环把「是谁暂停的」写进
+  项目目录的 `run_state.json` → 字段 `paused_by ∈ '' | 'user' | 'failure'`
+  （`end/render_loop.py` 的 `mark_user_pause` / `pause_for_failure` / `reset_current_step`）。
+  - `paused_by='failure'`：某个出片子任务（生图/出镜）上游瞬时失败，`status='paused'`、
+    `error` 仍为 null、`progress.phase='paused'`。**恢复动作是 `projects.reset`**
+    （重置当前失败步、该步 `epoch+1`、清空 `paused_by`，已完成步骤不重跑、不重复计费）；
+    `projects.reset` 前置就是 `status ∈ paused|error`，暂停态可用。
+  - `paused_by='user'`：用户手动暂停。**任何自动策略都不得 resume/reset 它**（服务端 fast 表
+    只返回 `wait_human`），只有用户点「继续」才走 `projects.resume`。
+  - 客户端不需要自己读 `run_state.json`（也读不到）：把 `paused` 交给 `policy.decide`（§2.12），
+    服务端按 `paused_by` 决定「有界重置重试」还是「交人工」。
 
 ### 2.8 projects.delete（L3406-3442）
 
@@ -371,10 +382,37 @@ template(默认模板id), templates:[{id,label}], minimax_video, …
   - `note` 必填中文（可阅读/可审查）；`rule_id` 命中表行 id；`budget_left` 剩余预算（无预算为 null）。
 - 服务端在 decide 内维护预算/去重/看门狗，写回 `progress.pipeline.policy`；
   sig = hash(status+phase+question_id+options.join)，**同 sig 同 rule 重复 decide 幂等返回同 directive 不增计数**。
+- **失败暂停的 sig 例外**：当 `render_failed` 为真时 sig 追加 `|render:<render_step>|epoch:<render_epoch>`
+  （取自 `run_state.json` 的 `current_step` 与该步 `epoch`）。因为 `projects.reset` 会把该步
+  `epoch+1`，同一步再次失败就是**新停点**——这样 fast 表 `budget.model` 才真的会耗尽，
+  有界重试才会落到错误卡，而不是「同 sig 幂等」无限重置（无限重置 = 无限重复付费）。
+- 服务端事实（`end/gate_policy.py normalize`，docs §4）里与渲染相关的三个：
+  `render_failed`（= `status==='paused'` 且 `run_state.paused_by==='failure'`；
+  **用户手动暂停 `paused_by='user'` 恒为 false**）、`render_step`（失败的那一步 id）、
+  `render_epoch`（该步被重置的次数；仅参与 sig）。
+- 对应表行（`config/gate_policy.json` → `fast`，紧跟看门狗两行之后）：
+  - `fast-render-failed-retry`：`when{status:'paused', render_failed:true, has_video:false}`
+    → `do{rpc:'projects.reset'}`，`budget.model=2`，`fallback:'fast-render-failed-error'`。
+    已完成步骤不重跑不重复计费；`has_video:false` 是硬保护——**已有成片时绝不自动重置重烧**，
+    由 `fast-done` 先交付。
+  - `fast-render-failed-error`：同 `when` → `do{error:true}`，同一渲染步连续失败超预算后
+    转**有界错误卡**（客户端按 §5.5 同键只 `onError` 一次；用户可手动重试或转精修）。
+- fast 表**不允许静默停**：末行 `fast-unmatched-human`（`when{status:{not:{in:[drilling,
+  writing,building,rendering]}}}` → `wait_human`）兜住一切真·未知停点（含用户手动暂停、
+  `done` 却没有成片）；推进中的四个状态由看门狗行 `fast-write-stall-pause/resume` 有界处理。
+  若解释器连一行都没命中，也返回 `wait_human=true` 且 `rpc=null`（`rule_id` 空串、不写事件流）。
 - 每次 decide 把 `{rule_id, note, rpc, at}` 追加进项目 events/决策日志（可审查回放）。
+- 人工审查 CLI（仓库侧，非客户端）：
+  `python -m end.gate_policy --explain <录制的 view.json> --mode fast --folder data/web_projects/<id>`
+  —— `--folder` 会读该项目 `run_state.json` 出 `render_failed/render_step/render_epoch` 事实，
+  直接打印命中的表行（复核案例 5695a4053fc5 这类渲染暂停停点用）。
 - mock（`dev/mock-server.js`）已实现该方法（自包含联调）：按脚本状态返回 fast directive，
   intake 自动答默认、script/suspect 接受文本、gate 耗尽 keep、retired→render、technical 返修一次、
-  prompts_ready→render、其余 wait_human；refine 模式人工门 wait_human。真实表由服务端解释。
+  prompts_ready→render、`has_video`→`fast-done`、失败暂停→`fast-render-failed-retry/error`、
+  其余（含用户手动暂停）`fast-unmatched-human` wait_human；refine 模式人工门 wait_human。
+  mock 用内存字段 `p.runState = {paused_by, current_step, epoch}` 等价真实 `run_state.json`，
+  演练关键词：brief 含「模拟生图失败」（首次子任务失败，reset 后成功到 has_video）、
+  「模拟生图必败」（每次尝试都失败 → 2 次 reset 后 error directive）。真实表由服务端解释。
 
 ---
 
@@ -541,11 +579,11 @@ model 锁默认自动落 `h3`（prepare_locks，locks.py L326-327），不会问
 | --- | --- | --- |
 | 1 | `has_video === true` | 调 `projects.media_urls` → 拼绝对地址 → `onDone({id, videoUrl})`，停轮询 |
 | 2 | `status === 'error'` | `onError(Error(error字段))`，停自动决策；等 `retry()`（见 5.4） |
-| 3 | `status === 'paused'` | 不动作（用户暂停优先）；`resume()` 时调 `projects.resume` |
+| 3 | `status === 'paused'` | **不自己判断是谁暂停的**：低频（约 15s 窗口）问一次 `policy.decide`，由服务端按 `run_state.paused_by` 分流——瞬时失败→`projects.reset` 有界重试；用户手动暂停→`wait_human` 不动作。客户端**绝不**擅自 `projects.resume`/`projects.reset`（`resume()` 只响应用户点「继续」） |
 | 4 | `status==='done' && phase==='done'` 但 `has_video===false` | 异常态：调 `projects.media_urls` 核实；仍无 → onError（文件缺失） |
 | 5 | `manual===true` 或熔断（loopBreak） | 不调 decide；pendingQuestion 交页面，「可出片」canRender 交页面按钮 |
 | 6 | `can_reply`（含 drill/lock/aspect/prompts_ready）或 `status==='gate'`（phase gate_*） | 调 `policy.decide({id})`，按返回 directive 执行（见下） |
-| 7 | 其余（drill_think/writing/building/rendering） | 等待，不动作 |
+| 7 | 其余（drill_think/writing/building/rendering） | 等待，不动作（writing/building 超 240s 由服务端看门狗行给 `projects.pause`/`projects.resume`，见第 3 行的低频 decide） |
 
 **directive 执行**（`policy.decide` 返回，形态见 §2.12 / docs/gate-policy.md §2）：
 
@@ -784,3 +822,32 @@ absoluteUrl(base, url):
 | task_plan | end/workflow_from_spec.py L408-470 |
 | web 轮询/keepWatching/选项渲染/出片按钮 | front/app.js L1109-1175、L2373-2377、L2485-2627、L501-533、L3525-3557 |
 | rpcKnown/401 判定参照 | front/rpc.js |
+| 门策略事实/解释器（render_failed、render_step、render_epoch、compute_sig） | end/gate_policy.py `normalize`/`_render_facts`/`compute_sig`/`decide` |
+| 渲染暂停归属（run_state.paused_by） | end/render_loop.py `empty_state`(L382)、`mark_user_pause`(L689)、`pause_for_failure`(L1322)、`reset_current_step`(L614)、`resume_paused`(L779) |
+| 快出回归（真实卡死案例 1-6 的 decide 序列） | tests/test_gate_policy.py、tests/test_fast_real_flow.py |
+
+## 11. 案例目录（附录）
+
+> 本附录是**速查索引**，唯一事实来源是仓库 `docs/gate-policy.md` §9（真实案例目录）、§10（保障矩阵）、
+> §11（不卡死不变式清单）：[../../docs/gate-policy.md](../../docs/gate-policy.md)。
+> 表行以 `config/gate_policy.json` 为准；决策语义见 §2.12 `policy.decide`、瘦执行器见 §5。
+> 下列 6 例均来自本会话真实模型链路（快出 + 精修）。案例 1–5 的修复已进 git（commit 短 hash 可 `git show`）；
+> 案例 6 的事实与表行在**本轮未提交的工作区**（`config/gate_policy.json` 的 fast 表现已 33 行）。
+> 端到端回归：`tests/test_fast_real_flow.py`（Case1…Case6 + NoSilentStopTest）、`tests/test_gate_policy.py`。
+
+| 案例（项目 id） | 症状 | 修复 commit | 契约侧含义（小程序/web 要做什么） |
+| --- | --- | --- | --- |
+| `fcdca5a27e1a` | 出图前技术校验恒报「剧本尚未人工确认，或确认后正文/上下文已变」 | `08a80ae`、`709af56` | 无客户端改动：确认哈希已排除机器注记（画幅标签、素材读图块）。客户端**不要**把 `brief` 字段当用户原文直接回显成「你改过需求」的依据 |
+| `b32e23494005` | 同类「确认后上下文已变」（过程日志自漂移） | `12082cf` | 同上；`story_context` 默认只含用户意图 + 稳定上游，`rich=True` 仅服务端审查展示用，不进任何对外字段 |
+| `fcdca`（同案例 1） | 技术 hold 上「接受原稿」返回 **409 `invalid_phase`**，唯一选项只重写剧本 → 死循环 | `cf97196` | `projects.script_revision.accept_as_is` 现在对 `phase=gate_machine` + `generation_hold=technical` + `question.id=script` 也合法（见 §8 错误码 409）；快出由表行 `fast-technical-script-confirm` 自动重确认，客户端仍按 directive 执行即可 |
+| `ad1a00622062` | 资产门反复失败 + 错误卡刷屏 + 最终 gate error | `caa73e2`、`3124e21`、`cd71185`、`9934108`、`426f4cf` | 有界错误对同一 `sig` **粘滞幂等**：`policy.decide` 重复调用返回同 directive 且不再写事件；客户端仍需按 §5.5 用 `rule_id+sig` 去重、同错误只 `onError` 一次 |
+| 写稿静默卡死（无门无错误） | writing/building worker 耗尽或挂起，既不弹问题也不报错 | `6159faf` | 新事实 `stage_age_s` / `stall_paused` + 表行 `fast-write-stall-pause` → `fast-write-stall-resume`。**客户端配合**：`status∈{writing,building,paused}` 且无门时要低频问一次 `policy.decide`（约 15s 窗口，`worker_exhausted` 立即问；见 `miniprogram/utils/autopilot.js` 的 idle 分支）。用户手动暂停不会被自动 resume（decide 返回 no-op） |
+| `5695a4053fc5` | 单步生图上游失败（`no image generated`）→ `run_state.paused_by=failure` 停在「已暂停」，fast 表当时无该停点 → 静默停（当时人工重置单步恢复） | 底座：`end/render_loop.py` 的 `pause_for_failure` / `resume_paused`（失败暂停重置该步 attempts 后可续）；**本轮已落地**：事实 `render_failed` / `render_step` / `render_epoch`（见 §2.12，`end/gate_policy.py` normalize 读 `run_state.json`）+ 表行 `fast-render-failed-retry`（`projects.reset`，`budget.model=2`，`has_video:false` 硬保护）→ `fast-render-failed-error`（有界错误卡）+ 末行 `fast-unmatched-human`（fast 绝不静默停） | `paused` 不再等于「只能等人」：快出会走有界重置重试（最多 2 次，之后错误卡）；`paused_by=user` 的暂停仍必须留给用户（§5.1 第 3 行不得自动 resume/reset）。回归：`tests/test_fast_real_flow.py::Case6RenderFailureTest`、harness H7a~H7f、mock 关键词「模拟生图失败/模拟生图必败」 |
+
+阅读顺序建议：本附录 → `docs/gate-policy.md` §9（每条含根因 / 表行 / 事实 / 回归测试的文件行号）→ §10 保障矩阵
+（卡死类 × fast 机制 × refine 处理 × 测试）→ §11 十条不变式（改表 / 改解释器时的 review 清单）。
+
+**唯一客户端待办（诚实记录）**：`front/fast-driver.js` 的 `humanBusy(view)` 把 `status === 'paused'`
+判为「人工干预中」，所以 **web 快出不会对暂停项目问 `policy.decide`** —— 案例 5 的重踢与案例 6 的有界重置
+目前只在小程序 autopilot（idle 含 `paused`，§5.1 第 3 行）端到端生效。表行与事实已就绪，web 只需放行
+`paused`（或按 `render_failed` 放行）即可对齐；客户端**始终不得**自己决定 resume/reset，只执行 directive。
