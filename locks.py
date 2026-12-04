@@ -282,16 +282,70 @@ def _as_seconds(number, unit):
     return value
 
 
+def _norm_unit(unit):
+    value = str(unit or "秒").strip()
+    return "秒" if value.lower() == "s" else value
+
+
+# A shot span like 「镜头1（0-4秒）」 is a range, not a total. The old bare
+# match took the first 「N秒」 it saw, so a 0-4/4-8/… timeline locked 4 seconds.
+_DURATION_RANGE = re.compile(
+    r"(?<![\d.])(\d+(?:\.\d+)?)\s*[-–—~至到]\s*(\d+(?:\.\d+)?)\s*(分钟|分|秒|s)?",
+    re.I,
+)
+# An explicit total wins over everything; the unit is mandatory so 「共4个」
+# (a count, not a duration) can never be read as seconds.
+_TOTAL_LABEL = re.compile(r"(?:总时长|全长|总计|共)\s*[:：]?\s*(\d+(?:\.\d+)?)\s*(分钟|分|秒|s)", re.I)
+
+
+def _duration_ranges(raw):
+    spans = []
+    for match in _DURATION_RANGE.finditer(str(raw or "")):
+        unit = _norm_unit(match.group(3))
+        # A timeline may start at 0; _as_seconds rejects zero, so parse the
+        # start directly and only require the end to be positive.
+        start = float(match.group(1))
+        if unit in ("分钟", "分"):
+            start *= 60
+        end = _as_seconds(match.group(2), unit)
+        if end is None or end <= start:
+            continue
+        spans.append((start, end))
+    return spans
+
+
+def _segment_total(spans):
+    """Contiguous shot timeline starting at 0: the last end is the total."""
+    if len(spans) < 2 or spans[0][0] != 0:
+        return None
+    for previous, current in zip(spans, spans[1:]):
+        if current[0] != previous[1]:
+            return None
+    return spans[-1][1]
+
+
 def explicit_duration_seconds(text):
-    """Read a duration the user actually wrote. Genre words are not a duration."""
+    """Read a duration the user actually wrote. Genre words are not a duration.
+
+    Priority: explicit total label > 时长 label > contiguous shot timeline >
+    a lone shot span > bare 「N秒」 outside any span. Unrecognised text returns
+    None so the duration question still gets asked.
+    """
     raw = str(text or "")
+    total = _TOTAL_LABEL.search(raw)
+    if total:
+        return _as_seconds(total.group(1), _norm_unit(total.group(2)))
     labeled = re.search(r"时长\s*[:：]?\s*(\d+(?:\.\d+)?)\s*(分钟|分|秒|s)?", raw, re.I)
     if labeled:
-        unit = labeled.group(2) or "秒"
-        if str(unit).lower() == "s":
-            unit = "秒"
-        return _as_seconds(labeled.group(1), unit)
-    found = re.search(r"(?<![\d:.])(\d+(?:\.\d+)?)\s*(分钟|秒)", raw)
+        return _as_seconds(labeled.group(1), _norm_unit(labeled.group(2)))
+    spans = _duration_ranges(raw)
+    segment = _segment_total(spans)
+    if segment is not None:
+        return segment
+    if len(spans) == 1:
+        return spans[0][1]
+    stripped = _DURATION_RANGE.sub(" ", raw)
+    found = re.search(r"(?<![\d:.])(\d+(?:\.\d+)?)\s*(分钟|秒)", stripped)
     if not found:
         return None
     return _as_seconds(found.group(1), found.group(2))
@@ -459,14 +513,69 @@ def _visual_phrase(card):
     return look
 
 
-def apply_selection(locks, question, text, cards=None):
-    """Accept only an option that was shown. Anything else stays on the same question."""
+_BRIGHT_BRIEF = ("明亮", "光线充足", "充足光线", "高亮度", "亮调", "规避暗部", "避免暗部", "暗部噪点")
+_DARK_BRIEF = ("极暗", "暗调", "昏暗", "低照度", "极低照度", "低光", "弱光", "黑暗")
+_DARK_LOOK = ("极低照度", "低照度", "极暗", "暗调", "昏暗", "低光", "弱光")
+_BRIGHT_LOOK = ("柔和日光", "自然光", "明亮", "日光", "淡曝光")
+_NEON_BRIEF = ("赛博", "霓虹")
+_WATER_BRIEF = ("水彩", "手绘", "吉卜力")
+_WATER_LOOK = ("水彩", "手绘", "柔和日光")
+_NEON_LOOK = ("霓虹", "冷金属", "玻璃幕墙", "冷青")
+
+
+def brief_style_constraints(text):
+    """Lighting / medium constraints the user wrote in the brief.
+
+    Conservative: a direction is only set when its words appear without the
+    opposite direction, so mixed or silent briefs stay unconstrained.
+    """
+    raw = str(text or "")
+    bright = any(word in raw for word in _BRIGHT_BRIEF)
+    dark = any(word in raw for word in _DARK_BRIEF)
+    neon = any(word in raw for word in _NEON_BRIEF)
+    water = any(word in raw for word in _WATER_BRIEF)
+    return {
+        "lighting": "bright" if bright and not dark else ("dark" if dark and not bright else ""),
+        "medium": "neon" if neon and not water else ("water" if water and not neon else ""),
+    }
+
+
+def style_look_conflict(look, constraints):
+    """Why a card look fights the brief, or '' when it does not."""
+    look = str(look or "")
+    constraints = constraints or {}
+    if constraints.get("lighting") == "bright" and any(word in look for word in _DARK_LOOK):
+        return "原文明亮、光线充足，这张卡是低照度暗调"
+    if constraints.get("lighting") == "dark" and any(word in look for word in _BRIGHT_LOOK):
+        return "原文要求暗调，这张卡是明亮自然光"
+    if constraints.get("medium") == "neon" and any(word in look for word in _WATER_LOOK):
+        return "原文赛博霓虹，这张卡是手绘水彩"
+    if constraints.get("medium") == "water" and any(word in look for word in _NEON_LOOK):
+        return "原文手绘水彩，这张卡是赛博霓虹"
+    return ""
+
+
+def apply_selection(locks, question, text, cards=None, brief=""):
+    """Accept only an option that was shown. Anything else stays on the same question.
+
+    A style card that fights the brief's lighting/medium constraints is refused
+    with a re-ask unless the answer carries the explicit 「确认覆盖：<卡名>」
+    prefix, so an override is always a deliberate user act.
+    """
     updated = copy_locks(locks)
     question = question or {}
     name = question.get("id") or ""
     options = list(question.get("options") or [])
     if name == "style":
         options = list(style_question(cards if cards is not None else question.get("cards")).get("options") or [])
+    style_confirm = False
+    if name == "style":
+        body = " ".join(str(text or "").split())
+        for prefix in ("确认覆盖：", "确认覆盖:"):
+            if body.startswith(prefix):
+                style_confirm = True
+                text = body[len(prefix):].strip()
+                break
     picked = _exact(text, options) if name != "seam" else ""
     if name == "duration":
         seconds = parse_duration_answer(text)
@@ -511,7 +620,19 @@ def apply_selection(locks, question, text, cards=None):
         updated["source_landed"] = _LANDED_VALUE[picked]
         updated["source"] = updated["source_landed"]
     elif name == "style":
-        _apply_style(updated, picked, cards if cards is not None else question.get("cards"))
+        style_cards = cards if cards is not None else question.get("cards")
+        if picked == STYLE_RECOMMEND:
+            target = _recommend_card(style_cards)
+        else:
+            target = next((item for item in (style_cards or []) if item.get("title") == picked), None)
+        look = _visual_phrase(target) if target else ("" if picked == STYLE_RECOMMEND else picked)
+        reason = style_look_conflict(look, brief_style_constraints(brief))
+        if reason and not style_confirm:
+            return updated, (
+                "画风与原文冲突：%s。确认覆盖原文约束请回复「确认覆盖：%s」；否则换一张，或选「按你的推荐走」。"
+                % (reason, picked)
+            )
+        _apply_style(updated, picked, style_cards)
     else:
         return updated, "这一问要选给出的选项。"
     return updated, ""
@@ -696,7 +817,25 @@ def load_style_cards(text, limit=None):
     _combat, _why, _vfx, pool, _excluded, _route = module.recommend(str(text or ""))
     if not pool:
         return cards
-    matched = _match_catalog_card(pool[0][1], cards)
+    raw = str(text or "")
+    constraints = brief_style_constraints(raw)
+    matched = None
+    # A studio/director the user named in the brief outranks the genre route.
+    for card in cards:
+        head = _style_head(card.get("title"))
+        if head and head in raw:
+            matched = card
+            break
+    if matched is None:
+        # Genre order, but skip cards whose look fights the brief constraints,
+        # so 「按你的推荐走」 can never silently lock the opposite lighting.
+        for _num, name, _fight, _fx, _native, _look, _warn in pool:
+            card = _match_catalog_card(name, cards)
+            if card is not None and not style_look_conflict(card.get("look"), constraints):
+                matched = card
+                break
+    if matched is None:
+        matched = _match_catalog_card(pool[0][1], cards)
     if matched is None:
         return cards
     return [

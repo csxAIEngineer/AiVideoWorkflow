@@ -972,18 +972,20 @@ def answer_lock(project, text):
         question = (project.get("progress") or {}).get("question") or pending_question(locks)
         if question and question.get("id") == "style" and not question.get("cards"):
             question = style_question(load_style_cards(project.get("brief") or ""))
+        brief = project.get("brief") or ""
         if (question or {}).get("id") in ("model", "reference_mode"):
             updated = copy_locks(locks)
             updated["model"] = "h3"
             updated["reference_mode"] = ""
             error = ""
         else:
-            updated, error = apply_selection(locks, question, text, cards=(question or {}).get("cards"))
+            updated, error = apply_selection(
+                locks, question, text, cards=(question or {}).get("cards"), brief=brief
+            )
         if error:
             refused = dict(question or {})
             refused["reply"] = error
             return _ask_lock(project, refused)
-        brief = project.get("brief") or ""
         updated = prepare_locks(
             updated,
             brief,
