@@ -80,10 +80,19 @@ def _decode_token(token):
 def _at_script_gate(project):
     progress = project.get("progress") or {}
     question = progress.get("question") or {}
+    if question.get("id") not in ("script", "script_candidate"):
+        return False
+    if project.get("status") != "gate":
+        return False
+    if progress.get("phase") == "gate_script":
+        return True
+    # A render-precheck technical hold owned by the script (confirm stale after an
+    # earlier accept) must still allow re-confirming the current draft; otherwise
+    # repair rewrites the script forever without ever re-confirming (dead end).
+    pipeline = progress.get("pipeline") or {}
     return (
-        project.get("status") == "gate"
-        and progress.get("phase") == "gate_script"
-        and question.get("id") in ("script", "script_candidate")
+        progress.get("phase") == "gate_machine"
+        and pipeline.get("generation_hold") == "technical"
     )
 
 

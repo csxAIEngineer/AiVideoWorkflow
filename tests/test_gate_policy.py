@@ -246,6 +246,10 @@ class PerRowMatchTest(unittest.TestCase):
              {"rpc": "projects.send_message", "text": "继续"}),
             ("fast-script-suspect", gate_view(passed=True, options=["接受可疑项并继续", "根据建议修改"]),
              {"rpc": "projects.send_message", "text": "接受可疑项并继续"}),
+            ("fast-technical-script-confirm", gate_view(phase="gate_machine", question_id="script",
+                pipeline={"generation_hold": "technical", "check": "machine"},
+                options=["根据建议修改"], generation_hold="technical"),
+             {"rpc": "projects.script_revision.accept_as_is"}),
             ("fast-script-blocked-repair", gate_view(passed=False,
                 pipeline={"semantic_status": "blocked", "current": "script"}, options=["根据建议修改"]),
              {"rpc": "projects.send_message", "text": "根据建议修改"}),
@@ -646,6 +650,27 @@ class WriteStallWatchdogTest(unittest.TestCase):
     def test_fresh_write_not_stalled(self):
         d = g.decide(self._project("w4", 5), self._view(), {})
         self.assertNotIn(d["rule_id"], ("fast-write-stall-pause", "fast-write-stall-resume"))
+
+
+class ScriptGatePhaseTest(unittest.TestCase):
+    """技术校验停点若归属剧本确认失效，仍允许 accept_as_is 重新确认（否则死循环）。"""
+
+    def _proj(self, phase, qid="script", hold=None):
+        return {"status": "gate", "progress": {"phase": phase,
+                "question": {"id": qid}, "pipeline": {"generation_hold": hold or ""}}}
+
+    def test_gate_script_allowed(self):
+        from end.script_revision import _at_script_gate
+        self.assertTrue(_at_script_gate(self._proj("gate_script")))
+
+    def test_gate_machine_technical_script_allowed(self):
+        from end.script_revision import _at_script_gate
+        self.assertTrue(_at_script_gate(self._proj("gate_machine", hold="technical")))
+
+    def test_gate_machine_non_script_denied(self):
+        from end.script_revision import _at_script_gate
+        self.assertFalse(_at_script_gate(self._proj("gate_machine", qid="asset", hold="technical")))
+        self.assertFalse(_at_script_gate(self._proj("gate_machine", hold=None)))
 
 
 class ErrorStickyTest(unittest.TestCase):

@@ -208,6 +208,26 @@
       "note": "快出：废止交付门回答无效（选项全 reject），直接调 projects.render 出片"
     },
     {
+      "id": "fast-technical-script-confirm",
+      "when": {
+        "status": "gate",
+        "generation_hold": "technical",
+        "question_id": "script"
+      },
+      "do": {
+        "rpc": "projects.script_revision.accept_as_is",
+        "params": {
+          "source": "official",
+          "acknowledge_risk": true
+        }
+      },
+      "budget": {
+        "model": 1
+      },
+      "fallback": "fast-technical-repair",
+      "note": "快出：技术校验因剧本确认失效而停（曾接受但正文/上下文已变），重新按原稿确认一次解除 hold；仍停再返修"
+    },
+    {
       "id": "fast-technical-repair",
       "when": {
         "status": "gate",
