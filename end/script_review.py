@@ -212,8 +212,12 @@ def current_script(folder, spec=None):
 
 
 def brief_fingerprint(brief=""):
-    """Stable hash of the user brief (aspect line excluded), for confirm guards."""
-    kept = [line for line in str(brief or "").splitlines() if not re.match(r"^\s*画幅\s*[:：]", line)]
+    """Stable hash of the user's intent text, excluding machine-appended annotations
+    (aspect line/inline tag, uploaded-material read-image note) that mutate the brief
+    after an accept without changing the requirement."""
+    text = str(brief or "").split("已上传图素材：", 1)[0]
+    text = re.sub(r"\s*画幅\s*[:：]\s*(?:16:9|9:16|21:9)", "", text)
+    kept = [line for line in text.splitlines() if not re.match(r"^\s*画幅\s*[:：]", line)]
     return content_hash("\n".join(kept).strip())
 
 
@@ -673,10 +677,14 @@ def downstream_allowed(folder, spec=None, brief=""):
         and accept.get("acknowledged") is True
         and accept.get("script_hash") == script_hash
         and accept.get("context_hash") != context_hash
-        and accept.get("brief_hash") in (None, brief_fingerprint(brief))
+        and (
+            accept.get("brief_norm") != 2
+            or accept.get("brief_hash") == brief_fingerprint(brief)
+        )
     ):
         accept["context_hash"] = context_hash
         accept["brief_hash"] = brief_fingerprint(brief)
+        accept["brief_norm"] = 2
         state["human_accept"] = accept
         save_reviews(folder, state)
         return True, ""

@@ -465,6 +465,7 @@ def _record_accept(folder, project, official, source, wrote, intent, previous_st
         "script_hash": script_hash,
         "context_hash": context_hash,
         "brief_hash": brief_fingerprint(project.get("brief") or ""),
+        "brief_norm": 2,
         "source": source,
         "issue_state": issue_state,
         "review_status": review_status,

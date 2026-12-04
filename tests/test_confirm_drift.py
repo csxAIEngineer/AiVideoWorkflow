@@ -32,19 +32,31 @@ class ConfirmDriftTest(unittest.TestCase):
         (folder / "_内部_" / "剧本.md").write_text(script, encoding="utf-8")
         return folder
 
-    def _accept(self, folder, script_hash, context_hash="stale-context", brief_hash=None):
+    def _accept(self, folder, script_hash, context_hash="stale-context", brief_hash=None, brief_norm=None):
         row = {"acknowledged": True, "script_hash": script_hash, "context_hash": context_hash}
         if brief_hash is not None:
             row["brief_hash"] = brief_hash
+        if brief_norm is not None:
+            row["brief_norm"] = brief_norm
         (folder / "reviews.json").write_text(json.dumps({"human_accept": row}), encoding="utf-8")
 
     def test_brief_change_blocks_heal(self):
         from end.script_review import brief_fingerprint
         folder = self._folder()
         script, _ = current_script(folder)
-        self._accept(folder, content_hash(script), brief_hash=brief_fingerprint("立项原文"))
+        self._accept(folder, content_hash(script), brief_hash=brief_fingerprint("立项原文"), brief_norm=2)
         ok, _reason = downstream_allowed(folder, brief="换成另一条要求")
         self.assertFalse(ok)
+
+    def test_machine_appended_brief_still_heals(self):
+        from end.script_review import brief_fingerprint
+        folder = self._folder()
+        script, _ = current_script(folder)
+        core = "立项原文"
+        self._accept(folder, content_hash(script), brief_hash=brief_fingerprint(core), brief_norm=2)
+        appended = core + " 画幅：16:9\n已上传图素材：\n- U1\n  素材读图：主体。"
+        ok, reason = downstream_allowed(folder, brief=appended)
+        self.assertTrue(ok, reason)
 
     def test_stale_context_heals_when_script_unchanged(self):
         folder = self._folder()
