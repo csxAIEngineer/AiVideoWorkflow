@@ -18,6 +18,11 @@
 //
 // 生命周期：start(projectId) 布防（含安全巡检定时器）；stop() 撤防并清全部定时器。
 // app.js 的 watch() 每次 tick 后 feed(view) 驱动；安全巡检只是兜底，不发额外 RPC。
+//
+// paused 低频通道（仅 fast）：暂停不再一律视为人工忙。存在失败暂停迹象
+// （pipeline.render_failed / stage 前缀「已暂停：生图失败」）可立即首问一次，
+// 否则需 ~15s 未动；两次 decide 间隔 ≥15s。「用户手动暂停」由服务端返回
+// wait_human（不会自动 resume/reset），客户端只负责问得到，安全性在服务端。
 
 var FastDriver = (function () {
   const SAFETY_POLL_MS = 3000;    // 兜底巡检：重看最近视图，正常由 feed 驱动
@@ -26,6 +31,7 @@ var FastDriver = (function () {
   const RETRY_BASE_MS = 2000;     // decide/执行失败后的退避重试
   const RETRY_MAX_MS = 30000;
   const EXECUTED_CAP = 200;       // 已执行去重键上限，防无限增长
+  const PAUSED_POLL_MS = 15000;   // fast+paused：未动阈值 & 两次 decide 的最小间隔
 
   let deps = null;
   let projectId = "";
@@ -39,6 +45,9 @@ var FastDriver = (function () {
   let errorSig = "";        // 已报过错的停点签名（等视图变化或重试）
   let errorAt = 0;
   let fails = 0;
+  let lastMoveSig = "";     // 视图「动没动」的签名（比 decide sig 宽：含 message/percent/stage）
+  let lastMoveAt = 0;
+  let pausedAskedAt = 0;    // 最近一次对 paused 项目问 decide 的时刻（0=本轮暂停还没问过）
   const executed = {};      // sig|rule|params → true，客户端执行去重
   let executedKeys = [];
 
@@ -77,11 +86,46 @@ var FastDriver = (function () {
     return view.status === "gate" || !!view.can_reply;
   }
 
-  // 人工干预 / 现有保护：暂停、完成、报错、修片、debug 停点、用户正在操作。
+  // 失败暂停迹象（tick 视图 render_failed 为首选真源；判定本体在服务端 run_state.paused_by）。
+  function renderFailSign(view) {
+    if (view && view.render_failed) return true;
+    const progress = (view && view.progress) || {};
+    const pipeline = progress.pipeline || {};
+    if (pipeline.render_failed) return true;
+    return String((view && view.stage) || "").indexOf("已暂停：生图失败") === 0;
+  }
+
+  // 「动没动」签名：decide sig 之外再看 message/percent/pipeline 推进/舞台文案。
+  function moveSigOf(view) {
+    const progress = (view && view.progress) || {};
+    const pipeline = progress.pipeline || {};
+    return [
+      sigOf(view),
+      progress.message || "",
+      progress.percent || 0,
+      pipeline.current || "",
+      pipeline.action || "",
+      (view && view.stage) || "",
+      (view && view.worker_state) || "",
+    ].join("|");
+  }
+
+  function noteMovement(view) {
+    const move = moveSigOf(view);
+    if (move !== lastMoveSig) {
+      lastMoveSig = move;
+      lastMoveAt = Date.now();
+    }
+    // 离开 paused：下一次失败暂停允许立即首问。
+    if (view.status !== "paused") pausedAskedAt = 0;
+  }
+
+  // 人工干预 / 现有保护：完成、报错、修片、debug 停点、用户正在操作。
+  // paused 不再一律判忙：fast 走 evaluate 里的低频通道，手动暂停由服务端 wait_human 兜底。
   function humanBusy(view) {
     if (!view) return true;
     if (deps && typeof deps.isHumanBusy === "function" && deps.isHumanBusy(view)) return true;
-    if (view.status === "paused" || view.status === "done" || view.status === "error") return true;
+    if (view.status === "done" || view.status === "error") return true;
     const progress = view.progress || {};
     if (progress.retouching) return true;
     if (view.debug_llm || progress.debug_llm || view.debug_stop || progress.debug_stop) return true;
@@ -104,6 +148,9 @@ var FastDriver = (function () {
     errorSig = "";
     errorAt = 0;
     fails = 0;
+    lastMoveSig = "";
+    lastMoveAt = 0;
+    pausedAskedAt = 0;
     Object.keys(executed).forEach((key) => { delete executed[key]; });
     executedKeys = [];
   }
@@ -119,13 +166,17 @@ var FastDriver = (function () {
     }
     stop();
     projectId = id;
+    lastMoveAt = Date.now(); // 新布防：无失败迹象的暂停先等 ~15s 未动再问
     if (deps) safetyTimer = setInterval(safetyPoll, SAFETY_POLL_MS);
   }
 
   function safetyPoll() {
     if (!deps || !projectId) return;
     const view = (typeof deps.getView === "function" && deps.getView()) || lastView;
-    if (view && view.id === projectId) evaluate(view);
+    if (view && view.id === projectId) {
+      noteMovement(view);
+      evaluate(view);
+    }
   }
 
   function scheduleRetry() {
@@ -148,8 +199,11 @@ var FastDriver = (function () {
 
   async function execute(directive, view, sig, pid) {
     const params = Object.assign({}, directive.params || {}, { id: pid });
-    const key = sig + "|" + (directive.rule_id || "") + "|" + JSON.stringify(directive.params || {});
-    if (executed[key]) return; // 同停点同规则同参数只执行一次（服务端预算之外的客户端去重）
+    // 去重键带 budget_left：服务端明确给了新的预算余量（如有界 reset×2 的第 2 次）才放行，
+    // 幂等重问返回同 directive（同 budget_left）时仍然只执行一次。
+    const key = sig + "|" + (directive.rule_id || "") + "|" + JSON.stringify(directive.params || {})
+      + "|" + (directive.budget_left == null ? "" : directive.budget_left);
+    if (executed[key]) return; // 同停点同规则同参数同预算只执行一次（服务端预算之外的客户端去重）
     rememberExecuted(key);
     execAt = Date.now();
     if (deps.onDecision) deps.onDecision(directive, view);
@@ -179,13 +233,25 @@ var FastDriver = (function () {
     if (!deps || !projectId || inFlight) return;
     if (!view || view.id !== projectId) return;
     if (view.mode !== "fast") return;
-    if (!atStop(view) || humanBusy(view)) return;
+    const paused = view.status === "paused";
+    if (!atStop(view) && !paused) return;
+    if (humanBusy(view)) return;
     const pid = projectId;
     const sig = sigOf(view);
     const now = Date.now();
+    // 失败暂停新轮次：离开过 paused（pausedAskedAt 归零）且 view 有失败迹象 → 立即首问一次。
+    const freshFailPause = paused && pausedAskedAt === 0 && renderFailSign(view);
+    if (paused) {
+      // fast+paused 低频通道：失败迹象可立即首问一次，否则须 ~15s 未动；两问 ≥15s。
+      const idle = now - lastMoveAt >= PAUSED_POLL_MS;
+      if (!freshFailPause && !idle) return;
+      if (now - pausedAskedAt < PAUSED_POLL_MS) return;
+    }
     if (sig === errorSig && now - errorAt < REDECIDE_MS) return; // 已报错：等重试间隔或视图变化
-    if (sig === decidedSig && now - decidedAt < REDECIDE_MS) return; // 已问过：等服务端幂等窗口过去
+    // 新轮次失败暂停的首问不受上一轮同 sig 冷却限制；其余同 sig 冷却照旧（不得循环问）。
+    if (!freshFailPause && sig === decidedSig && now - decidedAt < REDECIDE_MS) return;
     if (now - execAt < EXEC_COOLDOWN_MS) return; // 刚执行完：等视图跟上
+    if (paused) pausedAskedAt = now;
     inFlight = true;
     let directive = null;
     try {
@@ -231,6 +297,7 @@ var FastDriver = (function () {
     if (!view) return;
     lastView = view;
     if (!projectId || view.id !== projectId) return;
+    noteMovement(view);
     evaluate(view);
   }
 

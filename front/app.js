@@ -2500,7 +2500,7 @@ const TICK_FIELDS = [
   "created_at", "started_at", "updated_at", "finished_at", "prompt_id",
   "video_file", "has_video", "has_spec", "model", "model_label", "template",
   "template_label", "debug_llm", "debug_stop", "mode", "progress", "can_reply",
-  "question", "generation_hold", "render_recovery", "option_effects",
+  "question", "generation_hold", "render_recovery", "render_failed", "option_effects",
   "content_revision", "worker_state", "worker_kind", "worker_wait_position",
 ];
 
