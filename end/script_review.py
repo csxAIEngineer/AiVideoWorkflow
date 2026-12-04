@@ -211,29 +211,38 @@ def current_script(folder, spec=None):
     return disk or spec_text, ""
 
 
-def brief_fingerprint(brief=""):
-    """Stable hash of the user's intent text, excluding machine-appended annotations
-    (aspect line/inline tag, uploaded-material read-image note) that mutate the brief
-    after an accept without changing the requirement."""
+def clean_brief(brief=""):
+    """The user's intent text only. Machine-appended annotations (aspect line/inline
+    tag, uploaded-material read-image note) are NOT part of the requirement and must
+    never enter confirm hashes."""
     text = str(brief or "").split("已上传图素材：", 1)[0]
     text = re.sub(r"\s*画幅\s*[:：]\s*(?:16:9|9:16|21:9)", "", text)
     kept = [line for line in text.splitlines() if not re.match(r"^\s*画幅\s*[:：]", line)]
-    return content_hash("\n".join(kept).strip())
+    return "\n".join(kept).strip()
 
 
-def story_context(folder, brief=""):
-    """Only text already stored. Missing previous episodes stay missing."""
+def brief_fingerprint(brief=""):
+    """Stable hash of the user's intent text (machine annotations excluded)."""
+    return content_hash(clean_brief(brief))
+
+
+def story_context(folder, brief="", rich=False):
+    """Only text already stored. Missing previous episodes stay missing.
+
+    DEFAULT = confirm/hash context: clean user brief + stable upstream (intel card /
+    previous-episode chain). Machine artifacts (read-image note, mutable 剧本过程
+    log) are NEVER hashed, so a confirm cannot drift on its own.
+    rich=True keeps the machine artifacts for review prompts only.
+    """
     folder = Path(folder)
     parts = []
-    kept = []
-    for line in str(brief or "").splitlines():
-        if re.match(r"^\s*画幅\s*[:：]", line):
-            continue
-        kept.append(line)
-    brief = "\n".join(kept).strip()
+    brief = clean_brief(brief) if not rich else "\n".join(
+        line for line in str(brief or "").splitlines() if not re.match(r"^\s*画幅\s*[:：]", line)
+    ).strip()
     if brief:
         parts.append("用户立项原文：\n" + brief)
-    for name in ("对标情报卡.md", "剧本过程.md"):
+    names = ("对标情报卡.md", "剧本过程.md") if rich else ("对标情报卡.md",)
+    for name in names:
         body = _read(folder / "_内部_" / name)
         if body:
             parts.append(name + "：\n" + body)
@@ -808,7 +817,7 @@ def disk_source_hash(folder, brief=""):
     blob = json.dumps(
         {
             "assets": spec.get("assets") or [],
-            "context": story_context(folder, brief),
+            "context": story_context(folder, brief, rich=True),
             "feed": spec.get("feed") or "",
             "image_prompts": spec.get("image_prompts") or "",
             "script": script,
