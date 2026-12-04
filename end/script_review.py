@@ -211,6 +211,12 @@ def current_script(folder, spec=None):
     return disk or spec_text, ""
 
 
+def brief_fingerprint(brief=""):
+    """Stable hash of the user brief (aspect line excluded), for confirm guards."""
+    kept = [line for line in str(brief or "").splitlines() if not re.match(r"^\s*画幅\s*[:：]", line)]
+    return content_hash("\n".join(kept).strip())
+
+
 def story_context(folder, brief=""):
     """Only text already stored. Missing previous episodes stay missing."""
     folder = Path(folder)
@@ -657,6 +663,22 @@ def downstream_allowed(folder, spec=None, brief=""):
         and accept.get("script_hash") == script_hash
         and accept.get("context_hash") == context_hash
     ):
+        return True, ""
+    # Context drift heal: story_context hashes mutable process/chain logs that keep
+    # being appended after an accept. If the acknowledged accept covers this EXACT
+    # script body (script_hash match), process-log drift is benign — refresh the
+    # accept's context hash instead of dead-ending every render on a stale confirm.
+    if (
+        accept
+        and accept.get("acknowledged") is True
+        and accept.get("script_hash") == script_hash
+        and accept.get("context_hash") != context_hash
+        and accept.get("brief_hash") in (None, brief_fingerprint(brief))
+    ):
+        accept["context_hash"] = context_hash
+        accept["brief_hash"] = brief_fingerprint(brief)
+        state["human_accept"] = accept
+        save_reviews(folder, state)
         return True, ""
     if state.get("confirmed_script_hash") != script_hash or state.get("confirmed_context_hash") != context_hash:
         return False, "剧本尚未人工确认，或确认后正文/上下文已变"

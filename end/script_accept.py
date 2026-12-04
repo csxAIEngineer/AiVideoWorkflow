@@ -9,7 +9,7 @@ from pathlib import Path
 
 from end.history_keep import ArchiveError, snapshot_project
 from end.render_loop import project_lock
-from end.script_review import content_hash, issue_fingerprint, load_reviews, row_context_hash, save_reviews, story_context
+from end.script_review import brief_fingerprint, content_hash, issue_fingerprint, load_reviews, row_context_hash, save_reviews, story_context
 
 _ACCEPT_NAME = "按稿继续幂等.json"
 _SOURCES = ("official", "draft", "opinion", "editor")
@@ -464,6 +464,7 @@ def _record_accept(folder, project, official, source, wrote, intent, previous_st
         "acknowledged": True,
         "script_hash": script_hash,
         "context_hash": context_hash,
+        "brief_hash": brief_fingerprint(project.get("brief") or ""),
         "source": source,
         "issue_state": issue_state,
         "review_status": review_status,
