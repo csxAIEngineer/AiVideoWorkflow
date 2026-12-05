@@ -76,3 +76,16 @@ client.download_image(task.url, "hero.png")
 `workflows/` 是可拖进 Comfy Desktop 的示例工作流。`pipeline/` 只留岷江未晚示例 JSON。
 
 技能只有一套模版 `short-drama-director`。追问稿在 `AI/skills/short-drama-director/host/`。写稿按阶段读取同目录下的 `sd-*-engine`。上游原文来自 https://github.com/lixiaoxiao9888-create/manju-laoli-skill ，`main` 的 `a06451b07acc2a24a2dc909f88b4469e2495eb32`。页面默认停在提示词和看板，出图是另一步。
+
+## 测试
+
+全量测试封装为固定流程，单一入口 `scripts/run_tests.sh`（零新依赖，默认全离线、不调真实模型/后端）：
+
+```bash
+scripts/run_tests.sh          # manifest / backend / web / mini-static / mini-e2e 五层
+scripts/run_tests.sh --real   # 追加真实模型流程验证（止于 feed，耗额度）
+scripts/run_tests.sh --list   # 测试点清单
+scripts/run_tests.sh --only backend
+```
+
+分层与测试点详见 [docs/testing.md](docs/testing.md)；门策略/快出/精修"不卡机检"的案例与保障矩阵见 [docs/gate-policy.md](docs/gate-policy.md) §9–§11。
