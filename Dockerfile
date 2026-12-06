@@ -27,9 +27,12 @@ COPY AI/skills ./AI/skills
 COPY Agents ./Agents
 COPY end ./end
 COPY front ./front
-# Only the video catalog ships in the image. config/qwen.json (env=test) must
+# Only these config files ship in the image. config/qwen.json (env=test) must
 # not override QWEN_BASE_URL / key-var selection in container deployments.
-COPY config/video_catalog.json ./config/
+# gate_policy.json + tier_capabilities.json are runtime data for end/gate_policy.py
+# and end/tier.py: every project RPC hits the tier gate, so a missing file
+# fails projects.list (empty history menu on the deployed server).
+COPY config/video_catalog.json config/gate_policy.json config/tier_capabilities.json ./config/
 COPY deploy/entrypoint.sh /entrypoint.sh
 
 RUN chmod +x /entrypoint.sh \
