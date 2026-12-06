@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>reyvAI · Pro 节点图画布 — 设计预览</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #fbf7f1;
+    --side: #f3eee6;
+    --line: #e6dfd4;
+    --text: #1f1f1f;
+    --muted: #8a8176;
+    --bubble: #f4efe6;
+    --paper: #fffdfb;
+    --accent: #4d6bfe;
+    --green: #0d7a45;
+    --green-bg: #e7f6ee;
+    --amber: #9a6700;
+    --amber-bg: #fff6e8;
+    --red: #b42318;
+    --red-bg: #fff2f0;
+  }
+  html[data-theme="dark"] {
+    --bg: #0c0c0e;
+    --side: #141416;
+    --line: #2c2c31;
+    --text: #eceae6;
+    --muted: #a39e96;
+    --bubble: #232328;
+    --paper: #161618;
+    --accent: #aebbe8;
+    --green: #7cd6a4;
+    --green-bg: #13241b;
+    --amber: #e2c07a;
+    --amber-bg: #262015;
+    --red: #f0a8a2;
+    --red-bg: #2a1a19;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    font-family: "Segoe UI", "PingFang SC", "Hiragino Sans GB", sans-serif;
+    color: var(--text);
+    background: var(--bg);
+    display: flex;
+    flex-direction: column;
+  }
+  .app-bar {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 48px;
+    padding: 8px 14px;
+    border-bottom: 1px solid var(--line);
+    background: var(--paper);
+  }
+  .brand { font-weight: 650; font-size: 15px; }
+  .spacer { flex: 1; }
+  .pill {
+    border: 1px solid var(--line);
+    background: transparent;
+    color: var(--muted);
+    border-radius: 999px;
+    padding: 4px 12px;
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .pill:hover { border-color: var(--accent); color: var(--accent); }
+  .badge {
+    display: inline-flex; align-items: center; gap: 5px;
+    border-radius: 999px; padding: 3px 10px; font-size: 12px; font-weight: 600;
+    border: 1px solid #d5dcf3; background: #eef1fb; color: #3d4e8a;
+  }
+  html[data-theme="dark"] .badge { border-color: #3a4158; background: #22283a; color: var(--accent); }
+  .badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .stage-bar {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--line);
+    background: var(--paper);
+  }
+  .stage-bar .seg {
+    border: 1px solid var(--line); background: transparent; color: var(--muted);
+    border-radius: 999px; padding: 5px 14px; font: inherit; font-size: 13px; cursor: pointer;
+  }
+  .stage-bar .seg.on { background: #e8f0ff; border-color: #c9d4ff; color: var(--accent); font-weight: 650; }
+  html[data-theme="dark"] .stage-bar .seg.on { background: #1c2230; border-color: #3a4158; }
+  .main { flex: 1; overflow: hidden; display: flex; flex-direction: column; min-height: 0; }
+  .body { flex: 1; display: flex; min-height: 0; }
+  .canvas-wrap { flex: 1; position: relative; min-width: 0; overflow: auto; background:
+    linear-gradient(var(--line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--line) 1px, transparent 1px);
+    background-size: 24px 24px;
+    background-color: var(--bg);
+  }
+  #canvas { position: relative; min-width: 900px; min-height: 620px; }
+  #edges { position: absolute; top: 0; left: 0; pointer-events: none; }
+  #edges line { stroke: var(--muted); stroke-width: 1.5; }
+  #edges line.solid { stroke: #6b7280; stroke-width: 1.5; }
+  #edges line.ghost { stroke: var(--muted); stroke-dasharray: 4 4; stroke-width: 1.2; }
+  html[data-theme="dark"] #edges line.solid { stroke: #4a5166; }
+  .node {
+    position: absolute;
+    border: 1px solid var(--line);
+    background: var(--paper);
+    border-radius: 10px;
+    padding: 9px 11px;
+    font-size: 12px;
+    line-height: 1.4;
+    box-shadow: 0 2px 8px rgba(0,0,0,.05);
+  }
+  .node .kind {
+    display: inline-block; font-size: 10px; padding: 1px 7px; border-radius: 999px;
+    background: var(--bubble); color: var(--muted); border: 1px solid var(--line);
+  }
+  .node .title { font-weight: 650; font-size: 13px; margin-top: 6px; }
+  .node .sub { color: var(--muted); font-size: 11px; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .node .spec { color: var(--accent); font-size: 11px; margin-top: 2px; }
+  .node .prov { color: var(--muted); font-size: 10px; margin-top: 5px; border-top: 1px dashed var(--line); padding-top: 4px; }
+  .node.ghost { border-style: dashed; opacity: .68; }
+  .node.ghost .title { color: var(--muted); }
+  .node.is-source { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .node.is-dirty { border: 1px dashed var(--amber); box-shadow: 0 0 0 1px var(--amber); }
+  .chip {
+    display: inline-block; font-size: 10px; padding: 1px 7px; border-radius: 999px;
+    margin-left: 6px; vertical-align: 1px; font-weight: 600;
+  }
+  .chip.source { background: #e8f0ff; color: var(--accent); }
+  .chip.dirty { background: var(--amber-bg); color: var(--amber); }
+  html[data-theme="dark"] .chip.source { background: #1c2230; }
+  .coach {
+    position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%);
+    background: var(--paper); border: 1px solid var(--line); border-radius: 14px;
+    padding: 18px 20px; max-width: 320px; text-align: center; color: var(--muted);
+    font-size: 13px; line-height: 1.7; box-shadow: 0 12px 32px rgba(0,0,0,.14);
+  }
+  .coach b { color: var(--accent); }
+  .legend {
+    position: absolute; left: 12px; bottom: 12px; background: var(--paper);
+    border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; font-size: 11px;
+    color: var(--muted); line-height: 1.8;
+  }
+  .legend i { display: inline-block; width: 14px; height: 0; border-top: 1.5px solid #6b7280; margin-right: 6px; vertical-align: middle; }
+  .legend i.dashed { border-top: 1.5px dashed var(--amber); }
+  .legend i.blue { border-top: 2px solid var(--accent); }
+  .inspector {
+    flex: none; width: 300px; border-left: 1px solid var(--line); background: var(--paper);
+    display: flex; flex-direction: column; overflow: auto;
+  }
+  .insp-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+  .insp-head b { font-size: 14px; }
+  .insp-body { padding: 14px; font-size: 13px; line-height: 1.6; }
+  .insp-coach { color: var(--muted); }
+  .insp-coach b { color: var(--accent); }
+  .insp-meta { color: var(--muted); font-size: 12px; margin: 0 0 6px; }
+  .insp-field-label { display: block; margin: 10px 0 4px; color: var(--muted); font-size: 11px; }
+  textarea {
+    width: 100%; border: 1px solid var(--line); border-radius: 10px; background: var(--bubble);
+    color: var(--text); font: inherit; font-size: 13px; line-height: 1.55; padding: 10px; resize: none; min-height: 120px;
+  }
+  .insp-actions { display: flex; gap: 8px; margin-top: 12px; }
+  .insp-actions button {
+    border: 1px solid var(--line); background: transparent; color: var(--text);
+    border-radius: 999px; padding: 7px 14px; font: inherit; font-size: 13px; cursor: pointer;
+  }
+  .insp-actions .submit { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+  html[data-theme="dark"] .insp-actions .submit { color: #141416; }
+  .insp-status { color: var(--green); font-size: 12px; margin: 12px 0 0; }
+  .insp-status .dirty { color: var(--amber); }
+  .p-fields { border: 1px dashed var(--line); border-radius: 10px; padding: 8px 10px; margin-top: 12px; }
+  .p-fields h5 { margin: 0 0 6px; font-size: 11px; color: var(--muted); font-weight: 600; }
+  .p-fields .row { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); padding: 2px 0; }
+  .p-fields .row b { color: var(--text); font-weight: 600; }
+</style>
+</head>
+<body>
+  <header class="app-bar">
+    <span class="brand">reyvAI</span>
+    <span class="badge">精修</span>
+    <span class="spacer"></span>
+    <button class="pill" id="theme-toggle" type="button">浅色 / 深色</button>
+  </header>
+
+  <div class="stage-bar">
+    <button class="seg on" type="button" id="demo-full" title="演示状态：节点图全景">画布</button>
+    <button class="seg" type="button" id="demo-patch" title="演示状态：选中 shot + patch 后脏集高亮">预览</button>
+    <span class="spacer"></span>
+    <button class="seg on" type="button">节点检查器</button>
+    <button class="seg" type="button">−</button>
+    <button class="seg" type="button">+</button>
+    <button class="seg" type="button">适应画面</button>
+  </div>
+
+  <main class="main">
+    <div class="body">
+      <div class="canvas-wrap">
+        <div id="canvas">
+          <svg id="edges" xmlns="http://www.w3.org/2000/svg"></svg>
+          <div id="nodes"></div>
+          <div class="coach" id="coach">
+            <b>点画布上的节点</b>，右边就是它的检查器。<br />
+            改正文 → 提交 → 只会重跑受影响的下游。
+          </div>
+          <div class="legend">
+            <span><i class="blue"></i>选中 / 改动的源</span><br />
+            <span><i class="dashed"></i>脏集下游（受影响）</span><br />
+            <span><i></i>派生实边</span> · <span><i class="dashed"></i>未物化占位</span>
+          </div>
+        </div>
+      </div>
+      <aside class="inspector" aria-label="节点检查器">
+        <div class="insp-head"><b>节点检查器</b><button class="pill" type="button">刷新</button></div>
+        <div class="insp-body">
+          <div id="insp-coach" class="insp-coach">
+            <b>还没有选中节点。</b><br /><br />
+            从画布上选一个节点，这里会显示它的正文、修订、谱系和可编辑字段。
+          </div>
+          <div id="insp-editor" style="display:none;">
+            <p class="insp-meta">镜头 · S01 <span class="badge">draft</span></p>
+            <p class="insp-meta">shot:4 · 修订 3 · spec_ref S01</p>
+            <label class="insp-field-label" for="shot-text">正文（该镜头的 prompt）</label>
+            <textarea id="shot-text">低机位跟拍，主角侧身穿过雨夜街口，霓虹在积水里拉出冷色反光，收在回头一瞬。</textarea>
+            <div class="insp-actions">
+              <button class="submit" type="button">提交修改</button>
+              <button type="button">回滚</button>
+            </div>
+            <p class="insp-status">已保存，影响：<span class="dirty">出镜</span>，重跑：出镜</p>
+            <div class="p-fields">
+              <h5>P1 可控分镜（未设置时灰显，加字段不动核心）</h5>
+              <div class="row"><span>机位 camera</span><b>未设置</b></div>
+              <div class="row"><span>动作 action</span><b>未设置</b></div>
+              <div class="row"><span>时长 duration</span><b>未设置</b></div>
+            </div>
+            <div class="p-fields">
+              <h5>P2 可控生图（seed / 参考图 / 候选）</h5>
+              <div class="row"><span>seed</span><b>未设置</b></div>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </main>
+
+  <script>
+    (function () {
+      var NODES = [
+        { id: "brief", kind: "需求", title: "需求", sub: "未物化", col: 0, ghost: true, w: 200 },
+        { id: "script:1", kind: "剧本", title: "剧本", sub: "script:1 · 修订 3 · 已确认", prov: "qwen3.8-flash · script_version v2", col: 0, w: 232 },
+        { id: "asset:2", kind: "资产", title: "资产 · 图1", sub: "asset:2 · 修订 1", spec: "spec_ref 图1", col: 1, w: 232 },
+        { id: "asset:3", kind: "资产", title: "资产 · 图2", sub: "asset:3 · 修订 1", spec: "spec_ref 图2", col: 1, w: 232 },
+        { id: "shot:4", kind: "镜头", title: "镜头 · S01", sub: "shot:4 · 修订 2", spec: "spec_ref S01", col: 1, w: 232 },
+        { id: "shot:5", kind: "镜头", title: "镜头 · S02", sub: "shot:5 · 修订 1", spec: "spec_ref S02", col: 1, w: 232 },
+        { id: "image", kind: "图片", title: "图片", sub: "未物化", col: 2, ghost: true, w: 190 },
+        { id: "clip", kind: "出镜", title: "出镜", sub: "未物化", col: 2, ghost: true, w: 190 },
+        { id: "join", kind: "拼接", title: "拼接", sub: "未物化", col: 2, ghost: true, w: 190 },
+        { id: "film", kind: "成片", title: "成片", sub: "虚拟 sink", col: 2, ghost: true, w: 190 }
+      ];
+      var EDGES = [
+        { from: "script:1", to: "asset:2", ghost: false },
+        { from: "script:1", to: "asset:3", ghost: false },
+        { from: "script:1", to: "shot:4", ghost: false },
+        { from: "script:1", to: "shot:5", ghost: false },
+        { from: "asset:2", to: "image", ghost: true },
+        { from: "asset:3", to: "image", ghost: true },
+        { from: "shot:4", to: "clip", ghost: true },
+        { from: "shot:5", to: "clip", ghost: true },
+        { from: "image", to: "clip", ghost: true },
+        { from: "clip", to: "join", ghost: true },
+        { from: "join", to: "film", ghost: true }
+      ];
+      var colX = [24, 320, 660];
+      var pos = {};
+
+      function kindChip(n) {
+        return '<span class="kind">' + n.kind + '</span>';
+      }
+      function build() {
+        var host = document.getElementById('nodes');
+        host.innerHTML = '';
+        var colY = [24, 24, 24];
+        NODES.forEach(function (n) {
+          var el = document.createElement('div');
+          el.className = 'node' + (n.ghost ? ' ghost' : '');
+          el.id = 'node-' + n.id;
+          el.style.left = colX[n.col] + 'px';
+          el.style.top = colY[n.col] + 'px';
+          el.style.width = n.w + 'px';
+          var html = kindChip(n);
+          html += '<div class="title">' + n.title + '</div>';
+          html += '<div class="sub">' + n.sub + '</div>';
+          if (n.spec) html += '<div class="spec">' + n.spec + '</div>';
+          if (n.prov) html += '<div class="prov">▸ 谱系：' + n.prov + '</div>';
+          el.innerHTML = html;
+          host.appendChild(el);
+          colY[n.col] += el.offsetHeight + 16;
+        });
+        // set canvas height
+        var maxY = 24;
+        NODES.forEach(function (n) { var r = document.getElementById('node-' + n.id); maxY = Math.max(maxY, r.offsetTop + r.offsetHeight); });
+        document.getElementById('canvas').style.minHeight = (maxY + 24) + 'px';
+      }
+
+      function drawEdges() {
+        var canvas = document.getElementById('canvas');
+        var w = canvas.offsetWidth;
+        var h = canvas.offsetHeight;
+        var svg = document.getElementById('edges');
+        svg.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
+        svg.setAttribute('width', w);
+        svg.setAttribute('height', h);
+        svg.innerHTML = '';
+        EDGES.forEach(function (e) {
+          var s = document.getElementById('node-' + e.from);
+          var t = document.getElementById('node-' + e.to);
+          if (!s || !t) return;
+          var x1, y1, x2, y2;
+          if (s.offsetLeft === t.offsetLeft) {
+            // same column: vertical
+            x1 = s.offsetLeft + s.offsetWidth / 2;
+            y1 = s.offsetTop + s.offsetHeight;
+            x2 = t.offsetLeft + t.offsetWidth / 2;
+            y2 = t.offsetTop;
+          } else {
+            x1 = s.offsetLeft + s.offsetWidth;
+            y1 = s.offsetTop + s.offsetHeight / 2;
+            x2 = t.offsetLeft;
+            y2 = t.offsetTop + t.offsetHeight / 2;
+          }
+          var line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+          line.setAttribute('x1', x1); line.setAttribute('y1', y1);
+          line.setAttribute('x2', x2); line.setAttribute('y2', y2);
+          line.setAttribute('class', e.ghost ? 'ghost' : 'solid');
+          svg.appendChild(line);
+        });
+      }
+
+      function applyState(state) {
+        var shot = document.getElementById('node-shot:4');
+        var clip = document.getElementById('node-clip');
+        var coach = document.getElementById('coach');
+        var inspCoach = document.getElementById('insp-coach');
+        var inspEditor = document.getElementById('insp-editor');
+        if (state === 'full') {
+          shot.classList.remove('is-source');
+          clip.classList.remove('is-dirty');
+          removeChip(shot);
+          removeChip(clip);
+          coach.style.display = 'block';
+          inspCoach.style.display = 'block';
+          inspEditor.style.display = 'none';
+        } else {
+          shot.classList.add('is-source');
+          clip.classList.add('is-dirty');
+          coach.style.display = 'none';
+          inspCoach.style.display = 'none';
+          inspEditor.style.display = 'block';
+          // append source/dirty chips for clarity
+          ensureChip(shot, '已改 · 修订 3', 'source');
+          ensureChip(clip, '受影响 · 将重跑出镜', 'dirty');
+        }
+      }
+      function ensureChip(el, text, cls) {
+        if (el.querySelector('.chip')) return;
+        var c = document.createElement('span');
+        c.className = 'chip ' + cls;
+        c.textContent = text;
+        var title = el.querySelector('.title');
+        if (title) title.appendChild(c);
+      }
+      function removeChip(el) {
+        var c = el.querySelector('.chip');
+        if (c) c.remove();
+      }
+
+      // wire demo controls
+      document.getElementById('theme-toggle').addEventListener('click', function () {
+        var html = document.documentElement;
+        html.dataset.theme = html.dataset.theme === 'dark' ? 'light' : 'dark';
+      });
+
+      // 用「画布 / 预览」这对按钮作为两个演示状态切换：画布=全景，预览=选中+脏集
+      var canvasBtn = document.getElementById('demo-full');
+      var previewBtn = document.getElementById('demo-patch');
+      canvasBtn.addEventListener('click', function () {
+        canvasBtn.classList.add('on'); previewBtn.classList.remove('on');
+        applyState('full');
+      });
+      previewBtn.addEventListener('click', function () {
+        previewBtn.classList.add('on'); canvasBtn.classList.remove('on');
+        applyState('patch');
+      });
+
+      build();
+      requestAnimationFrame(drawEdges);
+      window.addEventListener('resize', drawEdges);
+    })();
+  </script>
+</body>
+</html>

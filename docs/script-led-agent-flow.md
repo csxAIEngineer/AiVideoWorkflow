@@ -1,10 +1,24 @@
 # 编剧主导流程改造计划
 
-状态：准备方案。本文只描述要改什么，没有改业务代码，没有改 12 个子技能正文，没有改配置，也没有跑模型或出片。
+状态：**部分已落地**。本文原是「准备方案」（只描述要改什么，没改业务代码）；其后 Pro P0 的
+**确认版本对象 / 剧情权结构规则 / 归属路由**已在 `end/script_authority.py`（新文件）+ `end/server.py`
+落地，本文其余部分仍是**方案描述**。分析结论**不重写**，只在下方「落地状态」标注哪些已落地、哪些仍是方案；
+12 个子技能正文、配置、模型出片仍未改。
 
-基线：远程 `main` 的 `f60e9a015d19520d3afd16d0de7db0c3992b1ef2`。行号对应该提交。你 Mac 上未提交的改动不在这棵远程树上，本文不覆盖那些改动。
+**落地状态（相对本文）**
 
-这不是排期，也不是已经落地的行为。人日不写。是否开做、先做哪一刀，等你拍板。
+- 已落地（`end/script_authority.py`，配合 `end/server.py` 的 RPC 与 `_follow_auto_gate` 钩子）：
+  - 确认版本对象：`confirm` / `current` / `is_current` / `downstream_version`（:177-223）；
+  - 剧情权结构规则：`check`（:227-265，纯函数、不调模型）；
+  - 归属路由：`classify_owner` / `route_failure`（:285-370）。
+- 仍是方案 / 局限：
+  - 按归属返修只在 `action=="rewrite"` 前裁决**一次**（`end/server.py:_follow_auto_gate` :1717-1731 的 P6 钩子），
+    第 3 节表格里的其余写入口（画布手改 / retouch / `WRITE_STAGES` 等）仍未接；
+  - 语义判断仍没有——仍是结构规则，非语义裁判（`test_semantic_rewrite_is_NOT_detected_HONEST_BOUNDARY` 钉住）；
+  - `script_feed_diff.py` 仍未接入 End；旧项目仍无确认版本（`current()` 对无版本文件返回 `None`）。
+
+基线：远程 `main` 的 `f60e9a015d19520d3afd16d0de7db0c3992b1ef2`（本文行号对应该提交）。落地代码在本工作区，
+行号以 `end/script_authority.py` / `end/server.py` 为准。
 
 ## 目标
 
@@ -43,14 +57,14 @@ Front、End、AI 仍是目录之间的 JSON-RPC。
 - 画布可以改单块提示词。`end/revise.py` 里剧本和分镜走整段 suite，资产和镜头走单块图。保存只写文字。`save_project_content` 不作废成片，也不检查是否改了剧情。从剧本重跑会清下游；从分镜、资产或镜头重跑只作废对应出片步骤，不要求回到编剧。
 - 单块守卫能发现新增的 `图N`、`A/P/U` 号和镜头引用。它不能发现同一批编号里换了动机、因果或台词。
 
-### 缺失
+### 缺失（现状标注：前三项已落地，见文首「落地状态」）
 
-- 没有「已确认剧本」这个系统对象。确认后的正文、版本和确认时间没有单独落下。后续任何写者都可以改掉 `spec.script` 或下游正文，而不经过剧本门。
-- 没有跨阶段的剧情权检查。结构检查（图号、投喂标题、六问、H3 六段）通过，不表示人物动机、因果和情绪基调还在。
-- 没有「下游想改剧情就升级到编剧」的执行路径。就地返修、画布保存、单块 revise、retouch、未开锁定机的 `WRITE_STAGES`，都不会因为语义越界而停到剧本门。
-- 质检不会按归属改路由。格式问题、资产问题和剧情问题现在共用「重写当前阶段」。
-- `script_feed_diff.py` 未接入 End。技能里的回退上游没有对应的代码动作。
-- 旧项目没有确认版本。不能假设磁盘上的剧本已经被人确认过。
+- 【已实现】没有「已确认剧本」这个系统对象。确认后的正文、版本和确认时间没有单独落下。→ 现由 `end/script_authority.py` 的 `confirm/current/is_current/downstream_version` 提供确认版本对象 `{hash, version, source, at}`。
+- 【已实现·仍是结构规则】没有跨阶段的剧情权检查。结构检查（图号、投喂标题、六问、H3 六段）通过，不表示人物动机、因果和情绪基调还在。→ 现由 `script_authority.check()` 提供结构规则（台词原文/角色名/越权写 `script`），**语义判断仍没有**（动机/因果/情绪基调抓不住）。
+- 【已实现·只在 rewrite 前裁决一次】没有「下游想改剧情就升级到编剧」的执行路径。就地返修、画布保存、单块 revise、retouch、未开锁定机的 `WRITE_STAGES`，都不会因为语义越界而停到剧本门。→ 现由 `route_failure` 提供，但只在 `_follow_auto_gate` 的 `action=="rewrite"` 前裁决一次；画布保存、单块 revise、retouch、未开锁定机的 `WRITE_STAGES` 等其余写入口**仍未接**。
+- 【已实现】质检不会按归属改路由。格式问题、资产问题和剧情问题现在共用「重写当前阶段」。→ 现由 `classify_owner` + `route_failure` 分流到 script/asset/storyboard/feed/unknown。
+- 【仍是方案】`script_feed_diff.py` 未接入 End。技能里的回退上游没有对应的代码动作。
+- 【仍是方案/待定】旧项目没有确认版本。不能假设磁盘上的剧本已经被人确认过（`current()` 对无版本文件返回 `None`）。
 
 ## 2. 只改提示词，和必须用代码卡住
 

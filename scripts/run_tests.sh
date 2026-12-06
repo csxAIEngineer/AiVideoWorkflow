@@ -115,15 +115,18 @@ AiVideo 测试点清单（固定流程 scripts/run_tests.sh）
 [3 web] web 前端 node 测试
   - tests/test_watch_poll.js（轮询/快照/驱动布防撤防，9 断言）
   - tests/test_front_auth.js（登录/401/主题/静态接线，7 断言）
+  - tests/test_fast_driver.js（快出 paused 低频通道/失败迹象首问/间隔下限，5 断言）
 
-[4 mini-static] 小程序静态自检 dev/check.js（7 组）
+[4 mini-static] 小程序静态自检 dev/check.js（8 组）
   - syntax(全部 .js node --check) / json / pages 路由四件套 / require 可解析+导出名
-  - wxml 标签配对 / util 契约(config/rpc/format/autopilot/wxlogin) / 瘦执行器契约
+  - wxml 标签配对 / util 契约(config/rpc/format/autopilot/wxlogin/materials) / 瘦执行器契约
+  - 素材(光标插入/重编号/创建参数 + 首页选图接线 + create 透传)
 
-[5 mini-e2e] 小程序端到端 harness dev/harness.js（自管 mock，77 断言）
+[5 mini-e2e] 小程序端到端 harness dev/harness.js（自管 mock，82 断言）
   A 全自动出片  B 手动切换  C 容错(404/stop)  D cookie jar 键一致
   E 决策表变体(suspect/废止交付门/技术停点/锁序列)  F --auth 媒体链路(401/相对地址/Cookie下载/保存相册)
   G --auth 微信静默登录  H 瘦执行器(policy.decide 驱动) + H7 渲染失败有界自愈(reset≤2/用户暂停不自动恢复/成片先交付)
+  I 图素材上传(create materials 归一【U1 title】/光标标签保留/超8MB 413/坏base64 400/无素材原样)
 
 [6 real]（--real 可选）真实模型流程验证 scripts/real_flow_check.py
   - 真实模型跑 剧本→资产→分镜→封装，止于 feed，绝不进 render/出图/出片
@@ -164,7 +167,7 @@ run_stage() {
 
 stage_manifest()    { "$PY" scripts/gen_rpc_manifest.py --check && echo "manifest 一致 ($(grep -c '": {' front/methods.js) methods)"; }
 stage_backend()     { "$PY" -m pytest tests -p no:warnings; }
-stage_web()         { node tests/test_watch_poll.js && node tests/test_front_auth.js; }
+stage_web()         { node tests/test_watch_poll.js && node tests/test_front_auth.js && node tests/test_fast_driver.js && node tests/test_canvas_graph.js && node tests/test_basic_page.js; }
 stage_mini_static() { ( cd miniprogram && node dev/check.js ); }
 stage_mini_e2e()    { ( cd miniprogram && node dev/harness.js ); }
 stage_real()        { "$PY" scripts/real_flow_check.py; }
@@ -180,7 +183,7 @@ for s in $STAGES; do
     backend)     run_stage backend     "后端离线全量 pytest"         stage_backend ;;
     web)         run_stage web         "web 前端 node 测试"          stage_web ;;
     mini-static) run_stage mini-static "小程序静态自检 check.js"     stage_mini_static ;;
-    mini-e2e)    run_stage mini-e2e    "小程序端到端 harness A~H"    stage_mini_e2e ;;
+    mini-e2e)    run_stage mini-e2e    "小程序端到端 harness A~I"    stage_mini_e2e ;;
     real)        run_stage real        "真实模型流程(止于 feed)"     stage_real ;;
     *) echo "未知层: $s（可选: $ALL_STAGES）" >&2; OVERALL=1 ;;
   esac

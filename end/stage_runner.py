@@ -3181,6 +3181,15 @@ def execute(project, folder, locks, write_model, load_pack):
     if passed:
         pipeline.pop("repair_round", None)
         pipeline.pop("repair_choices", None)
+    # P2：下游（asset/storyboard/feed）落盘带 script_version；与已确认版本不符则不标
+    # 「最新」（current=False）。只在存在确认版本时追加，老项目零行为变化。
+    if current in ("asset", "storyboard", "feed"):
+        from end.script_authority import downstream_version
+
+        stamp = downstream_version(folder, _read(Path(folder) / "_内部_" / "剧本.md"))
+        if stamp:
+            spec["script_version"] = stamp
+            pipeline["script_version"] = stamp
     outcome = gate_result(
         current,
         passed,

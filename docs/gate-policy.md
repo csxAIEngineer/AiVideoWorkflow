@@ -86,8 +86,9 @@ render_epoch（该步的重置代数，`reset_current_step` 每重置一次 +1 �
   - `rpc` → 执行（补 id），记录决策日志 chips。
   - `error` → 错误卡+重试。
 - **推进中的静默态也要低频问 decide**（否则看门狗与失败暂停没人踢）：`status∈{writing,building,paused}`
-  且无门时按窗口问一次（小程序已接，miniprogram/utils/autopilot.js:713-722；web 快出驱动因
-  `humanBusy` 把 `paused` 当人工干预而未接 → 见 §11 末「客户端配合」）。客户端**绝不擅自** resume/reset，
+  且无门时按窗口问一次（小程序已接，miniprogram/utils/autopilot.js:713-722；web 快出驱动已接，
+  `front/fast-driver.js` 的 paused 低频通道 + `renderFailSign` 快路径，见 §11 末「客户端配合」，
+  修复 commit `9826ff6`，测试 tests/test_fast_driver.js）。客户端**绝不擅自** resume/reset，
   只执行服务端 directive。
 - 手动模式 / refine 人工门：不调 decide 自动执行，展示问题等人答。
 - 删除客户端硬编码决策矩阵（mini autopilot / web 判断），改为上述通用执行。
@@ -108,6 +109,10 @@ storyboard 耗尽→keep；needs_human→FILL/COMPLETE 一次→keep；script_ca
 - `tests/test_gate_policy.py`：按表行自动用例（录制 gate view → 断言命中行/动作/预算耗尽走 fallback）。
 - `tests/test_fast_real_flow.py`：**本会话真实案例 1–6 的端到端回归**（`Case1MachineAnnotationDriftTest` …
   `Case6RenderFailureTest` + `NoSilentStopTest`）；同一录制同时断言 fast 自动推进、refine 交人工。
+- `tests/test_fast_budget_ceiling.py`：**B3 项目级模型调用上限**（`progress.pipeline.policy.model_calls_total`
+  超限→`{"error":true}` 有界错误卡；同 sig 粘滞幂等；用户手动暂停不计预算、不被自动 resume/reset）。
+- `tests/test_fast_driver.js`：**快出 paused 低频通道**（失败迹象立即首问一次、非失败迹象 ~15s 未动才问、
+  两次询问间隔 ≥`PAUSED_POLL_MS`、用户暂停不自动恢复、humanBusy 遇 done/error/retouching/debug_llm 不问）。
 - 小程序联调演练：`node miniprogram/dev/harness.js` 场景 **H7a~H7f**（案例 6 的失败暂停有界恢复；
   mock 关键词「模拟生图失败」「模拟生图必败」；H1~H6 已被瘦执行器既有断言占用）。
 - `--explain` CLI：喂录制 view 打印命中行（人工审查工具）。
@@ -154,7 +159,7 @@ fast 自动推进与 refine 交人工）。
 
 ## 11. 不变式（保证「不卡死」的机检清单）
 
-每条 = 一句话不变式 + 机制落点 + 机检（测试或表结构断言）。改表或改解释器时，这 10 条是 review 清单。
+每条 = 一句话不变式 + 机制落点 + 机检（测试或表结构断言）。改表或改解释器时，这 11 条是 review 清单。
 
 1. **每个停点必有出口。** fast 表覆盖 §7 全部停点（33 行），并保留 `fast-gate-unknown`、末行 `fast-unmatched-human`（均 `wait_human`）与 `fast-*error` 兜底；解释器在**连一行都没命中**时也返回 `wait_human=true`（`rule_id` 空串、不写事件），保证「不静默、不空转」（end/gate_policy.py:613-622）。
    机检：tests/test_gate_policy.py:189（必需行 id 全在）、:205（末行 = `fast-unmatched-human`，无静默停）、:238（`when` 只引用 §4 事实名，防事实拼错导致永不命中）、:171（每行 `note` 必填中文）、:182（`fallback` 目标必存在）；tests/test_fast_real_flow.py:563 `NoSilentStopTest`（:584 每个录制停点都有行命中、:600 未知 status 也不静默）。
@@ -170,8 +175,9 @@ fast 自动推进与 refine 交人工）。
 8. **用户暂停不被自动恢复，也不被自动重置。** 只有看门狗自己按下的暂停才置 `stall_pause`（end/gate_policy.py:645）；`render_failed` 只在 `paused_by=="failure"` 为真（:188），用户 `user` / 已恢复 `""` / run_state 缺失损坏一律 false → 落 `fast-unmatched-human` 交人工（策略读盘只读，损坏文件不被改写：:148-165）。机检：tests/test_gate_policy.py:757、:679、:689、:707；tests/test_fast_real_flow.py:459、:530；harness H7e/H7f。
 9. **策略读盘必须纯（可离线复现）。** `normalize` 读 `run_state.json` 只取事实、绝不写盘、绝不抛错（folder=None 亦安全），因此 `--explain` 喂录制 view 就能离线复现命中（end/gate_policy.py:148-195、:680-692）。命中的 directive 追加进 `events`（含 `rule_id`/`note`/`rpc`/`sig`/`policy:true`，:662-674），状态存 `progress.pipeline.policy`（counts/last_sig/last_rule/stage/stall_pause）。表进 git，diff 即策略变更。
 10. **完整性底线不放宽。** structural skeleton / 锁 / 画幅 / 媒体存在 仍硬检，fast 表不得 bypass（§7）；兜底动作（槽位补全、按原稿接受）过检后才推进，历史已通过块不删（tests/test_asset_slot_fill.py:202）；`has_video` 为真时 `fast-done` 先交付，**渲染重试行带 `has_video:false` 硬保护**，已有成片不会被自动重置重烧（tests/test_fast_real_flow.py:540）。
+11. **项目级推进次数上限（B3，仅 fast/Basic）。** 一个 fast 项目累计「推进类 RPC 派发次数」达到 `config/gate_policy.json` 的 `project_model_call_limit`（默认 60）→ 收敛到 `{"error": true}` 有界错误卡，note 给出路「可转精修继续或手动重试」，绝不无限计费（end/gate_policy.py:701-708、`_ceiling_error_directive` :546-552）。口径是**保守上界**：计的是推进类 RPC 派发次数，含少数零模型 RPC（`projects.pause` / `projects.media_urls`），只会更早封顶、不会放宽（end/gate_policy.py:119-143）；同一 sig 的幂等早返**不重复计数**（§5 幂等早返，end/gate_policy.py:668-676）；`wait_human` / `error` 卡不消耗。该上限只在 `mode == "fast"` 生效，refine 不套用。机检：tests/test_fast_budget_ceiling.py（超限转有界错误、同 sig 粘滞幂等、用户手动暂停不计预算）。
 
-**客户端配合（唯一待办，诚实记录）**：表行与事实已就绪，但 `policy.decide` 必须有人问才会踢。
+**客户端配合（已修复，测试已补齐）**：表行与事实已就绪，`policy.decide` 由客户端低频询问才被踢。
 
 - 小程序已接：`status∈{writing,building,paused}` 且无门时低频问 decide（约 15s 窗口、`worker_exhausted` 立即问，miniprogram/utils/autopilot.js:713-722）→ 案例 5 看门狗与案例 6 失败暂停的自动恢复在小程序侧端到端可用（harness H7a~H7f 断言）。
-- **web 有真实缺口**：`front/fast-driver.js` 的 `humanBusy(view)` 把 `status === "paused"` 判为「人工干预中」（front/fast-driver.js:81-84，`atStop` 只认 `gate`/`can_reply`：:75-78），因此 web 快出**不会对暂停项目问 `policy.decide`**，案例 6 的有界重置、案例 5 的重踢在纯 web 页面上暂时不生效。修法很小：放行 `paused`（或仅在 `render_failed`/`stall_paused` 可见时放行），表和事实无需改动。该文件不在本次文档任务的可写范围内，留给 web agent 处理。
+- **web 已修复**：`front/fast-driver.js` 的 `humanBusy(view)`（:125）不再把 `status === "paused"` 判为「人工干预中」，并有 paused 低频通道（:243-248，`PAUSED_POLL_MS=15000`）与 `renderFailSign` 快路径（:89-96）：失败迹象（`view.render_failed` / `pipeline.render_failed` / stage 前缀「已暂停：生图失败」）立即首问一次，非失败迹象须 ~15s 未动才问，两次询问间隔 ≥15s；用户手动暂停由服务端返回 wait_human 兜底，客户端不自动 resume/reset。该修复已在 `9826ff6` 落地；此前「web 未接」的记载是**过期表述**——当时缺的是**测试**，现已补 `tests/test_fast_driver.js`（接入 scripts/run_tests.sh 的 stage_web）。

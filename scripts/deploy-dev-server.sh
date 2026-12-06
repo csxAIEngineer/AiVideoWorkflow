@@ -1,0 +1,169 @@
+#!/usr/bin/env bash
+# 把当前仓库同步到阿里云开发机，在服务器上构建并重启 Docker 服务。
+# 不会上传或改服务器上的 .env，也不会同步本机 data/、日志或历史项目。
+# 不要对香港那台使用；香港仍走 deploy/deploy.sh。
+#
+# 用法：
+#   ./scripts/deploy-dev-server.sh
+#   ./scripts/deploy-dev-server.sh --dry-run
+#   ./scripts/deploy-dev-server.sh --no-cache
+#   ./scripts/deploy-dev-server.sh --restart-only
+
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=dev-host-lib.sh
+source "$ROOT/scripts/dev-host-lib.sh"
+load_dev_host
+
+DRY_RUN=0
+NO_CACHE=0
+RESTART_ONLY=0
+
+usage() {
+  cat <<'EOF'
+用法: deploy-dev-server.sh [选项]
+
+把当前仓库同步到阿里云开发机并部署。默认会保留服务器上已有的 .env，
+也不会把本机 data/ 历史项目拷上去。
+
+  --dry-run         只显示将要同步的文件，不改服务器
+  --no-cache        强制不使用 Docker 缓存重建镜像
+  --restart-only    不同步代码、不构建，只重启容器
+  -h, --help        显示帮助
+
+主机和路径来自 scripts/dev-host.env。
+EOF
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -h|--help) usage; exit 0 ;;
+    --dry-run) DRY_RUN=1 ;;
+    --no-cache) NO_CACHE=1 ;;
+    --restart-only) RESTART_ONLY=1 ;;
+    *) fail "未知参数: $1  见 --help" ;;
+  esac
+  shift
+done
+
+apply_aliyun_mirrors() {
+  ssh_run "python3 -" <<'MIRROR_PATCH'
+from pathlib import Path
+p = Path("/root/aivideo/Dockerfile")
+text = p.read_text()
+changed = False
+
+old_apt = """RUN apt-get update \\
+    && apt-get install -y --no-install-recommends ffmpeg ca-certificates curl fonts-noto-cjk \\
+    && rm -rf /var/lib/apt/lists/*
+"""
+new_apt = """RUN set -eux; \\
+    if [ -f /etc/apt/sources.list.d/debian.sources ]; then sed -i "s|deb.debian.org|mirrors.aliyun.com|g" /etc/apt/sources.list.d/debian.sources; fi; \\
+    if [ -f /etc/apt/sources.list ]; then sed -i "s|deb.debian.org|mirrors.aliyun.com|g" /etc/apt/sources.list; fi; \\
+    apt-get update; \\
+    apt-get install -y --no-install-recommends ffmpeg ca-certificates curl fonts-noto-cjk; \\
+    rm -rf /var/lib/apt/lists/*
+"""
+if "mirrors.aliyun.com" not in text.split("WORKDIR", 1)[0]:
+    if old_apt not in text:
+        raise SystemExit("Dockerfile apt 段未找到，无法打阿里云镜像补丁")
+    text = text.replace(old_apt, new_apt, 1)
+    changed = True
+    print("APT_MIRROR_PATCHED")
+else:
+    print("APT_MIRROR_OK")
+
+old_pip = "RUN pip install --no-cache-dir -r requirements.txt"
+new_pip = "RUN pip install --no-cache-dir -i https://mirrors.aliyun.com/pypi/simple/ --trusted-host mirrors.aliyun.com -r requirements.txt"
+if "mirrors.aliyun.com/pypi" not in text:
+    if old_pip not in text:
+        raise SystemExit("Dockerfile pip 行未找到，无法打阿里云镜像补丁")
+    text = text.replace(old_pip, new_pip, 1)
+    changed = True
+    print("PIP_MIRROR_PATCHED")
+else:
+    print("PIP_MIRROR_OK")
+
+if changed:
+    p.write_text(text)
+MIRROR_PATCH
+}
+
+echo "==> 目标 $SSH_TARGET  目录 $REMOTE_DIR"
+
+if [ "$RESTART_ONLY" -eq 0 ]; then
+  echo "==> 同步代码（排除 .env、data/、日志和本机历史项目）"
+  rsync_flags=(-az --delete
+    --exclude '.git/'
+    --include '.env.example'
+    --exclude '.env'
+    --exclude '.env.*'
+    --exclude '.env.dev'
+    --exclude 'scripts/dev-host.env'
+    --exclude 'data/'
+    --exclude 'logs/'
+    --exclude 'output/'
+    --exclude 'outputs/'
+    --exclude '.cursor/'
+    --exclude '.vscode/'
+    --exclude '.workbuddy/'
+    # 本机大目录不上开发机：venv/下载/临时/vendored 研究仓/实验图/参考视频（约 380MB）。
+    --exclude '.venv*/'
+    --exclude '.downloads/'
+    --exclude '.om-tmp/'
+    --exclude 'research/'
+    --exclude 'cartoon_avatar/'
+    --exclude 'docs/research/'
+    --exclude '__pycache__/'
+    --exclude '*.py[cod]'
+    --exclude '.DS_Store'
+    --exclude '.comfyui-desktop-2/'
+    --exclude 'input/'
+    --exclude 'workflows/'
+    --exclude 'agent-transcripts/'
+    --exclude 'DemoAnalyse/runs/'
+  )
+  if [ "$DRY_RUN" -eq 1 ]; then
+    rsync_flags+=(-n --itemize-changes)
+  fi
+  rsync "${rsync_flags[@]}" -e "$RSH" "$ROOT/" "$SSH_TARGET:$REMOTE_DIR/"
+  if [ "$DRY_RUN" -eq 1 ]; then
+    echo "==> dry-run 结束，未改服务器，也未构建。"
+    exit 0
+  fi
+  ssh_run "chown -R root:root -- '$REMOTE_DIR' && if [ -f '$REMOTE_DIR/.env' ]; then chmod 600 '$REMOTE_DIR/.env'; fi"
+  echo "==> 给服务器 Dockerfile 补上阿里云 apt/pip 镜像（只改服务器副本，不改本机仓库）"
+  apply_aliyun_mirrors
+  echo "==> 在服务器上构建并启动"
+  build_cmd="docker compose build"
+  if [ "$NO_CACHE" -eq 1 ]; then
+    build_cmd="docker compose build --no-cache"
+  fi
+  ssh "${SSH_OPTS[@]}" -o ServerAliveInterval=15 -o ServerAliveCountMax=12 "$SSH_TARGET" \
+    "set -euo pipefail; cd '$REMOTE_DIR'; $build_cmd; docker compose up -d"
+else
+  if [ "$DRY_RUN" -eq 1 ]; then
+    echo "==> dry-run: 将在 $SSH_TARGET:$REMOTE_DIR 执行 docker compose up -d"
+    exit 0
+  fi
+  echo "==> 只重启容器"
+  ssh_run "set -euo pipefail; cd '$REMOTE_DIR'; docker compose up -d"
+fi
+
+echo "==> 等待健康检查"
+ok=0
+for i in 1 2 3 4 5 6 7 8 9 10; do
+  if ssh_run "curl -fsS -o /dev/null -w 'local_8787:%{http_code}\n' --connect-timeout 3 --max-time 5 http://127.0.0.1:8787/" 2>/dev/null; then
+    ok=1
+    break
+  fi
+  sleep 2
+done
+ssh_run "cd '$REMOTE_DIR' && docker compose ps"
+if [ "$ok" -ne 1 ]; then
+  fail "容器已启动，但本机 8787 尚未返回 200。请再跑 ./scripts/dev-server-status.sh 查看日志。"
+fi
+echo "==> 调试开关（只核对这两项，不改 .env）"
+ssh_run "docker compose -f '$REMOTE_DIR/docker-compose.yml' exec -T end sh -c 'printenv | grep -E \"^AIVIDEO_DEBUG_(TRACE|PROMPT)=\"'"
+echo "==> 部署完成。公网入口: http://$HOST_ONLY:8787/"

@@ -1,4 +1,5 @@
 {
+  "project_model_call_limit": 60,
   "refine": [
     {
       "id": "refine-intake-drill",

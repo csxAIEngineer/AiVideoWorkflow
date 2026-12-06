@@ -16,7 +16,6 @@ const qwenEnvEl = document.querySelector("#qwen-env");
 const minimaxVideoEl = document.querySelector("#minimax-video");
 const minimaxVideoLabel = document.querySelector("#minimax-video-label");
 const templateEl = document.querySelector("#template");
-const modeEl = document.querySelector("#create-mode");
 const modelFoot = document.querySelector("#model-foot");
 
 const stageBar = document.querySelector("#stage-bar");
@@ -698,6 +697,12 @@ function progressPanel(project) {
   } else {
     heading.append(title);
   }
+  if (project.mode === "fast") {
+    const badge = document.createElement("span");
+    badge.className = "fast-badge";
+    badge.textContent = "快速稿";
+    heading.append(badge);
+  }
   head.append(heading, elapsed);
   panel.append(head);
 
@@ -744,6 +749,8 @@ function progressPanel(project) {
     ? workerWaitText(project)
     : (running ? running.text : (progress.message || project.stage || (project.status === "error" ? "未完成" : "处理中")));
   panel.append(message);
+  const threeQ = basicThreeQuestions(project);
+  if (threeQ) panel.append(threeQ);
   if (!running && !waiting) appendMachineReasons(panel, project);
   const calls = Array.isArray(progress.calls) ? progress.calls : [];
   if (calls.length) {
@@ -1593,7 +1600,6 @@ function syncComposer() {
   const busy = current && !["drilling", "done", "error"].includes(current.status);
   if (modelEl) modelEl.disabled = sending || thinking || busy;
   if (templateEl) templateEl.disabled = sending || !!current;
-  if (modeEl) modeEl.disabled = sending || !!current;
   const options = current ? latestOptions(current) : [];
   const replyClosed = !!(current && freeReplyClosed(current));
   if (replyClosed) otherOpen = false;
@@ -1676,6 +1682,7 @@ function syncCenter() {
   const previewBtn = document.querySelector("#view-preview");
   if (canvasBtn) canvasBtn.classList.toggle("on", workflow && !preview);
   if (previewBtn) previewBtn.classList.toggle("on", preview);
+  syncCanvasChat();
 }
 
 function setMenuOpen(open) {
@@ -1938,18 +1945,25 @@ function transcriptKey(project) {
 function clearChatPin() {
   const pin = document.querySelector("#chat-pin");
   if (!pin) return;
+  const gateHost = pin.querySelector(".chat-gate");
   const progressHost = pin.querySelector(".chat-progress");
   const actionHost = pin.querySelector(".chat-actions");
+  if (gateHost) gateHost.replaceChildren();
   if (progressHost) progressHost.replaceChildren();
   if (actionHost) actionHost.replaceChildren();
   pin.classList.add("hidden");
 }
 
-function fillChatPin(progress, actions) {
+function fillChatPin(progress, actions, gate) {
   const pin = document.querySelector("#chat-pin");
   if (!pin) return;
+  const gateHost = pin.querySelector(".chat-gate");
   const progressHost = pin.querySelector(".chat-progress");
   const actionHost = pin.querySelector(".chat-actions");
+  if (gateHost) {
+    gateHost.replaceChildren();
+    if (gate) gateHost.append(gate);
+  }
   if (progressHost) {
     progressHost.replaceChildren();
     if (progress) progressHost.append(progress);
@@ -1960,7 +1974,9 @@ function fillChatPin(progress, actions) {
       if (node) actionHost.append(node);
     });
   }
-  const filled = (progressHost && progressHost.childElementCount) || (actionHost && actionHost.childElementCount);
+  const filled = (gateHost && gateHost.childElementCount)
+    || (progressHost && progressHost.childElementCount)
+    || (actionHost && actionHost.childElementCount);
   pin.classList.toggle("hidden", !filled);
 }
 
@@ -2096,9 +2112,13 @@ function paintTranscript(options, full) {
   const durationBox = current.can_reply && isDurationAsk(current) ? durationChoices() : null;
   if (current.can_reply && choice && !isDurationAsk(current)) pinActions.push(choiceList(choice));
   const showProgress = current.status === "gate" || (current.progress || {}).phase === "lock_wait" || running;
+  // 那道门只放两处：成片交付时刻 + 错误/撞顶卡，不做独立导航项。
+  // 置顶：门卡进 #chat-pin 的 .chat-gate（列顶），不再 append 到 thread 末尾——
+  // workflow 列是新→旧排序，置底等于埋在最旧消息下面，用户找不到。
+  const gateCard = stopGateCard(current) || deliveryGateCard(current);
   if (!full) {
     if (durationBox) pinActions.push(durationBox);
-    fillChatPin(showProgress ? progressPanel(current) : null, pinActions);
+    fillChatPin(showProgress ? progressPanel(current) : null, pinActions, gateCard);
     syncChatSpinner(current);
     if (current.status === "drilling" && !current.can_reply) {
       const thinking = document.createElement("p");
@@ -2309,6 +2329,8 @@ async function openProject(id) {
   }
   if (switching) {
     produceError = "";
+    fastStopDirective = null;
+    fastBudgetLeft = null;
     surfaceLock = "";
     surfaced = "";
     canvasSig = "";
@@ -2535,6 +2557,16 @@ function shouldReloadAfterTick(previous, tick) {
   return false;
 }
 
+// 图片/镜头媒体签名：仅按身份与 URL 汇总，供轮询比对「是否真的有新图/新片出来」。
+// images 用 name+url、clips 用 id+url，避免 url 里的临时签名（?v= 等）造成无谓重绘。
+function projectMediaSignature(project) {
+  const images = (project && project.images) || [];
+  const clips = (project && project.clips) || [];
+  const imageSig = images.map((image) => [image.name || "", image.url || ""].join("\u0001")).join("\n");
+  const clipSig = clips.map((clip) => [clip.id || "", clip.url || ""].join("\u0001")).join("\n");
+  return imageSig + "\u0002" + clipSig;
+}
+
 function debugDockIsOpen(dock) {
   return !!(dock && dock.classList && dock.classList.contains("open"));
 }
@@ -2602,11 +2634,18 @@ function watch() {
       if (reload) {
         const project = await rpc("projects.get", { id: current.id });
         if (token !== watch.token || !current || !project || current.id !== project.id) return;
+        const mediaBefore = projectMediaSignature(current);
         current = project;
         const row = projects.find((item) => item.id === current.id);
         if (row) assignMenuFields(row, current);
         renderHistory();
         renderThread();
+        // 新图片/镜头生成出来时，签名变化才重绘节点图（CanvasGraph.render），
+        // 避免轮询每次都重建 DOM 造成抖动；render 只在 Pro（graphActive）下生效。
+        if (graphActive() && typeof CanvasGraph.render === "function"
+          && mediaBefore !== projectMediaSignature(current)) {
+          CanvasGraph.render();
+        }
       } else {
         syncCrew(current);
         syncStageLive(current);
@@ -3522,8 +3561,9 @@ async function startBrief(text) {
       hook_required: !!(hookEl && hookEl.checked),
       model: selectedModel(),
       template: selectedTemplate(),
-      // 快出 / 精修二选一，默认精修（保持现状）；服务端 projects.create 收 mode。
-      mode: modeEl && modeEl.value === "fast" ? "fast" : "refine",
+      // 立项不再问快出/精修：新项目一律默认 Basic（快出）。服务端 projects.create 缺省是 refine，
+      // 所以这里必须显式传 "fast"，不能省略（省略会被服务端落成 refine）。
+      mode: "fast",
     };
     if (items.length) {
       params.materials = [];
@@ -3602,6 +3642,12 @@ form.addEventListener("submit", (event) => {
 
 function clampScale(value) {
   return Math.max(0.25, Math.min(2, value));
+}
+
+// Pro（refine）项目的画布由 CanvasGraph 独占：渲染 .node-card、拥有自己的无限视图。
+// 旧 .wf-node 画布（syncCanvas/fitCanvas/zoomAt）只服务 Basic（fast）。两套不能同抢 #canvas。
+function graphActive() {
+  return typeof CanvasGraph !== "undefined" && !!current && current.mode !== "fast";
 }
 
 function loadPositions(projectId) {
@@ -4225,6 +4271,11 @@ let resizeFrame = 0;
 
 function syncCanvas(project) {
   if (!canvasNodes) return;
+  // Pro：画布归 CanvasGraph 独占。#canvas-nodes 里的 .node-card 由 CanvasGraph.render()
+  // 负责重建与清空，这里绝不能 replaceChildren 抢清（会把渲染好的节点卡清掉且不回填）。
+  if (graphActive()) {
+    return;
+  }
   const plan = nodePlan(project);
   const sig = project.id + "::" + planSignature(plan);
   if (sig !== canvasSig) {
@@ -4270,6 +4321,7 @@ function syncCanvas(project) {
 }
 
 function patchCanvas(project) {
+  if (graphActive()) return; // Pro 画布由 CanvasGraph 自管，旧 .wf-node 补丁不适用。
   canvasNodes.querySelectorAll(".wf-node").forEach((node) => {
     const id = node.dataset.id;
     const kind = node.dataset.kind;
@@ -4367,6 +4419,14 @@ function syncControlButtons(project) {
   if (!project) return;
   const fastBadge = document.querySelector("#fast-badge");
   if (fastBadge) fastBadge.classList.toggle("hidden", project.mode !== "fast");
+  // 节点图画布：Pro（refine）显示检查器侧栏并同步画布；fast（快出）不显示入口、不拉取节点。
+  const showGraph = project.mode !== "fast";
+  const inspector = document.querySelector("#canvas-inspector");
+  if (inspector) {
+    inspector.classList.toggle("hidden", !showGraph);
+    inspector.setAttribute("aria-hidden", showGraph ? "false" : "true");
+  }
+  if (typeof CanvasGraph !== "undefined") CanvasGraph.sync(project);
   const canPause = ["writing", "building", "rendering"].includes(project.status);
   const canResume = project.status === "paused" || project.status === "gate";
   const canReset = project.status === "paused" || project.status === "error";
@@ -4506,6 +4566,9 @@ async function refreshLogs() {
 function onCanvasPointerDown(event) {
   if (!canvasWrap || event.button !== 0) return;
   pointer.moved = false;
+  // Pro：画布交互（背景平移 / 节点拖拽 / 节点选中）由 LiteGraph 原生接管，
+  // 这里早退，不启动旧 pan 状态机（旧 #canvas-nodes 的 .node-card 已不再渲染）。
+  if (graphActive()) return;
   const head = event.target.closest(".wf-head");
   if (head && canvasWrap.contains(head)) {
     const node = head.closest(".wf-node");
@@ -4534,9 +4597,18 @@ function onPointerMove(event) {
     if (dx * dx + dy * dy > 16) pointer.moved = true;
   }
   if (pointer.mode === "pan") {
-    view.x = pointer.vx + (event.clientX - pointer.x);
-    view.y = pointer.vy + (event.clientY - pointer.y);
-    applyView();
+    const dx = event.clientX - pointer.x;
+    const dy = event.clientY - pointer.y;
+    if (graphActive()) {
+      // 增量平移：每帧把位移交给 CanvasGraph 并重置锚点，视图无边界（无限画布）。
+      CanvasGraph.panBy(dx, dy);
+      pointer.x = event.clientX;
+      pointer.y = event.clientY;
+    } else {
+      view.x = pointer.vx + dx;
+      view.y = pointer.vy + dy;
+      applyView();
+    }
   } else if (pointer.mode === "node") {
     const node = nodeById(pointer.id);
     if (!node) return;
@@ -4577,6 +4649,10 @@ function onWheel(event) {
   if (scroller && scroller.scrollHeight > scroller.clientHeight + 1) return;
   event.preventDefault();
   const factor = event.deltaY < 0 ? 1.08 : 1 / 1.08;
+  if (graphActive()) {
+    CanvasGraph.zoomBy(factor, event.clientX, event.clientY);
+    return;
+  }
   zoomAt(view.scale * factor, event.clientX, event.clientY);
 }
 
@@ -5685,15 +5761,24 @@ function bindCanvas() {
   const zoomOut = document.querySelector("#zoom-out");
   const zoomIn = document.querySelector("#zoom-in");
   const zoomFit = document.querySelector("#zoom-fit");
-  if (zoomOut) zoomOut.addEventListener("click", () => zoomAt(view.scale / 1.1));
-  if (zoomIn) zoomIn.addEventListener("click", () => zoomAt(view.scale * 1.1));
+  if (zoomOut) zoomOut.addEventListener("click", () => {
+    if (graphActive()) CanvasGraph.zoomBy(1 / 1.1);
+    else zoomAt(view.scale / 1.1);
+  });
+  if (zoomIn) zoomIn.addEventListener("click", () => {
+    if (graphActive()) CanvasGraph.zoomBy(1.1);
+    else zoomAt(view.scale * 1.1);
+  });
   if (zoomFit) zoomFit.addEventListener("click", () => {
+    if (graphActive()) { CanvasGraph.fit(); return; }
     if (!canvasNodes.dataset.custom) spreadColumns();
     drawEdges(canvasEdges);
     fitCanvas(0.12);
   });
   window.addEventListener("resize", () => {
-    if (!canvasWrap || canvasWrap.classList.contains("hidden") || canvasNodes.dataset.custom) return;
+    if (!canvasWrap || canvasWrap.classList.contains("hidden")) return;
+    if (graphActive()) { CanvasGraph.fit(); return; }
+    if (canvasNodes.dataset.custom) return;
     cancelAnimationFrame(resizeFrame);
     resizeFrame = requestAnimationFrame(() => {
       if (!spreadColumns()) return;
@@ -5770,6 +5855,8 @@ function bindCanvas() {
     if (current && workflowMode(current)) {
       syncCanvas(current);
       syncShotStrip(current);
+      // Pro：画布刚变可见，若节点已加载但还没 fit 过，补一次适应画面。
+      if (graphActive() && CanvasGraph.state().hasNodes) CanvasGraph.fit();
     }
   });
   if (viewPreviewBtn) viewPreviewBtn.addEventListener("click", () => {
@@ -5969,6 +6056,54 @@ function storedChatOpen() {
   return true;
 }
 
+// —— 画布全宽（Pro + 画布视图）：进入 Pro（refine）画布视图时默认收起右侧对话栏，
+// 让 CanvasGraph 占满工作区（参考图 ComfyUI 风格，画布是主视图、没有常驻对话面板）。
+// 复用现有 setChatOpen / #chat-toggle，不新造一套。只在「进入那一刻」收一次：
+//   - chatCanvasCollapsedProject 按项目去重，轮询/重绘不反复强制收起；
+//   - 用 persist=false，自动收起不覆盖用户存储的偏好（用户点 #chat-toggle 展开会持久化且受尊重）。
+let chatCanvasCollapsedProject = "";
+
+function chatStoredExplicitOpen() {
+  try {
+    return localStorage.getItem("aivideo.chat_open") === "1";
+  } catch (_error) {
+    return false;
+  }
+}
+
+function collapseChatForCanvas() {
+  if (!graphActive()) return;                      // 仅 Pro（refine）；Basic(fast) 行为不变
+  if (!(main && main.classList.contains("workflow"))) return;  // 画布未显示（首页/钻取）不收起
+  if (centerView !== "canvas") return;             // 预览视图不收起
+  const pid = (current && current.id) || "";
+  if (!pid || chatCanvasCollapsedProject === pid) return;   // 同一项目的画布视图只收一次
+  if (main && main.classList.contains("chat-collapsed")) return;  // 已是收起态
+  if (chatStoredExplicitOpen()) return;            // 用户手动展开过（持久化 open），尊重
+  chatCanvasCollapsedProject = pid;
+  setChatOpen(false, false);
+  // 聊天栏收起后画布变宽：等一帧让布局生效，再让无限画布按新尺寸重新适应画面。
+  if (typeof CanvasGraph !== "undefined" && typeof CanvasGraph.fit === "function") {
+    requestAnimationFrame(() => {
+      if (graphActive() && centerView === "canvas") CanvasGraph.fit();
+    });
+  }
+}
+
+// 离开 Pro 画布视图（预览视图 / Basic 项目 / 回到首页）时，撤销我们之前的默认收起，
+// 恢复原有行为。只动「我们自动收起」的那次，绝不覆盖用户手动收起/展开（持久化）的偏好。
+function restoreChatForNonCanvas() {
+  if (!chatCanvasCollapsedProject) return;                       // 没有自动收起过
+  if (graphActive() && centerView === "canvas") return;          // 仍在 Pro 画布视图，保持
+  chatCanvasCollapsedProject = "";
+  if (main && main.classList.contains("chat-collapsed")) setChatOpen(true, false);
+}
+
+// 视图切换统一入口：Pro 画布视图 → 默认收起；其余（预览 / Basic / 首页）→ 恢复原有行为。
+function syncCanvasChat() {
+  if (graphActive() && centerView === "canvas") collapseChatForCanvas();
+  else restoreChatForNonCanvas();
+}
+
 setChatOpen(storedChatOpen(), false);
 const chatToggle = document.querySelector("#chat-toggle");
 if (chatToggle) {
@@ -5988,10 +6123,179 @@ function mountDurationFixture() {
   syncComposer();
 }
 
+// ===== Basic 快出：三问卡 / 交付门 / 错误·撞顶卡（additive，不重构既有渲染）=====
+// 设计见 docs/basic-pro-ux.md §2/§4；后端事实：行级 budget.model、PROJECT_WALL_S=1800s、
+// 项目级推进上限 project_model_call_limit=60、同 sig 幂等不重复报错。
+// 依赖说明：门按钮调 projects.upgrade_to_pro —— 该 RPC 由并行任务 W5-api 实现，可能尚未落地。
+// requestUpgradeToPro 用 rpcMissing(-32601) 或「方法不在 RPC_METHODS」降级为「精修暂未开放」。
+// 待 W5-api 落地后，删掉 requestUpgradeToPro 里的降级分支即可（不要改 end/、不要自行实现 RPC）。
+const PROJECT_MODEL_CALL_LIMIT = 60;   // config/gate_policy.json project_model_call_limit
+const PROJECT_WALL_S = 1800;           // end/gate_policy.py PROJECT_WALL_S（单停点墙钟上界）
+let fastStopDirective = null;          // 最近一次 fast 有界停止（error=true）的 directive（错误卡/撞顶卡真源）
+let fastBudgetLeft = null;             // 最近一次 policy.decide 返回的 budget_left（行级 budget.model 上界）
+
+// 等待段「在跑什么阶段」：autoRun 文案 > 等待文案 > progress.message（都拿不到给通用兜底）。
+function fastStageText(project) {
+  const running = autoRun(project);
+  if (running && running.text) return running.text;
+  if (workerWaiting(project)) return workerWaitText(project);
+  const message = project && project.progress && project.progress.message;
+  return message || (project && project.stage) || "正在推进";
+}
+
+// 等待段三问卡（仅 fast）：回答「在跑什么阶段 / 还要多久 / 失败会自动重试几次」，让用户敢走开。
+function basicThreeQuestions(project) {
+  if (!project || project.mode !== "fast" || inDrill(project)) return null;
+  if (project.status === "done" || project.status === "error") return null;
+  const box = document.createElement("div");
+  box.className = "three-q";
+  const stage = fastStageText(project);
+  const index = jobIndex(project);
+  const seg = "第 " + Math.max(1, Math.min(index + 1, JOB_STEPS.length)) + "/" + JOB_STEPS.length + " 段";
+  const wallMinutes = Math.round(PROJECT_WALL_S / 60);
+  const elapsed = elapsedLabel(project);
+  const retry = (fastBudgetLeft != null && fastBudgetLeft >= 0)
+    ? ("本步自动重试还剩 " + fastBudgetLeft + " 次，用尽转有界错误卡（行级 budget.model 上界）")
+    : "本步自动重试有上界（行级 budget.model），用尽转有界错误卡";
+  const rows = [
+    ["在跑什么阶段", stage + "（" + seg + "）"],
+    ["还要多久", "本步最多 " + wallMinutes + " 分钟（服务端单停点墙钟上界 " + PROJECT_WALL_S + " 秒）" + (elapsed ? " · " + elapsed : "")],
+    ["失败自动重试几次", retry],
+  ];
+  rows.forEach((pair) => {
+    const line = document.createElement("p");
+    const label = document.createElement("b");
+    label.textContent = pair[0];
+    line.append(label, document.createTextNode("：" + pair[1]));
+    box.append(line);
+  });
+  return box;
+}
+
+// 有界停止类型：""=没有 | "ceiling"=撞顶（项目级 60 次推进上限） | "error"=错误卡（自动返修预算用尽）。
+function fastStopKind(project) {
+  if (!project || project.mode !== "fast" || project.status === "done") return "";
+  const progress = project.progress || {};
+  const policy = (progress.pipeline && progress.pipeline.policy) || {};
+  const total = Number(policy.model_calls_total) || 0;
+  if (total >= PROJECT_MODEL_CALL_LIMIT) return "ceiling";
+  if (project.status === "error") return "error";
+  if (fastStopDirective && fastStopDirective.error) return "error";
+  return "";
+}
+
+// 「进画布精修 →」/「转精修继续 →」按钮：点击调 projects.upgrade_to_pro（单调、不可逆 fast→refine）。
+function upgradeGateButton(label, project) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "btn-gate";
+  button.textContent = label;
+  button.addEventListener("click", () => requestUpgradeToPro(project, button));
+  return button;
+}
+
+function showUpgradeUnavailable(button) {
+  if (button) {
+    button.disabled = true;
+    button.textContent = "精修暂未开放";
+    button.title = "转精修依赖 projects.upgrade_to_pro，正在建设中";
+  }
+  setSaveState("精修暂未开放");
+}
+
+async function requestUpgradeToPro(project, button) {
+  if (!project || !project.id) return;
+  // 方法不在 manifest（front/methods.js）→ 直接降级；RPC_METHODS 浏览器未加载时走下面的 -32601 分支。
+  if (typeof RPC_METHODS !== "undefined" && !RPC_METHODS["projects.upgrade_to_pro"]) {
+    showUpgradeUnavailable(button);
+    return;
+  }
+  if (button) button.disabled = true;
+  let degraded = false;
+  try {
+    const upgraded = await rpc("projects.upgrade_to_pro", { id: project.id });
+    // 迁移成功：本地 mode 翻成 refine，随后 syncControlButtons 会把节点图入口从隐藏变显示。
+    if (upgraded && current && current.id === project.id) {
+      current.mode = "refine";
+    }
+    syncControlButtons(current);
+    const canvasBtn = document.querySelector("#view-canvas");
+    if (canvasBtn) canvasBtn.click();
+    watch();
+  } catch (error) {
+    if (redirectIfAuthError(error)) return;
+    if (rpcMissing(error)) {
+      degraded = true;
+      showUpgradeUnavailable(button);
+    } else {
+      alert(error.message || "没有完成");
+    }
+  } finally {
+    if (button && !degraded) button.disabled = false;
+  }
+}
+
+// 交付门卡片（第一处门，仅 fast + done + has_video）：下载成片 + 进画布精修。
+function deliveryGateCard(project) {
+  if (!project || project.mode !== "fast" || project.status !== "done" || !project.has_video) return null;
+  const card = document.createElement("section");
+  card.className = "delivery-gate";
+  const title = document.createElement("h3");
+  title.textContent = "成片已就绪";
+  const note = document.createElement("p");
+  note.className = "delivery-gate-note";
+  note.textContent = "这一版是快出默认：立项、剧本、分镜、投喂、出片都没停过，一路自动走完。想改某一个镜头或图，可以进画布精修——进去后每个改动都要你确认。";
+  const actions = document.createElement("div");
+  actions.className = "gate-actions";
+  const download = document.createElement("a");
+  download.className = "download btn-primary";
+  download.href = project.video_download_url || project.video_url || "";
+  download.textContent = "下载成片";
+  actions.append(download, upgradeGateButton("进画布精修 →", project));
+  const irreversible = document.createElement("p");
+  irreversible.className = "irreversible";
+  irreversible.textContent = "进入精修后不可回到快出；已确认的稿会原样保留。";
+  card.append(title, note, actions, irreversible);
+  return card;
+}
+
+// 错误/撞顶卡（第二处门）：手动重试 + 转精修继续（不可逆）。
+function stopGateCard(project) {
+  const kind = fastStopKind(project);
+  if (!kind) return null;
+  const card = document.createElement("div");
+  card.className = "gate-card " + (kind === "ceiling" ? "ceiling" : "error");
+  const title = document.createElement("b");
+  title.className = "gate-card-title";
+  const body = document.createElement("p");
+  body.className = "gate-card-body";
+  if (kind === "ceiling") {
+    title.textContent = "快出已到推进上限";
+    body.textContent = "这条片子累计推进了 60 次，快出不会再自动往下跑，避免继续计费。你可以手动重试，或转精修继续——精修每个停点都停下来等你决定，不再自动消耗。";
+  } else {
+    title.textContent = "自动返修没修过，快出停在这里";
+    body.textContent = "当前步骤自动重试已达上限，快出不会无限重试，避免重复计费。";
+  }
+  const actions = document.createElement("div");
+  actions.className = "gate-actions";
+  const retry = document.createElement("button");
+  retry.type = "button";
+  retry.className = "btn-retry";
+  retry.textContent = "手动重试";
+  retry.addEventListener("click", () => postControl("reset"));
+  actions.append(retry, upgradeGateButton("转精修继续 →", project));
+  const note = document.createElement("p");
+  note.className = "irreversible";
+  note.textContent = "转精修不可逆。";
+  card.append(title, body, actions, note);
+  return card;
+}
+
 // 快出决策 note 记入现有事件流（job-log / dock-events 渲染 event.message）。
 // 服务端 decide 也会把 {rule_id, note, rpc, at} 写进项目 events；下次 tick 以服务端为准。
 function noteFastDecision(directive) {
   if (!current || !directive) return;
+  if (directive.budget_left != null) fastBudgetLeft = directive.budget_left;
   const rule = String(directive.rule_id || "");
   const note = String(directive.note || "");
   if (!rule && !note) return;
@@ -6055,6 +6359,7 @@ if (typeof FastDriver !== "undefined") {
     },
     onError: (directive) => {
       const note = String(directive.note || directive.rule_id || "策略报错");
+      fastStopDirective = directive;
       setSaveState("快出：" + note);
       noteFastDecision(directive);
       const key = "error|" + (directive.rule_id || "");
@@ -6065,6 +6370,22 @@ if (typeof FastDriver !== "undefined") {
     },
     onWaitHuman: () => {
       // 交现有问答 UI：问题卡片由现有 paintTranscript 渲染，无需额外动作。
+    },
+  });
+}
+
+// 节点图画布接线：复用现有 rpc 与错误/刷新回调，不新建画布、不改 syncCenter 等签名。
+if (typeof CanvasGraph !== "undefined") {
+  CanvasGraph.configure({
+    rpc: rpc,
+    getProject: () => current,
+    onAuthError: (error) => redirectIfAuthError(error),
+    onSaved: () => watch(),
+    // 检查器渲染完全在 CanvasGraph 内部完成（renderInspector 挂 #canvas-inspector），
+    // onSelect 只做兜底：确保选中后侧栏可见（不随画布平移缩放，render() 不会清掉它）。
+    onSelect: () => {
+      const inspector = document.querySelector("#canvas-inspector");
+      if (inspector && current && current.mode !== "fast") inspector.classList.remove("hidden");
     },
   });
 }

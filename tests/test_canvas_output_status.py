@@ -186,6 +186,9 @@ function placeNode(node, x, y) {
 }
 function nodeState() { return "pending"; }
 function liveCopy() { return ""; }
+// patchCanvas 顶部按 graphActive() 早退（Pro 画布归 CanvasGraph，不走旧 .wf-node）。
+// 本套件测的是 Basic/旧画布路径，stub 成 false 即走完整旧逻辑。
+function graphActive() { return false; }
 function shotDurationLabel(shot, empty) { return (shot && shot.duration ? shot.duration + " 秒" : empty || ""); }
 function renderContractTags() {
   const meta = document.createElement("span");

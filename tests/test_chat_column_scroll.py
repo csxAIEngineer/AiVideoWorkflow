@@ -140,7 +140,23 @@ class ChatColumnScrollTest(unittest.TestCase):
         self.assertIn("if (!full) {", paint)
         self.assertIn("wrap.append(transcriptBubble(messages[messages.length - 1], messages.length - 1))", paint)
         self.assertIn("for (let index = messages.length - 2; index >= 0; index -= 1)", paint)
-        self.assertIn("fillChatPin(showProgress ? progressPanel(current) : null, pinActions)", paint)
+        self.assertIn("fillChatPin(showProgress ? progressPanel(current) : null, pinActions, gateCard)", paint)
+
+    def test_gate_card_pins_to_top_instead_of_thread_bottom(self):
+        # 交付门/错误·撞顶卡置顶（#chat-pin 的 .chat-gate），不再 append 到 thread 末尾：
+        # workflow 列新→旧排序，置底 = 埋在最旧消息下面，用户找不到那道门。
+        app = APP.read_text(encoding="utf-8")
+        paint = extract_function(app, "paintTranscript")
+        self.assertIn("const gateCard = stopGateCard(current) || deliveryGateCard(current)", paint)
+        self.assertNotIn("wrap.append(stopCard)", paint)
+        self.assertNotIn("wrap.append(deliveryCard)", paint)
+        self.assertIn(".chat-gate", extract_function(app, "fillChatPin"))
+        self.assertIn(".chat-gate", extract_function(app, "clearChatPin"))
+        index = INDEX.read_text(encoding="utf-8")
+        self.assertIn('<div id="chat-gate" class="chat-gate"></div>', index)
+        self.assertLess(index.index('id="chat-gate"'), index.index('id="chat-progress"'))
+        gate = css_rule(self.css, ".chat-gate")
+        self.assertIn("flex: 0 0 auto", gate)
 
     def test_scroll_helpers_follow_the_bottom(self):
         report = run_js(

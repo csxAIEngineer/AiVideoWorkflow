@@ -140,6 +140,8 @@ from end.task_queue import Task, TaskQueue
 # Declarative gate policy (docs/gate-policy.md): interpreter + project mode.
 from end import gate_policy
 from end.gate_policy import normalize_mode
+# Tier convergence point (docs/basic-pro-architecture.md §2): one kernel, two SKUs.
+from end import tier
 
 STATIC = ROOT / "front"
 HOST = os.environ.get("HOST", "127.0.0.1")
@@ -1666,6 +1668,27 @@ def _rule_repair(project, folder, locks, pipeline):
     return pipeline
 
 
+def _escalate_to_script_gate(outcome, pipeline, routed):
+    """P6: 剧情越权在下游阶段被检出 -> 退回剧本门，不进入当前阶段 repair_graph。
+
+    只就地改写 ``outcome``（terminal/status/stage/progress/message），返回后由
+    caller 既有的 ``_settle_writer_outcome`` 统一落盘，避免二次 settle。
+    """
+    from end.stage_runner import gate_result
+
+    pipeline = dict(pipeline)
+    pipeline["current"] = "script"
+    pipeline["action"] = "wait"
+    pipeline["passed"] = False
+    pipeline["report"] = routed["message"]
+    pipeline["repair"] = routed["message"]
+    pipeline["retry_write"] = False
+    pipeline["check"] = ""
+    escalated = gate_result("script", False, routed["message"], pipeline)
+    escalated["progress"]["lock_machine"] = True
+    outcome.update(escalated)
+
+
 def _follow_auto_gate(project, folder, locks, outcome):
     """Chain the next write for automatic stages. None leaves the human gate in place.
 
@@ -1691,6 +1714,21 @@ def _follow_auto_gate(project, folder, locks, outcome):
     if action == "stop":
         return None
     current = str(pipeline.get("current") or "")
+    if action == "rewrite":
+        # P6 归属路由落点（docs/basic-pro-architecture.md §4）：只在就地返修
+        # （action == "rewrite"）前裁决一次。Basic 没有 narrative.escalate 能力，
+        # route_failure 自身保证不升级；这里 project 显式可用，不污染内核底座。
+        from end.script_authority import route_failure
+
+        project["mode"] = project.get("mode") or gate_policy.read_mode(folder)
+        routed = route_failure(project, current, pipeline.get("report") or "")
+        if routed["escalate"]:
+            _escalate_to_script_gate(outcome, pipeline, routed)
+            return None
+        if routed["unclassified"]:
+            # 只标注（供审计），行为不变：仍走既有有界就地返修。
+            pipeline["report"] = routed["message"]
+            outcome["progress"]["pipeline"]["report"] = routed["message"]
     if action == "retry_write":
         pipeline["auto_retries"] = int(pipeline.get("auto_retries") or 0) + 1
         pipeline["action"] = "write"
@@ -3485,6 +3523,106 @@ def rpc_delete_project(params):
     return {"ok": True, "id": project_id}
 
 
+def _read_mode_sidecar(folder):
+    """Read the raw ``<folder>/mode.json`` dict; missing/corrupt -> ``{}``.
+
+    Distinct from ``gate_policy.read_mode`` (which normalizes to a mode string):
+    the upgrade handler needs the *audit* fields (``upgraded_at`` / ``request_id``)
+    so a repeat call can answer with the original migration time instead of a new
+    timestamp. Never raises, never mutates.
+    """
+    path = Path(folder) / gate_policy.MODE_NAME
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write_mode_sidecar(folder, payload):
+    """Atomically write the mode sidecar (tmp + replace), mirroring ``write_mode``.
+
+    The payload carries the audit fields the design §5.6 promises; ``read_mode``
+    still resolves it via ``dict.get("mode")`` so existing readers are untouched.
+    """
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / gate_policy.MODE_NAME
+    temporary = path.with_suffix(".json.tmp")
+    temporary.write_text(
+        json.dumps(payload, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+    temporary.replace(path)
+
+
+def rpc_upgrade_to_pro(params):
+    """One-way door: Basic(fast) → Pro(refine) (docs/basic-pro-ux.md §5).
+
+    State machine: fast → refine succeeds (``upgraded=true``); refine → refine is
+    idempotent (``already=true``); refine → fast is refused (409) — there is no
+    reverse RPC and no generic ``set_mode``. ``mode.json`` is the single source of
+    truth: the migration is an atomic sidecar write plus one ``events`` audit row.
+    canvas.json / spec.json and ``progress.pipeline.policy`` (incl. the
+    ``model_calls_total`` audit fact) are left exactly as they were; the tier gate
+    re-opens automatically because ``_project_tier`` re-reads ``read_mode(folder)``.
+    """
+    project = _request_project(params)
+    project_id = project["id"]
+    folder = project_dir(project_id)
+    idem = str(params.get("idempotency_key") or "").strip()
+    # Not a generic set_mode: the only acceptable explicit target is refine. A
+    # literal "fast" (any case) is a downgrade intent and is always refused.
+    requested = params.get("mode")
+    if requested is not None and normalize_mode(requested) != "refine":
+        raise RpcError(409, "精修不可退回快出")
+    with project_lock(project_id):
+        current = gate_policy.read_mode(folder)
+        if current == "refine":
+            # 幂等：已 refine 不再写盘、不再追加事件（同 idempotency_key 重试也在此去重）。
+            stored = _read_mode_sidecar(folder)
+            return {
+                "mode": "refine",
+                "upgraded": False,
+                "already": True,
+                "tier": "refine",
+                "at": stored.get("upgraded_at") or now(),
+            }
+        at = now()
+        owner = (_current_session("user") or {}).get("id") if _auth_active() else None
+        request_id = idem or ("upg-" + uuid.uuid4().hex[:16])
+        _write_mode_sidecar(
+            folder,
+            {
+                "mode": "refine",
+                "upgraded_from": "fast",
+                "upgraded_at": at,
+                "by": owner if owner is not None else "anon",
+                "request_id": request_id,
+            },
+        )
+        # mode is not a SQLite column (store_rows.COLUMNS drops it); the sidecar is
+        # the authority. We still set the in-memory view and append the audit event.
+        project["mode"] = "refine"
+        events = list(project.get("events") or [])
+        events.append({
+            "at": at,
+            "message": "模式迁移：快出 → 精修",
+            "rule_id": "upgrade-to-pro",
+            "rpc": "projects.upgrade_to_pro",
+        })
+        project["events"] = events
+        write_project(project)
+    return {
+        "mode": "refine",
+        "upgraded": True,
+        "already": False,
+        "tier": "refine",
+        "at": at,
+    }
+
+
 def rpc_send_message(params):
     project = _request_project(params)
     if not can_reply(project):
@@ -3824,6 +3962,163 @@ def rpc_set_asset_image(params):
     except (ValueError, RuntimeError) as error:
         raise RpcError(400, str(error))
     return public_view(read_project(project_id))
+
+
+# Pro P0 RPC handlers (docs/basic-pro-architecture.md §2): canvas.* and
+# script_authority.* are Pro-only, gated once in _enforce_tier_gate. Handlers are
+# thin adapters over end/canvas.py / end/script_authority.py — no empty shell.
+
+# canvas.patch 脏集 -> 重跑映射（docs/basic-pro-architecture.md §4 P5）：脏集是下游
+# 阶段名集合；重跑走既有 end/rerun.py 的 rerun_from/rerun_ready 步骤模型，不新造
+# 重跑机制、不自动出片、不绕过既有预算。script 节点直接映射 rerun_from("script")；
+# asset/shot 节点携带 params["spec_ref"]（画布 seed 时写入的 spec 稳定 id，如 图1/S01），
+# 因此能映射 rerun_from("asset"|"shot", target_id=spec_ref) 而不必造一张映射表。
+# brief/scene/image/clip 没有 rerun 节点，只落盘并回传脏集。
+_RERUN_NODE_BY_KIND = {
+    "script": "script",
+    "asset": "asset",
+    "shot": "shot",
+}
+
+
+def _rerun_node_for_kind(kind):
+    return _RERUN_NODE_BY_KIND.get(kind)
+
+
+def rpc_canvas_get(params):
+    """Pro P0: 返回节点图（id/kind/revision/provenance/status）。
+
+    首次打开时从 spec 物化节点图（seed_from_spec）：script + 每个 asset + 每个 shot。
+    只有 seed 真产生新节点才写盘；seed 是幂等的，重复调用不改写用户已 patch 的文本。
+    """
+    from end import canvas as canvas_mod
+
+    project = _request_project(params)
+    project_id = project["id"]
+    folder = project_dir(project_id)
+    with project_lock(project_id):
+        canvas = canvas_mod.load_canvas(folder)
+        spec = load_spec(project_id)
+        if spec is not None:
+            before = len(canvas.get("nodes", {}))
+            canvas = canvas_mod.seed_from_spec(canvas, spec)
+            if len(canvas.get("nodes", {})) != before:
+                canvas_mod.save_canvas(folder, canvas)
+    groups = canvas_mod.build_groups(spec if spec is not None else None)
+    canvas = dict(canvas)
+    canvas["groups"] = groups
+    return canvas
+
+
+def rpc_canvas_patch(params):
+    """Pro P0: 定向改一个节点 -> 脏集 -> 选择性重跑。
+
+    幂等：相同值 patch 返回空脏集，不触发任何重跑/计费（§4 P4/P5）。非空脏集按
+    _rerun_node_for_kind 映射到既有 rerun 步骤；映射不到的 kind 只落盘并回传脏集。
+    asset/shot 节点用 params.spec_ref 定位 spec 里那一项：先经 save_project_content
+    写回该 id 的 prompt，再 rerun_from(kind, target_id=spec_ref)。画布 patch 先落盘，
+    rerun_from 抛错（正在跑/提示词没写完）不丢 patch：返回里带 rerun_error，用户稍后重试。
+    """
+    from end import canvas as canvas_mod
+    from end.rerun import rerun_from
+
+    project = _request_project(params)
+    project_id = project["id"]
+    node_id = str((params or {}).get("node_id") or "")
+    if not node_id:
+        raise RpcError(400, "缺少 node_id")
+    folder = project_dir(project_id)
+    with project_lock(project_id):
+        canvas = canvas_mod.load_canvas(folder)
+        try:
+            canvas, dirty = canvas_mod.patch(
+                canvas,
+                node_id,
+                text=params.get("text"),
+                params=params.get("params"),
+                provenance=params.get("provenance"),
+            )
+        except KeyError:
+            raise RpcError(404, "没有这个节点")
+        except (TypeError, ValueError) as error:
+            raise RpcError(400, str(error))
+        canvas_mod.save_canvas(folder, canvas)
+        node = canvas_mod.get_node(canvas, node_id)
+    revision = int((node or {}).get("revision") or 0)
+    if not dirty:
+        return {"changed": False, "dirty": [], "revision": revision, "rerun": None}
+    kind = (node or {}).get("kind")
+    text = str((node or {}).get("text") or "")
+    spec_ref = str(((node or {}).get("params") or {}).get("spec_ref") or "")
+    rerun_node = _rerun_node_for_kind(kind)
+    # asset/shot 必须携带 spec_ref 才能定位 spec 里那一项；缺了就退回「只落盘」。
+    if kind in ("asset", "shot") and not spec_ref:
+        rerun_node = None
+    rerun_error = None
+    if rerun_node == "script":
+        save_project_content(project_id, {"script": text})
+        try:
+            rerun_from(project_id, "script")
+        except (ValueError, RuntimeError, KeyError) as error:
+            rerun_error = str(error)
+    elif rerun_node == "asset":
+        save_project_content(project_id, {"assets": [{"id": spec_ref, "prompt": text}]})
+        try:
+            rerun_from(project_id, "asset", target_id=spec_ref)
+        except (ValueError, RuntimeError, KeyError) as error:
+            rerun_error = str(error)
+    elif rerun_node == "shot":
+        save_project_content(project_id, {"shots": [{"id": spec_ref, "prompt": text}]})
+        try:
+            rerun_from(project_id, "shot", target_id=spec_ref)
+        except (ValueError, RuntimeError, KeyError) as error:
+            rerun_error = str(error)
+    result = {
+        "changed": True,
+        "dirty": sorted(dirty),
+        "revision": revision,
+        "rerun": rerun_node,
+    }
+    if rerun_error is not None:
+        result["rerun_error"] = rerun_error
+    return result
+
+
+def rpc_canvas_revert(params):
+    """Pro P0: 还原节点到最近一次 patch 前的 before 快照（§4 P7）。"""
+    from end import canvas as canvas_mod
+
+    project = _request_project(params)
+    project_id = project["id"]
+    node_id = str((params or {}).get("node_id") or "")
+    if not node_id:
+        raise RpcError(400, "缺少 node_id")
+    folder = project_dir(project_id)
+    with project_lock(project_id):
+        canvas = canvas_mod.load_canvas(folder)
+        canvas, reverted = canvas_mod.revert(canvas, node_id)
+        canvas_mod.save_canvas(folder, canvas)
+    return {"reverted": reverted}
+
+
+def rpc_script_authority_get(params):
+    """Pro P0: 当前确认版本 {hash, version, source, at}；未确认返回 None。"""
+    from end import script_authority as authority
+
+    project = _request_project(params)
+    return authority.current(project_dir(project["id"]))
+
+
+def rpc_script_authority_escalate(params):
+    """Pro P0: 人工确认新正文并递增版本（§4 P1）。"""
+    from end import script_authority as authority
+
+    project = _request_project(params)
+    text = (params or {}).get("text")
+    if text is None:
+        raise RpcError(400, "缺少 text")
+    source = str((params or {}).get("source") or "")
+    return authority.confirm(project_dir(project["id"]), text, source)
 
 
 def rpc_replay(params):
@@ -4200,6 +4495,10 @@ def _build_request_ctx(handler):
 #                uploads. create mints a fresh id; delete is the drainer
 #                itself — neither tracks.
 #
+# Pro exclusivity is NOT a per-entry field: it is declared by
+# config/tier_capabilities.json (the refine capability list) and enforced once
+# in the router (_enforce_tier_gate), so entries stay exactly five keys.
+#
 # auth./admin. names are registered for the manifest but dispatched by their
 # family routers (_auth_rpc/_admin_rpc): those keep the 503/401/AuthError
 # semantics even for unknown family names.
@@ -4229,6 +4528,7 @@ METHODS = {
     "projects.retouch": {"handler": lambda p: rpc_retouch(p), "audience": "user", "owner_param": "id", "admin_only": False, "track": True},
     "projects.rerun": {"handler": lambda p: rpc_rerun(p), "audience": "user", "owner_param": "id", "admin_only": False, "track": True},
     "projects.set_asset_image": {"handler": lambda p: rpc_set_asset_image(p), "audience": "user", "owner_param": "id", "admin_only": False, "track": True},
+    "projects.upgrade_to_pro": {"handler": lambda p: rpc_upgrade_to_pro(p), "audience": "user", "owner_param": "id", "admin_only": False, "track": True},
     "projects.logs": {"handler": lambda p: rpc_logs(p), "audience": "user", "owner_param": "id", "admin_only": True, "track": True},
     "projects.replay": {"handler": lambda p: rpc_replay(p), "audience": "user", "owner_param": "id", "admin_only": True, "track": True},
     "auth.me": {"handler": lambda p: _auth_rpc("auth.me", p), "audience": "user", "owner_param": None, "admin_only": False, "track": False},
@@ -4246,12 +4546,40 @@ METHODS = {
     "admin.users.enable": {"handler": lambda p: _admin_rpc("admin.users.enable", p), "audience": "admin", "owner_param": None, "admin_only": True, "track": False},
     "admin.users.reset_password": {"handler": lambda p: _admin_rpc("admin.users.reset_password", p), "audience": "admin", "owner_param": None, "admin_only": True, "track": False},
     "admin.projects.list": {"handler": lambda p: _admin_rpc("admin.projects.list", p), "audience": "admin", "owner_param": None, "admin_only": True, "track": False},
+    "canvas.get": {"handler": lambda p: rpc_canvas_get(p), "audience": "user", "owner_param": "id", "admin_only": False, "track": True},
+    "canvas.patch": {"handler": lambda p: rpc_canvas_patch(p), "audience": "user", "owner_param": "id", "admin_only": False, "track": True},
+    "canvas.revert": {"handler": lambda p: rpc_canvas_revert(p), "audience": "user", "owner_param": "id", "admin_only": False, "track": True},
+    "script_authority.get": {"handler": lambda p: rpc_script_authority_get(p), "audience": "user", "owner_param": "id", "admin_only": False, "track": True},
+    "script_authority.escalate": {"handler": lambda p: rpc_script_authority_escalate(p), "audience": "user", "owner_param": "id", "admin_only": False, "track": True},
 }
 
 # Fail-closed gate spec for unregistered projects.* names: they must pass the
 # same ownership gate before -32601, so a missing table row can never become
 # an ownership bypass (legacy prefix behavior, kept deliberately).
 _UNKNOWN_PROJECT_ENTRY = {"handler": None, "audience": "user", "owner_param": "id", "admin_only": False, "track": True}
+
+# Tier gate (docs/basic-pro-architecture.md §2): one interception point in the
+# unified router. Pro exclusivity is declared by config/tier_capabilities.json
+# (the refine capability list, via tier.gated_rpcs()); the 42 legacy METHODS
+# entries stay exactly five keys. A Basic project is denied with a semantic
+# 403, never -32601 ("没有这个接口"), which would make the client think the
+# endpoint does not exist and retry/degrade.
+_TIER_DENIED_MESSAGE = "当前是快出版本，不支持精修接口"
+
+
+def _project_tier(params):
+    """Resolve a project's tier for the RPC gate. Unknown/missing mode -> PRO,
+    matching gate_policy.normalize_mode (only the literal "fast" is Basic)."""
+    project_id = str((params or {}).get("id") or "")
+    if not valid_id(project_id):
+        return tier.PRO
+    return tier.tier_of(gate_policy.read_mode(project_dir(project_id)))
+
+
+def _enforce_tier_gate(method, params):
+    """Deny Basic projects calling Pro-only RPCs, at the single route point."""
+    if method in tier.gated_rpcs() and _project_tier(params) != tier.PRO:
+        raise RpcError(403, _TIER_DENIED_MESSAGE)
 
 
 def rpc_call(method, params):
@@ -4285,6 +4613,7 @@ def rpc_call(method, params):
                 _check_owner(project_id, user)
     if entry is None:
         raise RpcError(-32601, "没有这个接口")
+    _enforce_tier_gate(method, params)
     handler = entry["handler"]
     if entry["track"]:
         # AL-4: count every in-flight id-based project RPC so projects.delete

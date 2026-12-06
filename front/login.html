@@ -4,6 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>登录 · reyvAI</title>
+  <link rel="icon" type="image/png" href="/logo-128.png" />
   <script>
     // 与产品共用主题偏好（aivideo.theme）；默认深色。
     try {
@@ -56,7 +57,9 @@
       border-radius: 16px;
       padding: 28px 24px;
     }
-    .logo { display: block; margin: 0 0 14px; }
+    .brand { display: flex; align-items: center; gap: 12px; margin: 0 0 14px; }
+    .logo { display: block; width: 64px; height: 64px; border-radius: 14px; }
+    .brand-name { font-size: 22px; font-weight: 700; letter-spacing: 0.02em; }
     h1 { margin: 0 0 4px; font-size: 18px; font-weight: 600; }
     .sub { margin: 0 0 20px; font-size: 13px; color: var(--muted); }
     label { display: block; font-size: 13px; color: var(--muted); margin: 14px 0 6px; }
@@ -82,23 +85,11 @@
 <body>
   <button id="theme-toggle" class="theme-toggle" type="button">浅色</button>
   <main class="card">
-    <!-- Logo：胶片框 + 播放三角 + AI 星光 + 内测徽章（随主题变色） -->
-    <svg class="logo" viewBox="0 0 232 48" width="232" height="48" role="img" aria-label="reyvAI 内测">
-      <rect x="4" y="8" width="40" height="32" rx="9" fill="var(--accent)" fill-opacity="0.14" stroke="var(--accent)" stroke-width="1.6"/>
-      <g fill="var(--accent)" fill-opacity="0.55">
-        <rect x="8.5" y="13" width="3" height="4" rx="1"/>
-        <rect x="8.5" y="22" width="3" height="4" rx="1"/>
-        <rect x="8.5" y="31" width="3" height="4" rx="1"/>
-        <rect x="36.5" y="13" width="3" height="4" rx="1"/>
-        <rect x="36.5" y="22" width="3" height="4" rx="1"/>
-        <rect x="36.5" y="31" width="3" height="4" rx="1"/>
-      </g>
-      <path d="M20 16.5 L33.5 24 L20 31.5 Z" fill="var(--accent)"/>
-      <path d="M41 4 l1.3 3.2 3.2 1.3 -3.2 1.3 -1.3 3.2 -1.3 -3.2 -3.2 -1.3 3.2 -1.3 Z" fill="var(--accent-2)"/>
-      <text x="58" y="32" font-family="'Segoe UI','PingFang SC','Hiragino Sans GB',sans-serif" font-size="24" font-weight="700" fill="var(--text)">Ai<tspan fill="var(--accent)">Video</tspan></text>
-      <rect x="158" y="13" width="52" height="22" rx="11" fill="var(--accent)" fill-opacity="0.16" stroke="var(--accent)" stroke-width="1.2"/>
-      <text x="184" y="28.5" text-anchor="middle" font-family="'Segoe UI','PingFang SC','Hiragino Sans GB',sans-serif" font-size="12.5" font-weight="600" fill="var(--accent)">内测</text>
-    </svg>
+    <!-- Logo：reyvAI 应用图标（母版 front/logo.png，UI 用 128 版 front/logo-128.png） -->
+    <div class="brand">
+      <img class="logo" src="/logo-128.png" alt="reyvAI" width="64" height="64" />
+      <b class="brand-name">reyvAI</b>
+    </div>
 
     <section id="login-view">
       <h1>登录</h1>

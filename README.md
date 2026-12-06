@@ -88,4 +88,10 @@ scripts/run_tests.sh --list   # 测试点清单
 scripts/run_tests.sh --only backend
 ```
 
-分层与测试点详见 [docs/testing.md](docs/testing.md)；门策略/快出/精修"不卡机检"的案例与保障矩阵见 [docs/gate-policy.md](docs/gate-policy.md) §9–§11。
+分层与测试点详见 [docs/testing.md](docs/testing.md)。本分支新增的测试层：backend 侧
+`tests/test_tier_capabilities.py`（tier 能力门控）、`tests/test_kernel_purity.py`（内核不读 tier）、
+`tests/test_canvas_nodes.py`（画布节点模型）、`tests/test_script_authority.py`（确认版本/剧情权/归属路由）、
+`tests/test_tier_rpc_gate.py`（RPC 门控）、`tests/test_fast_budget_ceiling.py`（项目级成本上限 B3）；web 侧
+`tests/test_fast_driver.js`（快出 paused 低频通道）、`tests/test_canvas_graph.js`（节点图画布纯函数）；
+另有只读机检器 `scripts/verify_basic_pro.py`（无副作用，lead 的第二意见）。
+门策略/快出/精修"不卡机检"的案例与保障矩阵见 [docs/gate-policy.md](docs/gate-policy.md) §9–§11；Basic/Pro 架构见 [docs/basic-pro-architecture.md](docs/basic-pro-architecture.md)，画布节点模型见 [docs/canvas-model.md](docs/canvas-model.md)。

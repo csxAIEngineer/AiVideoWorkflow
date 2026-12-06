@@ -4,6 +4,10 @@ The policy is *data* (config/gate_policy.json); this module is a small generic
 interpreter; the client is a thin executor. The core pipeline
 (stage_gates/auto_gate_action/refine behavior) is NOT changed here.
 
+Naming honesty: `model_calls_total` / `project_model_call_limit` 是「模型调用次数的
+保守上界」——计的是推进类 RPC 派发次数，含少数零模型 RPC（如 projects.pause /
+projects.media_urls），只会更早封顶、不会放宽。
+
 Public surface:
   normalize_mode(value)            -> "fast" | "refine"
   load_table(path=None)            -> {"refine": [row, ...], "fast": [row, ...]}
@@ -52,6 +56,14 @@ RUN_STATE_NAME = "run_state.json"
 # Project-level watchdog cap (docs §5): every stop is bounded even when a row
 # omits budget.wall_s. Effective timeout = min(row.wall_s or inf, PROJECT_WALL_S).
 PROJECT_WALL_S = 1800
+
+# Project-level model-call ceiling (docs/basic-pro-architecture.md §3 B3):
+# the VALUE is data (config/gate_policy.json "project_model_call_limit"), not
+# code. It bounds the TOTAL advancing dispatches of one fast/Basic project across
+# ALL rows and stops, so a pathological project that ping-pongs between stops to
+# farm per-row budgets still converges to a bounded error instead of billing
+# forever. Sent to the client as a sticky {"error": true} (I5), rule_id below.
+PROJECT_CEILING_RULE = "fast-project-ceiling"
 
 MODES = ("fast", "refine")
 
@@ -102,6 +114,33 @@ def load_table(path=None):
             raise ValueError("gate_policy.json %s 必须是数组" % mode)
         table[mode] = rows
     return table
+
+
+def load_project_model_call_limit(path=None):
+    """Read the fast project-level ceiling from the data file (docs §3 B3).
+
+    Data, not code: the chosen value lives in config/gate_policy.json so a diff
+    there is a policy change. Missing / invalid / <1 is a loud config error
+    (fail closed) — we never silently drop the ceiling and allow unbounded
+    billing on an unattended Basic project.
+
+    命名诚实：这是「模型调用次数的保守上界」——计的是推进类 RPC 派发次数，含少数
+    零模型 RPC（如 projects.pause / projects.media_urls），只会更早封顶、不会放宽。
+    """
+    target = Path(path) if path else TABLE_PATH
+    data = json.loads(target.read_text(encoding="utf-8"))
+    value = data.get("project_model_call_limit")
+    if isinstance(value, bool):
+        raise ValueError("config/gate_policy.json project_model_call_limit 必须是整数")
+    try:
+        limit = int(value)
+    except (TypeError, ValueError):
+        raise ValueError(
+            "config/gate_policy.json 缺少 project_model_call_limit（项目级模型调用上限）"
+        )
+    if limit < 1:
+        raise ValueError("config/gate_policy.json project_model_call_limit 必须 >= 1")
+    return limit
 
 
 # --- facts (docs §4) -------------------------------------------------------
@@ -504,6 +543,15 @@ def _directive(rule_id, note, wait_human=False, rpc=None, params=None, error=Fal
     return out
 
 
+def _ceiling_error_directive(limit):
+    """Bounded hard-error card once a fast project exhausts its advance ceiling."""
+    return _directive(
+        PROJECT_CEILING_RULE,
+        "已达本项目推进次数上限（累计 %d 次），转有界错误卡；可转精修继续或手动重试" % limit,
+        error=True,
+    )
+
+
 def _build(row, facts, project, view, locks, folder):
     do = row.get("do") or {}
     note = row.get("note") or ""
@@ -579,6 +627,8 @@ def decide(project, view, locks):
 
     policy = _policy_of(project)
     counts = dict(policy.get("counts") or {})
+    model_calls_total = int(policy.get("model_calls_total") or 0)
+    limit = load_project_model_call_limit()
     sig = compute_sig(facts)
     now_ts = time.time()
     same_sig = policy.get("last_sig") == sig
@@ -608,9 +658,17 @@ def decide(project, view, locks):
     # same directive, no count increment, no re-write. A bounded ERROR is sticky:
     # once reported for a signature it must not re-fire/re-log every poll (that
     # inflated counts and spammed the event feed while the user reads the card).
-    last_row = _row_by_id(rows, policy.get("last_rule")) if policy.get("last_rule") else None
-    sticky_error = bool(last_row is not None and (last_row.get("do") or {}).get("error"))
-    if same_sig and last_row is not None and (not timed_out or sticky_error):
+    last_rule_prev = policy.get("last_rule")
+    last_row = _row_by_id(rows, last_rule_prev) if last_rule_prev else None
+    is_ceiling_rule = last_rule_prev == PROJECT_CEILING_RULE
+    sticky_error = bool(
+        is_ceiling_rule
+        or (last_row is not None and (last_row.get("do") or {}).get("error"))
+    )
+    if same_sig and (last_row is not None or is_ceiling_rule) and (not timed_out or sticky_error):
+        if is_ceiling_rule:
+            # 项目级上限错误同样粘滞：同 sig 重复 decide 不再写库、不再刷事件（I5）。
+            return _ceiling_error_directive(limit)
         directive = _build(last_row, facts, project, view, locks, folder)
         model, _wall = _budget(last_row)
         if model is not None:
@@ -640,8 +698,18 @@ def decide(project, view, locks):
                 directive["budget_left"] = max(0, model - counts[row.get("id")])
             last_rule = row.get("id")
 
+    # B3 项目级成本上限（仅 fast/Basic）：只有推进类动作（rpc 非空）消耗模型调用，
+    # wait_human / error 卡不消耗。超上限收敛到有界错误卡，绝不再逐行刷预算。
+    if mode == "fast" and directive.get("rpc"):
+        if model_calls_total >= limit:
+            directive = _ceiling_error_directive(limit)
+            last_rule = PROJECT_CEILING_RULE
+        else:
+            model_calls_total += 1
+
     new_policy = {
         "counts": counts,
+        "model_calls_total": model_calls_total,
         "last_sig": sig,
         "last_rule": last_rule,
         "started_at": started_at,
