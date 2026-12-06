@@ -47,12 +47,67 @@ page {
 }
 .input-foot {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  justify-content: space-between;
   margin-top: 8rpx;
 }
 .count {
   font-size: 24rpx;
   color: #B4B9C9;
+}
+
+/* 上传图片入口 + 素材 chips */
+.upload-entry {
+  display: inline-flex;
+  align-items: center;
+  font-size: 24rpx;
+  color: #3D5AFE;
+  font-weight: 600;
+  padding: 6rpx 16rpx;
+  border-radius: 999rpx;
+  background: rgba(61, 90, 254, 0.08);
+}
+.upload-busy { opacity: 0.6; }
+.upload-icon { margin-right: 6rpx; font-size: 26rpx; }
+.upload-count { margin-left: 8rpx; color: #9AA1B1; font-weight: 400; }
+.mat-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12rpx;
+  margin-top: 16rpx;
+}
+.mat-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 6rpx 12rpx 6rpx 6rpx;
+  border-radius: 12rpx;
+  background: rgba(61, 90, 254, 0.08);
+}
+.mat-thumb {
+  width: 56rpx;
+  height: 56rpx;
+  border-radius: 8rpx;
+  margin-right: 10rpx;
+  background: #E8EAF2;
+}
+.mat-mark {
+  font-size: 22rpx;
+  color: #3D5AFE;
+  max-width: 240rpx;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mat-remove {
+  margin-left: 10rpx;
+  width: 36rpx;
+  height: 36rpx;
+  line-height: 36rpx;
+  text-align: center;
+  border-radius: 50%;
+  color: #9AA1B1;
+  font-size: 26rpx;
 }
 
 /* 画幅 chips */

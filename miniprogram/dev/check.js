@@ -338,7 +338,8 @@ function maskLiterals(src) {
     'utils/config.js': ['DEFAULT_BASE_URL', 'loadBaseUrl', 'saveBaseUrl'],
     'utils/rpc.js': ['rpc', 'setBaseUrl', 'getBaseUrl', 'clearSession', 'hasSession'],
     'utils/format.js': ['statusLabel', 'phaseLabel', 'timeAgo', 'clampPercent'],
-    'utils/wxlogin.js': ['getWxid', 'silentLogin']
+    'utils/wxlogin.js': ['getWxid', 'silentLogin'],
+    'utils/materials.js': ['MAX_MATERIALS', 'MAX_IMAGE_BYTES', 'materialToken', 'insertAtCursor', 'removeToken', 'renumberTokens', 'buildCreateMaterials']
   };
   let bad = 0;
   Object.keys(expect).forEach(function (r) {
@@ -373,7 +374,7 @@ function maskLiterals(src) {
     bad += 1;
     fail('util 契约 utils/autopilot.js', '缺少方法 ' + missingMethods.join(', '));
   }
-  if (!bad) pass('util 契约: config/rpc/format/autopilot/wxlogin 导出与共享 API 一致');
+  if (!bad) pass('util 契约: config/rpc/format/autopilot/wxlogin/materials 导出与共享 API 一致');
 })();
 
 /* ---------- 7) autopilot 瘦执行器契约（决策已移服务端 policy.decide） ---------- */
@@ -404,6 +405,56 @@ function maskLiterals(src) {
     fail('瘦执行器 dev/mock-server.js', 'create 未接收 mode 参数');
   }
   if (!bad) pass('瘦执行器: autopilot 走 policy.decide、硬编码矩阵已删、mock 实现 decide/mode');
+})();
+
+/* ---------- 8) 图素材：光标插入/重编号/创建参数 + 首页接线 ---------- */
+
+(function checkMaterials() {
+  const M = require(path.join(ROOT, 'utils/materials.js'));
+  let bad = 0;
+  const eq = (name, got, want) => {
+    if (got !== want) { bad += 1; fail('素材 ' + name, 'got=' + JSON.stringify(got) + ' want=' + JSON.stringify(want)); }
+  };
+  // 标签格式与后端官方 mark 一致：【U1 title】
+  eq('token', M.materialToken('窄缝收纳盒-白底图.png', 1), '【U1 窄缝收纳盒-白底图】');
+  eq('title-fallback', M.materialToken('###.png', 2), '【U2 素材2】');
+  // 光标插入：落在光标处而非末尾，新光标在标签后
+  const ins = M.insertAtCursor('开头结尾', 2, '【U1 x】');
+  eq('insert-text', ins.text, '开头【U1 x】结尾');
+  eq('insert-cursor', ins.cursor, 2 + '【U1 x】'.length);
+  // 光标越界夹取
+  eq('insert-clamp', M.insertAtCursor('ab', 99, 'T').text, 'abT');
+  eq('insert-neg', M.insertAtCursor('ab', -3, 'T').text, 'Tab');
+  // 删除 + 重编号
+  const mats = [
+    { filename: 'a.png', token: M.materialToken('a.png', 1) },
+    { filename: 'b.png', token: M.materialToken('b.png', 2) }
+  ];
+  let brief = '前' + mats[0].token + '中' + mats[1].token + '后';
+  brief = M.removeToken(brief, mats[0].token);
+  const rest = [mats[1]];
+  brief = M.renumberTokens(brief, rest);
+  eq('renumber', brief, '前中【U1 b】后');
+  eq('renumber-token', rest[0].token, '【U1 b】');
+  // 创建参数三字段
+  const rec = M.buildCreateMaterials([{ filename: 'a.png', narration: ' n ', base64: 'QUJD' }])[0];
+  eq('record-keys', Object.keys(rec).sort().join(','), 'data_base64,filename,narration');
+  eq('record-b64', rec.data_base64, 'QUJD');
+  // 首页接线：光标记忆 + 选图 + 移除 + 提交带 materials
+  const idxSrc = read(path.join(ROOT, 'pages/index/index.js'));
+  ['onPickImage', 'onRemoveMaterial', 'onBriefBlur', 'insertAtCursor', 'buildCreateMaterials', 'chooseMedia'].forEach((n) => {
+    if (idxSrc.indexOf(n) === -1) { bad += 1; fail('素材首页接线', 'index.js 缺少 ' + n); }
+  });
+  const idxWxml = read(path.join(ROOT, 'pages/index/index.wxml'));
+  if (idxWxml.indexOf('bindblur="onBriefBlur"') === -1 || idxWxml.indexOf('cursor="{{cursor}}"') === -1) {
+    bad += 1; fail('素材首页接线', 'textarea 需 bindblur 记忆光标 + cursor 绑定');
+  }
+  // autopilot create 透传 materials
+  const apSrc2 = read(path.join(ROOT, 'utils/autopilot.js'));
+  if (apSrc2.indexOf('materials: this.materials') === -1) {
+    bad += 1; fail('素材创建链路', 'autopilot create 未透传 materials');
+  }
+  if (!bad) pass('素材: 光标插入/重编号/创建参数 + 首页选图接线 + create 透传');
 })();
 
 /* ---------- 汇总 ---------- */

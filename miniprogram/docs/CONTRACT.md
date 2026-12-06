@@ -206,6 +206,11 @@ aivideo_user=<token>; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800
 - 返回：**完整 public_view**（见 2.4）。初始 `status:'drilling'`、`progress.phase:'drill_think'`、`stage:'正在想方向'`。
 - 创建即自动开始「立项钻问」（start_drill），无需再调别的。
 - 错误：400（brief 空/素材格式）、413（图片太大）。
+- **客户端图素材（首页上传）**：`utils/materials.js` 纯函数负责标签与光标插入。选图后在 brief **记忆光标处**插入
+  `【U<n> <title>】`（title 规则同 `end/intake.material_title`：保留字母数字/空格/`_-—`/中文、≤24 字），
+  删除素材时移除标签并按剩余顺序重编号 U1..Un；创建时 `materials=buildCreateMaterials(...)`（三字段）。
+  服务端/mock 的 `rewrite_brief_material_tokens` 会把 `【filename】/【stem】/【U<n> title】` 归一为官方 `【U<n> title】`。
+  光标记忆对齐 web 首页「文件框夺焦后仍落在光标处」：textarea `bindinput/bindblur` 记 `detail.cursor`，插入后 `cursor` 绑定落到标签后。
 
 ### 2.2 projects.list（L3225-3228）
 

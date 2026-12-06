@@ -251,9 +251,75 @@ const CREW = [
 const projects = new Map();
 const loginFails = new Map(); // username -> [timestamps]（--auth 限流用）
 
+/* 图素材（对齐 end/intake.material_title / rewrite_brief_material_tokens / server._materials_from_params） */
+const MAX_MATERIAL_BYTES = 8 * 1024 * 1024;
+function matBaseName(name) {
+  const parts = String(name || '').split(/[\\/]/);
+  return parts[parts.length - 1] || '';
+}
+function matStem(name) {
+  const b = matBaseName(name);
+  const dot = b.lastIndexOf('.');
+  return dot > 0 ? b.slice(0, dot) : b;
+}
+function matTitle(filename, index) {
+  const stem = matStem(filename);
+  let kept = '';
+  for (const ch of stem) {
+    if (/[0-9A-Za-z\u4e00-\u9fff]/.test(ch) || ' _-—'.includes(ch)) kept += ch;
+  }
+  const text = kept.trim().split(/\s+/).filter(Boolean).join(' ').slice(0, 24).trim();
+  return text || ('素材' + index);
+}
+function parseMaterials(raw) {
+  if (!raw) return [];
+  if (!Array.isArray(raw)) throw new RpcError(400, '内容格式不对');
+  const out = [];
+  raw.forEach((item, i) => {
+    if (!item || typeof item !== 'object') throw new RpcError(400, '内容格式不对');
+    const b64 = String(item.data_base64 || '');
+    let bytes = 0;
+    try { bytes = Buffer.from(b64, 'base64').length; } catch (e) { throw new RpcError(400, '图片解码失败'); }
+    if (!b64 || !bytes) throw new RpcError(400, '图片解码失败');
+    if (bytes > MAX_MATERIAL_BYTES) throw new RpcError(413, '图片太大');
+    const filename = matBaseName(item.filename) || ('图片' + (i + 1));
+    out.push({
+      id: 'U' + (i + 1),
+      title: matTitle(filename, i + 1),
+      narration: String(item.narration || '').replace(/\s+/g, ' ').trim().slice(0, 800),
+      filename: filename
+    });
+  });
+  return out;
+}
+function rewriteMaterialTokens(brief, mats) {
+  let text = String(brief || '');
+  if (!mats.length || text.indexOf('【') === -1) return text;
+  const aliases = mats.map((m) => {
+    const mark = (m.id + ' ' + m.title).trim();
+    const names = new Set([mark, m.id, m.title, m.filename, matStem(m.filename)]);
+    return { mark, names: Array.from(names).filter(Boolean) };
+  });
+  return text.replace(/【([^【】]*)】/g, (whole, inner) => {
+    const raw = String(inner || '').trim();
+    if (!raw) return whole;
+    const folded = raw.toLowerCase();
+    const hits = [];
+    for (const a of aliases) {
+      if (raw === a.mark || a.names.some((n) => String(n).toLowerCase() === folded)) {
+        if (!hits.includes(a.mark)) hits.push(a.mark);
+      }
+    }
+    return hits.length === 1 ? '【' + hits[0] + '】' : whole;
+  });
+}
+
 function createProject(params) {
-  const brief = norm(params.brief);
-  if (!brief) throw new RpcError(400, '先选一个方向');
+  const briefRaw = norm(params.brief);
+  if (!briefRaw) throw new RpcError(400, '先选一个方向');
+  // 图素材：与真实后端 _materials_from_params + rewrite_brief_material_tokens 同语义。
+  const mats = parseMaterials(params.materials);
+  const brief = rewriteMaterialTokens(briefRaw, mats);
   // mode：项目级快出/精修（docs/gate-policy.md §1）。真实服务端默认 refine；
   // 小程序 autopilot 创建时传 fast。aspect 是客户端画幅提示，供 intake 自动答画幅。
   const mode = params.mode == null ? 'refine' : String(params.mode);
@@ -287,6 +353,7 @@ function createProject(params) {
     contentVersion: 1,
     mode: mode,
     clientAspect: clientAspect,
+    materials: mats,
     policy: { counts: {}, last_sig: '', last_rule: '', last_directive: null },
     simulateError: brief.indexOf('模拟失败') !== -1,
     simulatePolicyError: brief.indexOf('模拟决策错误') !== -1,
@@ -533,7 +600,7 @@ function publicView(p) {
   v.video_download_url = filmRel ? filmRel + '?download=1' : '';
   v.images = [];
   v.clips = [];
-  v.materials = [];
+  v.materials = (p.materials || []).map((m) => ({ id: m.id, title: m.title, narration: m.narration }));
   v.semantic = null;
   v.semantic_scope = '';
   v.semantic_status = '';

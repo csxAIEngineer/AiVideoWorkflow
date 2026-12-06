@@ -4,6 +4,7 @@
 var rpcMod = require('../../utils/rpc.js');
 var config = require('../../utils/config.js');
 var format = require('../../utils/format.js');
+var materialsUtil = require('../../utils/materials.js');
 
 // 兼容两种导出形态：module.exports = rpc 函数（挂静态方法）或 { rpc, setBaseUrl, ... }
 var rpc = typeof rpcMod === 'function' ? rpcMod : rpcMod.rpc;
@@ -32,7 +33,12 @@ Page({
     aspect: '9:16',
     projects: [],
     listLoading: false,
-    listFailed: false
+    listFailed: false,
+    // 图素材：插入 brief 光标处的 【U<n> title】 标签 + 缩略图 chips
+    materials: [],
+    maxMaterials: materialsUtil.MAX_MATERIALS,
+    uploading: false,
+    cursor: -1
   },
 
   onShow: function () {
@@ -76,10 +82,98 @@ Page({
 
   onBriefInput: function (e) {
     var value = e.detail.value;
+    // 记忆最后光标：文件选择器夺焦后，插入标签仍落在光标处而非末尾（对齐 web 首页）。
+    if (typeof e.detail.cursor === 'number') this._cursor = e.detail.cursor;
     var patch = { brief: value, briefLen: value.length };
     var can = value.trim().length > 0;
     if (can !== this.data.canSubmit) patch.canSubmit = can;
     this.setData(patch);
+  },
+
+  onBriefBlur: function (e) {
+    if (e && e.detail && typeof e.detail.cursor === 'number') this._cursor = e.detail.cursor;
+  },
+
+  // 选图 → 读 base64 → 在记忆光标处插 【U<n> title】 标签 → 缩略图 chip。
+  onPickImage: function () {
+    var that = this;
+    var room = materialsUtil.MAX_MATERIALS - this.data.materials.length;
+    if (room <= 0) {
+      wx.showToast({ title: '最多 ' + materialsUtil.MAX_MATERIALS + ' 张图', icon: 'none' });
+      return;
+    }
+    wx.chooseMedia({
+      count: room,
+      mediaType: ['image'],
+      sourceType: ['album', 'camera'],
+      sizeType: ['original', 'compressed'],
+      success: function (res) { that._acceptImages((res && res.tempFiles) || []); },
+      fail: function () { /* 用户取消：不动作 */ }
+    });
+  },
+
+  _acceptImages: function (tempFiles) {
+    var that = this;
+    var picked = (tempFiles || []).slice(0, materialsUtil.MAX_MATERIALS - this.data.materials.length);
+    if (!picked.length) return;
+    this.setData({ uploading: true });
+    var fs = wx.getFileSystemManager();
+    var chain = Promise.resolve();
+    var oversize = 0;
+    picked.forEach(function (tf) {
+      chain = chain.then(function () {
+        var size = Number(tf.size) || 0;
+        if (size > materialsUtil.MAX_IMAGE_BYTES) { oversize += 1; return; }
+        return new Promise(function (resolve) {
+          fs.readFile({
+            filePath: tf.tempFilePath,
+            encoding: 'base64',
+            success: function (r) { that._addMaterial(tf, String(r.data || '')); resolve(); },
+            fail: function () { resolve(); }
+          });
+        });
+      });
+    });
+    chain.then(function () {
+      that.setData({ uploading: false });
+      if (oversize) wx.showToast({ title: oversize + ' 张超过 8MB 已跳过', icon: 'none' });
+    });
+  },
+
+  _addMaterial: function (tf, base64) {
+    var filename = materialsUtil.baseName(tf.tempFilePath) || '图片';
+    var list = this.data.materials.slice();
+    var index = list.length + 1;
+    var token = materialsUtil.materialToken(filename, index);
+    var cursor = (typeof this._cursor === 'number') ? this._cursor : this.data.brief.length;
+    var inserted = materialsUtil.insertAtCursor(this.data.brief, cursor, token);
+    this._cursor = inserted.cursor;
+    list.push({
+      id: 'm' + index + '_' + Date.now(),
+      filename: filename,
+      token: token,
+      mark: materialsUtil.materialMark(filename, index),
+      url: tf.tempFilePath,
+      base64: base64
+    });
+    this.setData({
+      materials: list,
+      brief: inserted.text,
+      briefLen: inserted.text.length,
+      cursor: inserted.cursor,
+      canSubmit: inserted.text.trim().length > 0
+    });
+  },
+
+  // 删除素材：清掉 brief 里对应标签并按剩余顺序重编号 U1..Un。
+  onRemoveMaterial: function (e) {
+    var id = e.currentTarget.dataset.id;
+    var list = this.data.materials.filter(function (m) { return m.id !== id; });
+    var removed = this.data.materials.filter(function (m) { return m.id === id; })[0];
+    var brief = this.data.brief;
+    if (removed) brief = materialsUtil.removeToken(brief, removed.token);
+    brief = materialsUtil.renumberTokens(brief, list);
+    this.setData({ materials: list, brief: brief, briefLen: brief.length, canSubmit: brief.trim().length > 0 });
   },
 
   onAspectTap: function (e) {
@@ -95,7 +189,12 @@ Page({
     if (!app.globalData) app.globalData = {};
     // mode 透传：小程序默认快出（fast）。决策大脑在服务端 policy.decide，
     // 创建时把 mode 交给服务端存 project["mode"]（docs/gate-policy.md §1）。
-    app.globalData.pending = { brief: brief, aspect: this.data.aspect, mode: 'fast' };
+    app.globalData.pending = {
+      brief: brief,
+      aspect: this.data.aspect,
+      mode: 'fast',
+      materials: materialsUtil.buildCreateMaterials(this.data.materials)
+    };
     wx.navigateTo({ url: '/pages/task/task?auto=1' });
   },
 

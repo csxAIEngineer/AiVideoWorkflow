@@ -15,12 +15,28 @@
       auto-height
       disable-default-padding="{{true}}"
       cursor-spacing="40"
+      cursor="{{cursor}}"
       placeholder="雨夜都市里的一段悬疑短剧，女主在车站捡到一部旧手机…"
       placeholder-class="brief-placeholder"
       bindinput="onBriefInput"
+      bindblur="onBriefBlur"
     />
     <view class="input-foot">
+      <view class="upload-entry {{uploading ? 'upload-busy' : ''}}" hover-class="foot-entry-hover" bindtap="onPickImage">
+        <text class="upload-icon">＋</text>
+        <text>{{uploading ? '读取中…' : '上传图片'}}</text>
+        <text class="upload-count" wx:if="{{materials.length}}">{{materials.length}}/{{maxMaterials}}</text>
+      </view>
       <text class="count">{{briefLen}}/500</text>
+    </view>
+
+    <!-- 图素材 chips：缩略图 + 标签 + 移除；标签已插入 brief 光标处 -->
+    <view class="mat-row" wx:if="{{materials.length}}">
+      <view class="mat-chip" wx:for="{{materials}}" wx:key="id">
+        <image class="mat-thumb" src="{{item.url}}" mode="aspectFill" />
+        <text class="mat-mark">{{item.mark}}</text>
+        <view class="mat-remove" data-id="{{item.id}}" catchtap="onRemoveMaterial">×</view>
+      </view>
     </view>
 
     <!-- 画幅选择 -->

@@ -1101,6 +1101,54 @@ async function scenarioH() {
   apU.stop();
 }
 
+/* ---------------- 场景 I：图素材上传（光标标签 + create materials 归一 + 限额） ---------------- */
+
+async function scenarioI() {
+  console.log('\n== 场景 I（图素材：create materials 归一 【U1 title】 / 光标标签保留 / 超 8MB 413 / 坏 base64 400）==');
+  const M = require('../utils/materials.js');
+  const b64 = Buffer.from('fake-image-bytes').toString('base64');
+
+  /* I1：brief 内 【filename】 标签被归一为官方 【U1 title】，materials 回带 U1 */
+  const briefIn = '推广' + M.materialToken('窄缝收纳盒-白底图.png', 1) + '，好用';
+  const v1 = await rpcMod.rpc('projects.create', {
+    brief: briefIn, mode: 'fast',
+    materials: [{ filename: '窄缝收纳盒-白底图.png', narration: '', data_base64: b64 }]
+  });
+  const mark = '【U1 窄缝收纳盒-白底图】';
+  check('I1 create 归一标签为官方 mark 且 materials 回带 U1',
+    v1.brief.indexOf(mark) >= 0 && (v1.materials || [])[0] && v1.materials[0].id === 'U1',
+    'brief=' + JSON.stringify(v1.brief) + ' materials=' + JSON.stringify(v1.materials));
+
+  /* I2：标签插在光标处（中部），归一后仍在中部而非被挪到末尾 */
+  const at = v1.brief.indexOf(mark);
+  check('I2 标签保留在插入位置（中部）', at > 0 && at + mark.length < v1.brief.length,
+    'at=' + at + ' len=' + v1.brief.length);
+
+  /* I3：超过 8MB → 413 */
+  let code3 = 0;
+  try {
+    await rpcMod.rpc('projects.create', {
+      brief: 'x', mode: 'fast',
+      materials: [{ filename: 'big.png', narration: '', data_base64: Buffer.alloc(8 * 1024 * 1024 + 1).toString('base64') }]
+    });
+  } catch (e) { code3 = e.code; }
+  check('I3 超 8MB 图片返回 413', code3 === 413, 'code=' + code3);
+
+  /* I4：坏 base64 → 400 */
+  let code4 = 0;
+  try {
+    await rpcMod.rpc('projects.create', {
+      brief: 'x', mode: 'fast',
+      materials: [{ filename: 'bad.png', narration: '', data_base64: '' }]
+    });
+  } catch (e) { code4 = e.code; }
+  check('I4 空/坏 base64 返回 400', code4 === 400, 'code=' + code4);
+
+  /* I5：无素材时 brief 原样 */
+  const v5 = await rpcMod.rpc('projects.create', { brief: '普通一句话【未上传】', mode: 'fast' });
+  check('I5 无素材 brief 原样保留', v5.brief === '普通一句话【未上传】', 'brief=' + JSON.stringify(v5.brief));
+}
+
 /* ---------------- 主流程 ---------------- */
 
 async function main() {
@@ -1116,6 +1164,7 @@ async function main() {
     await scenarioF();
     await scenarioG();
     await scenarioH();
+    await scenarioI();
   } finally {
     await srv.kill();
     console.log('[harness] mock-server 已关闭（exit=' + JSON.stringify(srv.exited) + '）');

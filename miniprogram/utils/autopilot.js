@@ -118,6 +118,7 @@ class Autopilot {
     this.rpc = typeof options.rpc === 'function' ? options.rpc : rpcModule.rpc;
     this.brief = options.brief || '';
     this.aspect = normalizeAspect(options.aspect);
+    this.materials = Array.isArray(options.materials) ? options.materials : [];
     this.mode = options.mode === 'refine' ? 'refine' : 'fast'; // 小程序默认快出
     this.projectId = options.projectId || null;
     this.manual = !!options.manual;
@@ -183,7 +184,8 @@ class Autopilot {
       const view = await this.rpc('projects.create', {
         brief: brief,
         mode: this.mode,
-        aspect: this.aspect
+        aspect: this.aspect,
+        materials: this.materials
       });
       if (gen !== this.generation || this.stopped) return;
       this._applyRaw(view);

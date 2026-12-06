@@ -178,7 +178,11 @@ Page({
         app.globalData.pending = null; // 读后清空
         aspect = pending.aspect || aspect || '9:16';
         // mode 透传（默认 fast 快出）；历史续跑走 projectId 分支，mode 由服务端项目持有。
-        conf = { brief: pending.brief, mode: pending.mode || opts.mode || 'fast' };
+        conf = {
+          brief: pending.brief,
+          mode: pending.mode || opts.mode || 'fast',
+          materials: Array.isArray(pending.materials) ? pending.materials : []
+        };
         this.setData({ brief: pending.brief, title: '新的短片', titleShort: shortTitle(pending.brief) });
       }
     }
