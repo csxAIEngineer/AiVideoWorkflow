@@ -547,7 +547,7 @@ def _ceiling_error_directive(limit):
     """Bounded hard-error card once a fast project exhausts its advance ceiling."""
     return _directive(
         PROJECT_CEILING_RULE,
-        "已达本项目推进次数上限（累计 %d 次），转有界错误卡；可转精修继续或手动重试" % limit,
+        "已达本项目推进次数上限（累计 %d 次），转有界错误卡；可手动重试" % limit,
         error=True,
     )
 

@@ -870,7 +870,7 @@ function fastRow(p) {
       // config/gate_policy.json: fast-render-failed-retry → fast-render-failed-error
       const used = p.policy.counts['fast-render-failed-retry'] || 0;
       if (used >= 2) {
-        return { id: 'fast-render-failed-error', note: '快出：同一渲染步连续失败超预算（2 次），转有界错误卡：可手动重试或转精修，不再自动重置以免重复计费', error: true };
+        return { id: 'fast-render-failed-error', note: '快出：同一渲染步连续失败超预算（2 次），转有界错误卡：可手动重试，不再自动重置以免重复计费', error: true };
       }
       return { id: 'fast-render-failed-retry', note: '快出：单步生图/出镜上游瞬时失败→重置当前失败步重试（有界，最多 2 次），已完成步骤不重复计费', rpc: 'projects.reset', params: {}, budget: 2 };
     }

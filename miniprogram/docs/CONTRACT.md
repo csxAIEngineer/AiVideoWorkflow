@@ -401,7 +401,7 @@ template(默认模板id), templates:[{id,label}], minimax_video, …
     已完成步骤不重跑不重复计费；`has_video:false` 是硬保护——**已有成片时绝不自动重置重烧**，
     由 `fast-done` 先交付。
   - `fast-render-failed-error`：同 `when` → `do{error:true}`，同一渲染步连续失败超预算后
-    转**有界错误卡**（客户端按 §5.5 同键只 `onError` 一次；用户可手动重试或转精修）。
+    转**有界错误卡**（客户端按 §5.5 同键只 `onError` 一次；用户可手动重试）。
 - fast 表**不允许静默停**：末行 `fast-unmatched-human`（`when{status:{not:{in:[drilling,
   writing,building,rendering]}}}` → `wait_human`）兜住一切真·未知停点（含用户手动暂停、
   `done` 却没有成片）；推进中的四个状态由看门狗行 `fast-write-stall-pause/resume` 有界处理。

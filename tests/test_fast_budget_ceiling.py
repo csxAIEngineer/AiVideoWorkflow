@@ -150,16 +150,17 @@ class ProjectBudgetCeilingTest(unittest.TestCase):
         self.assertEqual(again["rule_id"], first["rule_id"])
         self.assertEqual(writer.call_count, 0, "同 sig 粘滞：不得重复写库刷事件")
 
-    def test_ceiling_note_offers_pro_escape(self):
-        """撞顶错误卡必须给出路：note 明确「可转精修继续 / 手动重试」，不做沉默死胡同。"""
+    def test_ceiling_note_offers_retry_escape(self):
+        """撞顶错误卡必须给出路：note 明确「可手动重试」，不做沉默死胡同。
+        Pro 层已删除：不得再承诺「转精修」逃生口（UI 无此入口）。"""
         limit = g.load_project_model_call_limit()
         self.decide(_lock_view("track"), policy={"counts": {}, "model_calls_total": limit - 1})
         directive = self.decide(_lock_view("source"))
         self.assertTrue(directive.get("error"))
         self.assertEqual(directive["rule_id"], g.PROJECT_CEILING_RULE)
-        self.assertIn("精修", directive["note"])
         self.assertIn("手动重试", directive["note"])
         self.assertIn("推进次数上限", directive["note"])
+        self.assertNotIn("精修", directive["note"])
 
     def test_user_pause_never_counts_or_autoresumes(self):
         """用户手动暂停（paused_by=user）不计预算、也不被自动 resume/reset（I8）。"""

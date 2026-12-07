@@ -6204,7 +6204,6 @@ if (typeof FastDriver !== "undefined") {
   });
 }
 
-// 节点图画布接线：复用现有 rpc 与错误/刷新回调，不新建画布、不改 syncCenter 等签名。
 // 启动引导：先过 auth.me；需要登录/改密时跳登录页并停止后续初始化。
 bootAccount().then((ready) => {
   if (!ready) return;
