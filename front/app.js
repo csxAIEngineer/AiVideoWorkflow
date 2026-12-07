@@ -2664,7 +2664,7 @@ function watch() {
     } finally {
       if (token === watch.token) watch.busy = false;
     }
-  }, 2000);
+  }, 6000);
 }
 
 newChat.addEventListener("click", async () => {
