@@ -1,6 +1,9 @@
 # 投喂稿 → Pro 画布工作流（feed-to-pro-workflow）
 
-状态：设计稿，未实施。
+状态：**P1–P3 已实施**（AiVideo `feat/feed-package`、Pro `feat/feed-workflow`），P4 未实施；浏览器交互留待人工验收（Pro pending-test.mdx）。
+实施记录：AiVideo db2fac6/3b75d4a/2bd478b/f526e5e；Pro 2cda621/93dfc16/8c28133/aee95e6/0b50bf4/640d81b/a67bf4b/c950a1a。
+验收：AiVideo feed 测试 17 过 + backend 层 1851 过；Pro feed 测试 14 过 + workbench 全量 233 过 + web build 过；真实项目 0343d06cb946 导出→导入端到端往返断言全过（11 资产/2 单元/场景组/seam 边/参考边序一致/无付费提交）。
+遗留 minor（后续处理）：AiVideo CI 机械化全量 schema 校验（需 jsonschema 依赖）；merge 取消后媒体孤儿清理；下载 URL 新鲜度绑定；画布内导入菜单/拖入 zip（设计可选项）；导出器字段头正则与 seam_ledger 部分重叠需同步演进。
 前提：Pro 为独立仓库（infinite-canvas fork，`/Users/shaneson/AiVideo-Pro`）；两仓库**只共享数据契约，不共享代码**。
 触发：AiVideo 某项目投喂稿完成（feed 阶段过机检、`prompts_ready`）后，用户可把该稿件的**全部素材关系**（资产图、剧情、分镜、衔接）导入 Pro，在画布中生成一个可执行的工作流。
 
