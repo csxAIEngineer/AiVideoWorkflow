@@ -293,7 +293,7 @@ function testStaticWiring() {
   // 缓存版本参数保持不动（服务端按内容哈希注入）。
   assert.ok(indexHtml.includes("/styles.css?v=59"));
   assert.ok(indexHtml.includes("/rpc.js?v=2"));
-  assert.ok(indexHtml.includes("/app.js?v=97"));
+  assert.ok(indexHtml.includes("/app.js?v=98"));
 }
 
 (async () => {

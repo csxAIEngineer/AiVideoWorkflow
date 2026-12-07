@@ -4460,7 +4460,8 @@ function syncControlButtons(project) {
     button.disabled = !showProduce || sending;
     button.classList.toggle("produce-attention", attention);
   });
-  const showFeedPackage = promptsReady(project);
+  // 精修/导出门槛：投喂稿落盘即显示（含已出稿出片的项目），不再绑定 prompts_ready 相位。
+  const showFeedPackage = Boolean(project && project.feed_ready) || promptsReady(project);
   document.querySelectorAll(".js-feed-package").forEach((button) => {
     button.classList.toggle("hidden", !showFeedPackage);
     button.disabled = !showFeedPackage || exportingFeedPackage;

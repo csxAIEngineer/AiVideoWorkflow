@@ -381,6 +381,16 @@ class FeedPackageRouteTest(unittest.TestCase):
         self.assertEqual(headers["Content-Type"], "application/zip")
         self.assertIn("attachment", headers["Content-Disposition"])
 
+    def test_public_view_feed_ready_follows_feed_file(self):
+        import end.db as db
+        from end import server
+
+        project = db.read_project(self.pid)
+        self.assertFalse(server.public_view(project)["feed_ready"])
+        (self.folder / "_内部_").mkdir(exist_ok=True)
+        (self.folder / "_内部_" / "feed.md").write_text("## 【封装单元 1/1】\n", encoding="utf-8")
+        self.assertTrue(server.public_view(project)["feed_ready"])
+
     def test_cors_only_for_whitelisted_pro_origin(self):
         (self.folder / "feed-package.zip").write_bytes(b"PK-fake")
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)

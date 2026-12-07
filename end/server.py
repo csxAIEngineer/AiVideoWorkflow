@@ -598,6 +598,7 @@ def public_view(project):
         "has_workflow": (folder / "workflow.json").is_file(),
         "has_spec": (folder / "spec.json").is_file(),
         "has_board": (folder / "board.html").is_file(),
+        "feed_ready": (folder / "_内部_" / "feed.md").is_file(),
         "board_url": (
             "/media/projects/%s/board" % project["id"]
             if (folder / "board.html").is_file()
