@@ -381,6 +381,26 @@ class FeedPackageRouteTest(unittest.TestCase):
         self.assertEqual(headers["Content-Type"], "application/zip")
         self.assertIn("attachment", headers["Content-Disposition"])
 
+    def test_cors_only_for_whitelisted_pro_origin(self):
+        (self.folder / "feed-package.zip").write_bytes(b"PK-fake")
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        conn.request("GET", "/media/projects/%s/feed-package" % self.pid,
+                     headers={"Origin": "http://127.0.0.1:3000"})
+        response = conn.getresponse()
+        headers = dict(response.getheaders())
+        response.read()
+        conn.close()
+        self.assertEqual(headers.get("Access-Control-Allow-Origin"), "http://127.0.0.1:3000")
+        self.assertEqual(headers.get("Access-Control-Allow-Credentials"), "true")
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        conn.request("GET", "/media/projects/%s/feed-package" % self.pid,
+                     headers={"Origin": "http://evil.example"})
+        response = conn.getresponse()
+        headers = dict(response.getheaders())
+        response.read()
+        conn.close()
+        self.assertNotIn("Access-Control-Allow-Origin", headers)
+
     def test_missing_zip_is_404(self):
         status, _headers, _body = self._get()
         self.assertEqual(status, 404)

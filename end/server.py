@@ -3120,6 +3120,7 @@ def rpc_config(_params):
         "qwen_env": read_qwen_env(),
         "minimax_video": read_minimax_video(),
         "minimax_base_url": local_base_url(),
+        "pro_url": os.environ.get("AIVIDEO_PRO_URL", "http://127.0.0.1:3000"),
         "model": default_model(),
         "models": model_choices(),
         "template": normalize_template(None),

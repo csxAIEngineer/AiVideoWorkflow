@@ -357,7 +357,16 @@ def _if_range_allows(header, etag, mtime):
         return False
 
 
-def _send_media_file(handler, path, mime, disposition=None, head_only=False):
+def _feed_package_cors(handler):
+    """精修握手：仅白名单 Pro origin 可带凭据跨域读包（本机同 host，cookie 可达）。"""
+    origin = handler.headers.get("Origin") or ""
+    allowed = os.environ.get("AIVIDEO_PRO_ORIGIN", "http://127.0.0.1:3000")
+    if origin and origin == allowed:
+        return {"Access-Control-Allow-Origin": origin, "Access-Control-Allow-Credentials": "true", "Vary": "Origin"}
+    return None
+
+
+def _send_media_file(handler, path, mime, disposition=None, head_only=False, extra_headers=None):
     """Stream a local media file. Never reads the whole body into memory."""
     try:
         stat = path.stat()
@@ -380,6 +389,8 @@ def _send_media_file(handler, path, mime, disposition=None, head_only=False):
         handler.send_header("Last-Modified", last_modified)
         handler.send_header("Content-Type", mime)
         handler.send_header("Content-Length", "0")
+        for key, value in (extra_headers or {}).items():
+            handler.send_header(key, value)
         handler.end_headers()
         return
     if kind == "range" and _if_range_allows(handler.headers.get("If-Range"), etag, stat.st_mtime):
@@ -397,6 +408,8 @@ def _send_media_file(handler, path, mime, disposition=None, head_only=False):
         handler.send_header("Content-Range", "bytes %s-%s/%s" % (start, start + length - 1, size))
     if disposition:
         handler.send_header("Content-Disposition", disposition)
+    for key, value in (extra_headers or {}).items():
+        handler.send_header(key, value)
     handler.end_headers()
     if head_only or length <= 0:
         return
@@ -418,7 +431,7 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         print("[%s] %s" % (self.log_date_time_string(), fmt % args))
 
-    def _send(self, code, body, content_type="application/json; charset=utf-8", disposition=None, extra_headers=None):
+    def _send(self, code, body, content_type="application/json; charset=utf-8", disposition=None, extra_headers=None, header_pairs=None):
         data = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False).encode("utf-8")
         gzipped = False
         # RPC JSON can gzip; attachments and media stay on the uncompressed path.
@@ -438,6 +451,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Disposition", disposition)
         for header in extra_headers or []:
             self.send_header("Set-Cookie", header)
+        for key, value in (header_pairs or {}).items():
+            self.send_header(key, value)
         self.end_headers()
         if not getattr(self, "_head_only", False):
             self.wfile.write(data)
@@ -628,11 +643,12 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/media/projects/") and path.endswith("/feed-package"):
             project_id = path.split("/")[3]
             package = server.project_dir(project_id) / "feed-package.zip"
+            cors = _feed_package_cors(self)
             if not server.valid_id(project_id) or not package.is_file():
-                self._send(404, {"error": "还没有投喂稿包"})
+                self._send(404, {"error": "还没有投喂稿包"}, header_pairs=cors)
                 return
             disposition = 'attachment; filename="feed-package-%s.zip"' % project_id
-            _send_media_file(self, package, "application/zip", disposition, head_only=getattr(self, "_head_only", False))
+            _send_media_file(self, package, "application/zip", disposition, head_only=getattr(self, "_head_only", False), extra_headers=cors)
             return
         parts = [part for part in path.split("/") if part]
         if (

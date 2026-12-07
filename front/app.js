@@ -446,6 +446,10 @@ document.querySelectorAll(".js-feed-package").forEach((button) => {
   button.addEventListener("click", () => exportFeedPackage());
 });
 
+document.querySelectorAll(".js-feed-refine").forEach((button) => {
+  button.addEventListener("click", () => refineInPro());
+});
+
 function isVisionTrace(row) {
   if (!row) return false;
   if (String(row.stage || "") === "vision") return true;
@@ -539,6 +543,8 @@ async function postControl(action) {
 
 // 导出投喂稿包（feed-to-pro P1）：投喂稿完成后打包 manifest+媒体，下载 zip 供 Pro 画布导入。
 let exportingFeedPackage = false;
+let refiningFeed = false;
+let proUrl = "http://127.0.0.1:3000";
 async function exportFeedPackage() {
   if (!current || exportingFeedPackage) return;
   exportingFeedPackage = true;
@@ -555,6 +561,26 @@ async function exportFeedPackage() {
     if (!redirectIfAuthError(error)) alert(error.message || "导出投喂稿包失败");
   } finally {
     exportingFeedPackage = false;
+    if (current) syncControlButtons(current);
+  }
+}
+
+// 精修握手（feed-to-pro P4）：建包后跳 Pro 画布，Pro 凭本机 cookie 拉包自动导入工作流。
+async function refineInPro() {
+  if (!current || refiningFeed) return;
+  refiningFeed = true;
+  syncControlButtons(current);
+  try {
+    const result = await rpc("feed.package", { projectId: current.id, mediaScope: "images-only" });
+    const packageUrl = new URL(result.url, location.origin).href;
+    const target = proUrl + "/canvas?feedPackage=" + encodeURIComponent(packageUrl)
+      + "&feedProject=" + encodeURIComponent(current.id)
+      + "&feedTitle=" + encodeURIComponent(current.title || "");
+    window.open(target, "_blank");
+  } catch (error) {
+    if (!redirectIfAuthError(error)) alert(error.message || "精修握手失败");
+  } finally {
+    refiningFeed = false;
     if (current) syncControlButtons(current);
   }
 }
@@ -4439,6 +4465,10 @@ function syncControlButtons(project) {
     button.classList.toggle("hidden", !showFeedPackage);
     button.disabled = !showFeedPackage || exportingFeedPackage;
   });
+  document.querySelectorAll(".js-feed-refine").forEach((button) => {
+    button.classList.toggle("hidden", !showFeedPackage);
+    button.disabled = !showFeedPackage || refiningFeed || exportingFeedPackage;
+  });
 }
 
 function syncDock(project) {
@@ -5845,6 +5875,7 @@ async function loadConfig() {
   try {
     const config = await rpc("config.get");
     serverDebugDefault = !!config.debug_llm;
+    proUrl = config.pro_url || proUrl;
     fillModels(config.models || []);
     fillTemplates(config.templates || []);
     if (qwenEnvEl && (config.qwen_env === "prod" || config.qwen_env === "test")) {
