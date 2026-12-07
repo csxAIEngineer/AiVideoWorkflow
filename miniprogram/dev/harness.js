@@ -643,8 +643,8 @@ async function scenarioE() {
     return err1 || ap1.answers.some(function (a) { return a.choice === '接受可疑项并继续'; });
   }, 60000);
   const choices1 = ap1.answers.map(function (a) { return a.choice; });
-  check('E1a suspect 门自动选「接受可疑项并继续」，绝不发普通「继续」',
-    !err1 && choices1.indexOf('接受可疑项并继续') >= 0 && choices1.indexOf('继续') === -1,
+  check('E1a suspect 门先自动修复一次（根据建议修改），绝不发普通「继续」',
+    !err1 && choices1.indexOf('根据建议修改') >= 0 && choices1.indexOf('继续') === -1,
     'err=' + (err1 && err1.message) + ' choices=' + JSON.stringify(choices1));
   check('E1b 锁序列 aspect 用用户画幅 21:9、combat 选第一项 R1 写实克制',
     choices1.indexOf('21:9') >= 0 && choices1.indexOf('R1 写实克制') >= 0,

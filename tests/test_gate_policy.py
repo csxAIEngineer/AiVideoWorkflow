@@ -64,7 +64,7 @@ class NormalizeFactsTest(unittest.TestCase):
             "worker_exhausted", "budget_exhausted", "question_id", "options",
             "all_options_reject", "has_video", "has_error", "can_reply", "render_recovery",
             "generation_hold", "needs_human_storyboard", "has_storyboard_draft", "aspect", "brief",
-            "stage_age_s", "stall_paused", "semantic_blocked",
+            "stage_age_s", "stall_paused", "semantic_blocked", "semantic_soft_unpassed",
             "render_failed", "render_step", "render_epoch",
         }
         self.assertEqual(set(facts), expected)
@@ -191,6 +191,7 @@ class TableIntegrityTest(unittest.TestCase):
         required = {
             "fast-intake-drill", "fast-intake-lock", "fast-intake-aspect",
             "fast-script-continue", "fast-script-suspect", "fast-script-accept",
+            "fast-script-semantic-repair",
             "fast-stage-revise", "fast-storyboard-keep", "fast-storyboard-fill",
             "fast-storyboard-complete", "fast-script-candidate-adopt",
             "fast-script-candidate-keep", "fast-asset-choice", "fast-delivery-render",
@@ -281,6 +282,10 @@ class PerRowMatchTest(unittest.TestCase):
              {"rpc": "projects.send_message", "text": "补上「五官 10 项锁定」"}),
             ("fast-script-continue", gate_view(passed=True, options=["继续", "精修"]),
              {"rpc": "projects.send_message", "text": "继续"}),
+            ("fast-script-semantic-repair", gate_view(passed=True,
+                pipeline={"semantic_status": "suspect", "current": "script"},
+                options=["接受可疑项并继续", "根据建议修改"]),
+             {"rpc": "projects.send_message", "text": "根据建议修改"}),
             ("fast-script-suspect", gate_view(passed=True, options=["接受可疑项并继续", "根据建议修改"]),
              {"rpc": "projects.send_message", "text": "接受可疑项并继续"}),
             ("fast-technical-script-confirm", gate_view(phase="gate_machine", question_id="script",
@@ -808,6 +813,43 @@ class ScriptGatePhaseTest(unittest.TestCase):
         from end.script_revision import _at_script_gate
         self.assertFalse(_at_script_gate(self._proj("gate_machine", qid="asset", hold="technical")))
         self.assertFalse(_at_script_gate(self._proj("gate_machine", hold=None)))
+
+
+class SemanticSoftRepairOnceTest(unittest.TestCase):
+    """语义审查不过(suspect/failed)自动修复一次；第二次仍不过不再修，按原稿接受。"""
+
+    def _view(self, status="suspect"):
+        return gate_view(passed=True, pipeline={"semantic_status": status, "current": "script"},
+                         options=["接受可疑项并继续", "根据建议修改"])
+
+    def _proj(self, pid, counts):
+        return {"id": pid, "mode": "fast", "progress": {"pipeline": {"policy": {
+            "counts": counts, "last_sig": "", "last_rule": ""}}}}
+
+    def test_first_failure_repairs_once(self):
+        with patch("end.db.write_project"):
+            d = g.decide(self._proj("s1", {}), self._view(), {})
+        self.assertEqual(d["rule_id"], "fast-script-semantic-repair")
+        self.assertEqual(d["rpc"], "projects.send_message")
+        self.assertEqual(d["params"]["text"], "根据建议修改")
+
+    def test_second_failure_accepts_no_second_repair(self):
+        import tempfile
+        from pathlib import Path
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        folder = Path(tmp.name)
+        (folder / "_内部_").mkdir(parents=True)
+        (folder / "_内部_" / "剧本.md").write_text("## S01\n动作：她捡起手机。", encoding="utf-8")
+        with patch("end.db.project_dir", return_value=folder), patch("end.db.write_project"):
+            d = g.decide(self._proj("s2", {"fast-script-semantic-repair": 1}), self._view(), {})
+        self.assertEqual(d["rule_id"], "fast-script-accept")
+        self.assertEqual(d["rpc"], "projects.script_revision.accept_as_is")
+
+    def test_failed_status_also_repairs_once(self):
+        with patch("end.db.write_project"):
+            d = g.decide(self._proj("s3", {}), self._view("failed"), {})
+        self.assertEqual(d["rule_id"], "fast-script-semantic-repair")
 
 
 class ErrorStickyTest(unittest.TestCase):

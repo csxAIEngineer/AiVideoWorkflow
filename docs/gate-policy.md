@@ -51,6 +51,7 @@ worker_exhausted, budget_exhausted, question_id, options(list), all_options_reje
 has_video, has_error, can_reply, render_recovery(bool), generation_hold,
 needs_human_storyboard, has_storyboard_draft, aspect, brief,
 semantic_blocked（语义审稿 blocked；快出先返修一次再接受，避免下游资产填不满）,
+semantic_soft_unpassed（语义审稿 suspect/failed；快出自动修复一次，第二次仍不过不再修、按原稿接受）,
 stage_age_s（同阶段停留秒数，decide 维护 stage/stage_started_at）,
 stall_paused（是否看门狗自动暂停；用户手动暂停为 false，不会被自动 resume）,
 render_failed（渲染失败暂停：`status=="paused"` **且** `run_state.paused_by=="failure"`；
@@ -150,6 +151,7 @@ fast 自动推进与 refine 交人工）。
 | 确认哈希被机器注记自己顶掉（技术校验死锁） | `generation_hold=technical` + `question_id=script` | 机制层先修（`clean_brief`/`story_context` 干净 + 漂移自愈）→ 表行 `fast-technical-script-confirm` 重新确认 1 次，仍不过 → `fast-technical-repair`（1 次）→ `fast-technical-render`（1 次）→ error | 人看技术校验卡片，自己点「接受原稿/继续」；技术停点同 sig 也可重新 `accept_as_is`（`_at_script_gate` 放宽对两种模式都生效） | tests/test_confirm_drift.py、tests/test_confirm_context_hash.py、tests/test_gate_policy.py:286；tests/test_fast_real_flow.py:224 / :269 |
 | 停点归属错位（409 invalid_phase 死循环） | `phase=gate_machine`、`generation_hold=technical`、`question_id=script` | `fast-technical-script-confirm`（model=1）→ `fast-technical-repair`（1）→ `fast-technical-render`（1）→ error | `refine-gate-human` 等人（不会 409，因为人在页面上重确认） | tests/test_gate_policy.py:766-784；tests/test_fast_real_flow.py:303 |
 | 剧本语义 blocked 被静默接受 → 下游资产填不满 | `semantic_blocked`、`budget_exhausted=false` | `fast-script-blocked-repair`（1 次返修）→ `fast-script-accept`（1 次按原稿接受） | 人在剧本门上自己决定「根据建议修改」或接受可疑项 | tests/test_gate_policy.py:290、:248-343；tests/test_fast_real_flow.py:360 |
+| 语义审查 suspect/failed 直接接受、不修复 | `semantic_soft_unpassed`、`budget_exhausted=false` | `fast-script-semantic-repair`（**自动修复一次**）→ 第二次仍不过 `fast-script-accept`（不再修） | 人在剧本门上自己决定返修或接受 | tests/test_gate_policy.py `SemanticSoftRepairOnceTest`；harness E1a |
 | 返修空转烧预算 → 有界错误 | `repairs`、`budget_exhausted`（`noop_skips` 不计入） | no-op 不计数 + 首检/no-op 直路由槽位补全（`SLOT_FILL_LIMIT=1`）→ 仍不过 `fast-stage-revise`（1）→ `fast-stage-error`（error=true） | 同一底座：`3124e21` 起槽位补全与分账不区分模式 | tests/test_noop_repair_accounting.py、tests/test_asset_slot_fill.py |
 | 错误卡刷屏 / 计数被轮询烧光 | 同 `sig` 重复 decide | 粘滞幂等：同 sig 同 rule 直接返回同 directive，不增 counts、不再写事件（end/gate_policy.py:601-611）；无命中不写事件（:662-666） | 同样幂等；人不在时也不会把 refine 的预算刷空 | tests/test_gate_policy.py:406、:787-804 |
 | 写稿静默卡死（无门无错误） | `stage_age_s`、`stall_paused`、`status∈{writing,building,paused}` | `fast-write-stall-pause`（>240s，1 次）→ `fast-write-stall-resume`（1 次）→ 仍卡转有界错误（`fallback:"error"`） | `paused` 交人：`refine` 表不自动 resume（用户暂停 = 用户意图） | tests/test_gate_policy.py:734-763；tests/test_fast_real_flow.py:425 |

@@ -894,7 +894,12 @@ function fastRow(p) {
       return { id: 'fast-technical-repair', note: '快出：技术停点先答返修一次', rpc: 'projects.send_message', params: { text: '根据建议修改' }, budget: 1, fallback: 'error' };
     }
     if (p.variant === 'suspect') {
-      return { id: 'fast-script-suspect', note: '快出：剧本语义可疑→接受可疑项推进', rpc: 'projects.send_message', params: { text: '接受可疑项并继续' } };
+      const usedSem = p.policy.counts['fast-script-semantic-repair'] || 0;
+      if (usedSem < 1) {
+        p.policy.counts['fast-script-semantic-repair'] = usedSem + 1;
+        return { id: 'fast-script-semantic-repair', note: '快出：语义审查不过先自动修复一次', rpc: 'projects.send_message', params: { text: '根据建议修改' } };
+      }
+      return { id: 'fast-script-suspect', note: '快出：第二次仍不过不再修，接受可疑项推进', rpc: 'projects.send_message', params: { text: '接受可疑项并继续' } };
     }
     if (q.id === 'script_candidate') {
       const text = pipeline.passed === true ? '采用这版剧本' : '保持原稿';

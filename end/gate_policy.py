@@ -326,6 +326,9 @@ def normalize(view, locks, folder=None):
         # Semantic block owned upstream: accepting such a script as-is leaves
         # downstream asset slots unfilled (unrecoverable by asset-side repair).
         "semantic_blocked": str(pipeline.get("semantic_status") or "") == "blocked",
+        # Semantic review not clean-passed but soft (suspect/failed): fast gets ONE
+        # auto-repair; a second failure accepts as-is (no second repair).
+        "semantic_soft_unpassed": str(pipeline.get("semantic_status") or "") in ("suspect", "failed"),
         # Watchdog facts (filled with real values by decide; defaults keep normalize pure).
         "stage_age_s": 0.0,
         "stall_paused": False,

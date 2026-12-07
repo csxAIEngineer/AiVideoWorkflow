@@ -434,6 +434,27 @@
       "note": "快出：剧本语义审查已通过，继续进入资产（confirm_script 通过）"
     },
     {
+      "id": "fast-script-semantic-repair",
+      "when": {
+        "status": "gate",
+        "current": "script",
+        "question_id": "script",
+        "semantic_soft_unpassed": true,
+        "budget_exhausted": false
+      },
+      "do": {
+        "rpc": "projects.send_message",
+        "params": {
+          "text": "根据建议修改"
+        }
+      },
+      "budget": {
+        "model": 1
+      },
+      "fallback": "fast-script-accept",
+      "note": "快出：语义审查不过(suspect/failed)先自动修复一次；第二次仍不过不再修，按原稿接受推进"
+    },
+    {
       "id": "fast-script-suspect",
       "when": {
         "status": "gate",
