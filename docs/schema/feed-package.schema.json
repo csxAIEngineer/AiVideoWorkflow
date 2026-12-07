@@ -1,0 +1,168 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "aivideo-feed-package/1",
+  "title": "feed-package manifest",
+  "description": "投喂稿包（AiVideo → Pro 画布）唯一跨仓库共享数据契约，见 docs/feed-to-pro-workflow.md 第 2 节。两仓库各存一份拷贝（视为数据），禁止跨仓库 import 代码。ID 原样保留（图1/S01/U1/SC01），Pro 节点 ID 自行加前缀。media 为 null 表示尚未生成或未勾选导出。包不含密钥与渠道配置，locks 只读。跨字段规则（单元资产引用存在于 assets、seams 构成链、shots.unitId 存在）由导出器/导入器校验，JSON Schema 不表达。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "version", "project", "locks", "script", "assets", "shots", "units", "seams", "outputs"],
+  "properties": {
+    "schema": { "const": "aivideo-feed-package" },
+    "version": { "const": 1 },
+    "project": {
+      "type": "object",
+      "description": "项目元数据，允许扩展字段。",
+      "additionalProperties": true,
+      "required": ["id", "title", "exportedAt"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "description": "AiVideo 项目 id，如 0343d06cb946" },
+        "title": { "type": "string" },
+        "exportedAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "locks": {
+      "type": "object",
+      "description": "只读锁定项；Pro 作为默认参数注入，用户可单节点覆盖。其余锁定项（动作强度等）按需扩展。",
+      "additionalProperties": true,
+      "required": ["aspect", "style", "track", "readonly"],
+      "properties": {
+        "aspect": { "type": "string", "pattern": "^[0-9]+:[0-9]+$" },
+        "style": { "type": "string" },
+        "track": { "type": "string" },
+        "readonly": { "const": true }
+      }
+    },
+    "script": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scenes"],
+      "properties": {
+        "scenes": { "type": "array", "items": { "$ref": "#/$defs/scene" } }
+      }
+    },
+    "assets": { "type": "array", "items": { "$ref": "#/$defs/asset" } },
+    "shots": {
+      "type": "array",
+      "description": "spec 子镜头；默认折叠进单元节点 metadata，可用命令展开为文本节点。",
+      "items": { "$ref": "#/$defs/shot" }
+    },
+    "units": {
+      "type": "array",
+      "description": "封装单元 = 生成单位（≤30s），与 AiVideo 出片一致，不是 spec 子镜头。",
+      "items": { "$ref": "#/$defs/unit" }
+    },
+    "seams": {
+      "type": "array",
+      "description": "单元衔接链，按 to 的单元顺序排列；from 为空串表示链首。必须构成链（分支留待后续版本）。",
+      "items": { "$ref": "#/$defs/seam" }
+    },
+    "outputs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["final", "subtitles"],
+      "properties": {
+        "final": { "$ref": "#/$defs/media" },
+        "subtitles": { "$ref": "#/$defs/media" }
+      }
+    }
+  },
+  "$defs": {
+    "media": {
+      "description": "zip 内媒体引用；null = 尚未生成/未导出。file 为包内相对路径（media/assets/图1.png、media/units/U1.mp4、media/final.mp4、media/subtitles.ass）。",
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["file"],
+          "properties": {
+            "file": { "type": "string", "minLength": 1 },
+            "width": { "type": "integer", "minimum": 1 },
+            "height": { "type": "integer", "minimum": 1 },
+            "duration": { "type": "number", "minimum": 0 }
+          }
+        }
+      ]
+    },
+    "scene": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "heading", "text"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^SC[0-9]+$" },
+        "heading": { "type": "string", "description": "原样场景头，如 EP001-SC01｜内·长安贡院考场·日（0s - 15s）" },
+        "text": { "type": "string", "description": "场景正文 markdown" }
+      }
+    },
+    "asset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "kind", "prompt"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "description": "原样资产 id（图1/A1 等，中文合法）" },
+        "title": { "type": "string" },
+        "kind": { "enum": ["character", "prop", "location", "other"], "description": "来自 spec subject_kind（end/intake.py _KIND_ALIASES 规范值）" },
+        "prompt": { "type": "string" },
+        "subject": { "type": "string" },
+        "view": { "type": "string" },
+        "references": { "type": "array", "items": { "type": "string" }, "description": "参考素材 id，可指向上传素材（如 U1），不限于 assets" },
+        "depends_on": { "type": "string" },
+        "media": { "$ref": "#/$defs/media" }
+      }
+    },
+    "shot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "unitId", "duration", "prompt", "images"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "unitId": { "type": "string", "minLength": 1, "description": "所属封装单元，须存在于 units" },
+        "timecode": { "type": "string", "description": "单元内本地时间码，如 00:00.000-00:05.000" },
+        "duration": { "type": "number", "exclusiveMinimum": 0 },
+        "prompt": { "type": "string" },
+        "images": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "引用资产 id，须存在于 assets" },
+        "dialogue": { "type": "string" },
+        "narration": { "type": "string" }
+      }
+    },
+    "unit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "index", "duration", "summary", "assetIds", "shotIds", "sceneId", "media", "status"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^U[0-9]+$" },
+        "index": { "type": "integer", "minimum": 1 },
+        "duration": { "type": "number", "exclusiveMinimum": 0 },
+        "summary": { "type": "string", "description": "feed.md 总体描述" },
+        "style": { "type": "string" },
+        "negative": { "type": "string" },
+        "sfx": { "type": "string" },
+        "hook": { "type": "string" },
+        "dialogue": { "type": "array", "items": { "type": "string" }, "description": "台词行（含说话人前缀），按 feed.md 原顺序" },
+        "narration": { "type": "array", "items": { "type": "string" }, "description": "画外音行，按 feed.md 原顺序" },
+        "assetIds": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "参考图连线顺序；须存在于 assets" },
+        "shotIds": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "折叠的子镜头，须存在于 shots" },
+        "sceneId": { "type": "string", "description": "主场景 = 时间覆盖最多的场景（并列取靠前）；跨场景单元只挂主场景，全文见 script.scenes" },
+        "media": { "$ref": "#/$defs/media" },
+        "status": { "enum": ["pending", "running", "done", "failed"], "description": "单元 clip 生成状态；media 为 null 时通常为 pending" }
+      }
+    },
+    "seam": {
+      "type": "object",
+      "description": "映射自 _内部_/分镜衔接.json seam_ledger；additionalProperties 放开，保留 reason/景别/机位等账本扩展字段余地。",
+      "additionalProperties": true,
+      "required": ["from", "to", "videoMode", "firstFrameSource", "sceneRelation", "actionContinuous", "plotContinuous"],
+      "properties": {
+        "from": { "type": "string", "description": "前置单元 id；空串 = 链首" },
+        "to": { "type": "string", "minLength": 1 },
+        "videoMode": { "enum": ["reference", "first_frame"], "description": "与 end/seam_ledger.py VIDEO_MODES 对齐" },
+        "firstFrameSource": { "enum": ["none", "previous_tail"], "description": "previous_tail = 取 from 单元 clip 尾帧（设计稿示例 U1.end 的规范化写法）" },
+        "endImage": { "type": "string" },
+        "sceneRelation": { "enum": ["opening", "same_scene", "new_scene", "time_jump", "place_jump", "plot_group", "dialogue_split", "oner", "emotion_landing"], "description": "与 end/seam_ledger.py SCENE_RELATIONS 对齐" },
+        "actionContinuous": { "type": "boolean" },
+        "plotContinuous": { "type": "boolean" },
+        "transition": { "type": "string" }
+      }
+    }
+  }
+}
