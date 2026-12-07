@@ -3591,206 +3591,6 @@ html[data-theme="dark"] .fast-badge {
   background: #22283a;
 }
 
-/* ===== 画布节点检查器（Pro P0，叠加在 #canvas-wrap 上）===== */
-
-.inspector-toggle.on {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.canvas-inspector {
-  position: absolute;
-  z-index: 7;
-  top: 12px;
-  right: 12px;
-  bottom: 12px;
-  width: min(400px, calc(100% - 24px));
-  overflow: auto;
-  padding: 14px 14px 16px;
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  background: var(--paper);
-  color: var(--text);
-  box-shadow: 0 16px 40px rgba(20, 24, 40, 0.16);
-  font-size: 13px;
-  line-height: 1.5;
-}
-
-.ci-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 8px;
-}
-.ci-head b { font-size: 15px; margin-right: auto; }
-.ci-head button {
-  border: 1px solid var(--line);
-  background: transparent;
-  color: var(--text);
-  border-radius: 999px;
-  padding: 4px 10px;
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-.ci-head button:disabled { opacity: 0.45; cursor: default; }
-
-.ci-status { margin: 0 0 8px; color: #9a6b12; }
-.ci-error {
-  margin: 0 0 8px;
-  padding: 8px 10px;
-  border-radius: 10px;
-  background: #fbe9e7;
-  color: #b03a2e;
-}
-.ci-muted { margin: 0 0 8px; color: var(--muted); }
-
-.ci-group { margin-bottom: 10px; }
-.ci-kind {
-  margin: 0 0 4px;
-  font-size: 12px;
-  font-weight: 650;
-  color: var(--muted);
-  letter-spacing: 0.03em;
-}
-
-.ci-node {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  width: 100%;
-  margin: 0 0 4px;
-  padding: 7px 10px;
-  text-align: left;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--bg);
-  color: var(--text);
-  font: inherit;
-  cursor: pointer;
-}
-.ci-node:hover { border-color: var(--accent); }
-.ci-node.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
-.ci-node-title { font-weight: 650; }
-.ci-node-meta { color: var(--muted); font-size: 12px; }
-
-.ci-editor {
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px solid var(--line);
-}
-.ci-target {
-  margin: 0 0 4px;
-  font-weight: 650;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.ci-badge {
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  padding: 0 8px;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--muted);
-}
-.ci-meta { margin: 0 0 8px; color: var(--muted); font-size: 12px; }
-
-.ci-provenance { margin: 0 0 8px; }
-.ci-provenance summary { cursor: pointer; color: var(--muted); }
-.ci-prov {
-  margin: 6px 0 0;
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--bg);
-  color: var(--text);
-  font-size: 11px;
-  line-height: 1.5;
-  white-space: pre-wrap;
-  word-break: break-word;
-  max-height: 160px;
-  overflow: auto;
-}
-
-.ci-field-label {
-  display: block;
-  margin: 0 0 4px;
-  color: var(--muted);
-  font-size: 12px;
-}
-.ci-text {
-  width: 100%;
-  min-height: 96px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 8px 10px;
-  resize: vertical;
-  background: var(--bg);
-  color: var(--text);
-  font: inherit;
-  font-size: 14px;
-  line-height: 1.45;
-}
-
-.ci-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin: 10px 0 0;
-}
-.ci-actions button {
-  border-radius: 999px;
-  padding: 8px 14px;
-  font: inherit;
-  font-size: 14px;
-  cursor: pointer;
-}
-.ci-actions button:disabled { opacity: 0.45; cursor: default; }
-.ci-submit {
-  border: 0;
-  background: linear-gradient(180deg, #f2c27a, #d4892a);
-  color: #2a1c08;
-  font-weight: 650;
-}
-.ci-revert {
-  border: 1px solid var(--line);
-  background: transparent;
-  color: var(--text);
-}
-
-html[data-theme="dark"] .canvas-inspector {
-  background: #1c1c20;
-  border-color: #34343a;
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
-}
-html[data-theme="dark"] .ci-node {
-  background: #141416;
-  border-color: #34343a;
-}
-html[data-theme="dark"] .ci-head button,
-html[data-theme="dark"] .ci-revert {
-  background: #141416;
-  color: var(--text);
-  border-color: #34343a;
-}
-html[data-theme="dark"] .ci-submit {
-  background: linear-gradient(180deg, #f0b45a, #c47a22);
-  color: #1c1408;
-}
-html[data-theme="dark"] .ci-text,
-html[data-theme="dark"] .ci-prov {
-  background: #141416;
-  color: var(--text);
-  border-color: #34343a;
-}
-html[data-theme="dark"] .ci-error {
-  background: #3a2220;
-  color: #f0a8a2;
-}
-html[data-theme="dark"] .ci-status { color: #e2c07a; }
-
 /* ===== Basic 快出：三问卡 / 交付门 / 错误·撞顶卡 ===== */
 
 .three-q {
@@ -3874,7 +3674,6 @@ html[data-theme="dark"] .ci-status { color: #e2c07a; }
 }
 
 .btn-primary,
-.btn-gate,
 .btn-retry {
   border-radius: 999px;
   padding: 8px 16px;
@@ -3892,33 +3691,10 @@ html[data-theme="dark"] .ci-status { color: #e2c07a; }
   margin: 0;
 }
 
-.btn-gate {
-  border: 1px solid var(--accent);
-  background: transparent;
-  color: var(--accent);
-}
-
 .btn-retry {
   border: 1px solid var(--line);
   background: var(--paper);
   color: var(--text);
-}
-
-.btn-gate:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-
-.irreversible {
-  margin: 10px 0 0;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.5;
-}
-
-.irreversible::before {
-  content: "↳ 说明：";
-  color: #9a6700;
 }
 
 html[data-theme="dark"] .delivery-gate,
@@ -3929,4 +3705,3 @@ html[data-theme="dark"] .gate-card.ceiling .gate-card-title { color: #e2c07a; }
 html[data-theme="dark"] .gate-card.error .gate-card-title { color: #f0a8a2; }
 html[data-theme="dark"] .btn-primary { color: #141416; }
 html[data-theme="dark"] .btn-retry { background: #161618; color: var(--text); }
-html[data-theme="dark"] .irreversible::before { color: #e2c07a; }

@@ -29,10 +29,10 @@ COPY end ./end
 COPY front ./front
 # Only these config files ship in the image. config/qwen.json (env=test) must
 # not override QWEN_BASE_URL / key-var selection in container deployments.
-# gate_policy.json + tier_capabilities.json are runtime data for end/gate_policy.py
-# and end/tier.py: every project RPC hits the tier gate, so a missing file
-# fails projects.list (empty history menu on the deployed server).
-COPY config/video_catalog.json config/gate_policy.json config/tier_capabilities.json ./config/
+# gate_policy.json is runtime data for end/gate_policy.py: every project RPC
+# path reads the mode/policy, so a missing file fails projects.list (empty
+# history menu on the deployed server).
+COPY config/video_catalog.json config/gate_policy.json ./config/
 COPY deploy/entrypoint.sh /entrypoint.sh
 
 RUN chmod +x /entrypoint.sh \

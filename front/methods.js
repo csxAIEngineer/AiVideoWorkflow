@@ -98,24 +98,6 @@ const RPC_METHODS = {
     "owner_param": null,
     "track": false
   },
-  "canvas.get": {
-    "admin_only": false,
-    "audience": "user",
-    "owner_param": "id",
-    "track": true
-  },
-  "canvas.patch": {
-    "admin_only": false,
-    "audience": "user",
-    "owner_param": "id",
-    "track": true
-  },
-  "canvas.revert": {
-    "admin_only": false,
-    "audience": "user",
-    "owner_param": "id",
-    "track": true
-  },
   "config.get": {
     "admin_only": false,
     "audience": "any",
@@ -267,24 +249,6 @@ const RPC_METHODS = {
     "track": true
   },
   "projects.tick": {
-    "admin_only": false,
-    "audience": "user",
-    "owner_param": "id",
-    "track": true
-  },
-  "projects.upgrade_to_pro": {
-    "admin_only": false,
-    "audience": "user",
-    "owner_param": "id",
-    "track": true
-  },
-  "script_authority.escalate": {
-    "admin_only": false,
-    "audience": "user",
-    "owner_param": "id",
-    "track": true
-  },
-  "script_authority.get": {
     "admin_only": false,
     "audience": "user",
     "owner_param": "id",

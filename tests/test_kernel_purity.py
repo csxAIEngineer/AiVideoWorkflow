@@ -5,8 +5,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# 内核模块（docs/basic-pro-architecture.md §5）：禁止 import tier、禁止读
+# 内核模块：禁止 import tier、禁止读
 # project["mode"] / project.get("mode") / project["tier"] / project.get("tier")。
+# tier 层虽已随 Pro 删除，本不变式保留：防止分层判断再次下沉到内核。
 KERNEL_MODULES = (
     "end/stage_runner.py",
     "end/render_loop.py",

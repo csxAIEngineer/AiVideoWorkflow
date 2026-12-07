@@ -167,7 +167,7 @@ run_stage() {
 
 stage_manifest()    { "$PY" scripts/gen_rpc_manifest.py --check && echo "manifest 一致 ($(grep -c '": {' front/methods.js) methods)"; }
 stage_backend()     { "$PY" -m pytest tests -p no:warnings; }
-stage_web()         { node tests/test_watch_poll.js && node tests/test_front_auth.js && node tests/test_fast_driver.js && node tests/test_canvas_graph.js && node tests/test_basic_page.js; }
+stage_web()         { node tests/test_watch_poll.js && node tests/test_front_auth.js && node tests/test_fast_driver.js && node tests/test_basic_page.js; }
 stage_mini_static() { ( cd miniprogram && node dev/check.js ); }
 stage_mini_e2e()    { ( cd miniprogram && node dev/harness.js ); }
 stage_real()        { "$PY" scripts/real_flow_check.py; }

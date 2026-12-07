@@ -57,7 +57,7 @@ RUN_STATE_NAME = "run_state.json"
 # omits budget.wall_s. Effective timeout = min(row.wall_s or inf, PROJECT_WALL_S).
 PROJECT_WALL_S = 1800
 
-# Project-level model-call ceiling (docs/basic-pro-architecture.md §3 B3):
+# Project-level model-call ceiling (B3, docs/gate-policy.md):
 # the VALUE is data (config/gate_policy.json "project_model_call_limit"), not
 # code. It bounds the TOTAL advancing dispatches of one fast/Basic project across
 # ALL rows and stops, so a pathological project that ping-pongs between stops to

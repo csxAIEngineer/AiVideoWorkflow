@@ -1137,17 +1137,18 @@ class QwenMediaTest(unittest.TestCase):
         self.assertIn("COPY config/video_catalog.json", text)
         self.assertNotIn("COPY config ./config", text)
 
-    def test_dockerfile_copies_gate_policy_and_tier_tables(self):
-        # 部署回归（2026-12-06 开发机事故）：end/tier.py 在每个项目 RPC 的门禁点
-        # 读 config/tier_capabilities.json，end/gate_policy.py 读 config/gate_policy.json；
-        # 镜像缺文件 → projects.list 抛 FileNotFoundError → 登录后历史菜单为空。
+    def test_dockerfile_copies_gate_policy_table(self):
+        # 部署回归（2026-12-06 开发机事故）：end/gate_policy.py 在项目 RPC 路径读
+        # config/gate_policy.json；镜像缺文件 → projects.list 抛 FileNotFoundError →
+        # 登录后历史菜单为空。gate_policy.json 必须打包；qwen.json 维持排除（AI-1）。
         dockerfile = Path(__file__).resolve().parents[1] / "Dockerfile"
         text = dockerfile.read_text(encoding="utf-8")
         copy_lines = [line for line in text.splitlines() if line.startswith("COPY config/")]
         shipped = " ".join(copy_lines)
-        for name in ("gate_policy.json", "tier_capabilities.json"):
-            self.assertIn(name, shipped, "Dockerfile 应 COPY config/" + name)
+        self.assertIn("gate_policy.json", shipped, "Dockerfile 应 COPY config/gate_policy.json")
         self.assertNotIn("qwen.json", shipped)
+        # Pro 层已删除：tier 能力表不再存在，不得再被打包。
+        self.assertNotIn("tier_capabilities.json", shipped)
 
     def test_remote_video_submit_passes_mode(self):
         from end.remote import RemoteVideoClient
