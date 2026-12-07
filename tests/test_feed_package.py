@@ -269,6 +269,16 @@ def test_bad_scope_rejected(tmp_path):
         build_feed_package(folder, "everything")
 
 
+def test_unsafe_id_rejected(tmp_path):
+    folder = make_project(tmp_path)
+    spec_path = folder / "spec.json"
+    spec = json.loads(spec_path.read_text(encoding="utf-8"))
+    spec["assets"][0]["id"] = "../evil"
+    spec_path.write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
+    with pytest.raises(FeedPackageError):
+        build_feed_package(folder)
+
+
 def test_missing_feed_rejected(tmp_path):
     folder = make_project(tmp_path)
     (folder / "_内部_" / "feed.md").unlink()

@@ -42,6 +42,8 @@ _SCENE_SPAN = re.compile(r"[（(]\s*(\d+(?:\.\d+)?)s\s*[-–—~]\s*(\d+(?:\.\d+
 _SAYS = re.compile(r"^(.+?)说[道]?\s*[:：]\s*(.+)$")
 _VO_LINE = re.compile(r"^画外音(?:说[道]?)?\s*[:：]\s*(.+)$")
 _ASPECT = re.compile(r"^\d+:\d+$")
+# 资产/镜头 id 会拼进媒体路径与 zip 条目名，只允许字母数字下划线连字符（含中文），防路径穿越。
+_SAFE_ID = re.compile(r"^[\w\-]+$")
 
 
 def _read_json(path):
@@ -283,6 +285,9 @@ def build_feed_package(project_dir, media_scope="images-only"):
 
     scenes = _script_scenes(spec.get("script"))
     spec_shots = [item for item in spec.get("shots") or [] if isinstance(item, dict)]
+    for item in list(spec.get("assets") or []) + spec_shots:
+        if isinstance(item, dict) and item.get("id") and not _SAFE_ID.match(str(item["id"])):
+            raise FeedPackageError("资产/镜头 id 含非法字符：%r" % item["id"])
     assets = []
     media = []
     for item in spec.get("assets") or []:
