@@ -3323,6 +3323,31 @@ def rpc_media_urls(params):
     }
 
 
+def rpc_feed_package(params):
+    """导出投喂稿包（docs/feed-to-pro-workflow.md P1）。下载走 /media/ 鉴权路由。"""
+    from end.feed_package import MEDIA_SCOPES, FeedPackageError, build_feed_package
+
+    project_id = str((params or {}).get("projectId") or "")
+    if not valid_id(project_id) or read_project(project_id) is None:
+        raise RpcError(404, "没有这个项目")
+    scope = str((params or {}).get("mediaScope") or "images-only")
+    if scope not in MEDIA_SCOPES:
+        raise RpcError(400, "媒体范围不对")
+    folder = project_dir(project_id)
+    if not (folder / "_内部_" / "feed.md").is_file():
+        raise RpcError(400, "投喂稿还没完成")
+    try:
+        path = build_feed_package(folder, scope)
+    except FeedPackageError as error:
+        raise RpcError(400, str(error))
+    return {
+        "id": project_id,
+        "mediaScope": scope,
+        "url": "/media/projects/%s/feed-package?download=1" % project_id,
+        "bytes": path.stat().st_size,
+    }
+
+
 def _materials_from_params(params):
     raw = params.get("materials") or []
     if not raw:
@@ -4211,6 +4236,7 @@ METHODS = {
     "projects.tick": {"handler": lambda p: rpc_tick_project(p), "audience": "user", "owner_param": "id", "admin_only": False, "track": True},
     "policy.decide": {"handler": lambda p: rpc_policy_decide(p), "audience": "user", "owner_param": "id", "admin_only": False, "track": True},
     "projects.media_urls": {"handler": lambda p: rpc_media_urls(p), "audience": "user", "owner_param": "id", "admin_only": False, "track": True},
+    "feed.package": {"handler": lambda p: rpc_feed_package(p), "audience": "user", "owner_param": "projectId", "admin_only": False, "track": True},
     "projects.create": {"handler": lambda p: rpc_create_project(p), "audience": "user", "owner_param": None, "admin_only": False, "track": False},
     "projects.delete": {"handler": lambda p: rpc_delete_project(p), "audience": "user", "owner_param": "id", "admin_only": False, "track": False},
     "projects.send_message": {"handler": lambda p: rpc_send_message(p), "audience": "user", "owner_param": "id", "admin_only": False, "track": True},

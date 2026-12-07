@@ -104,6 +104,12 @@ const RPC_METHODS = {
     "owner_param": null,
     "track": false
   },
+  "feed.package": {
+    "admin_only": false,
+    "audience": "user",
+    "owner_param": "projectId",
+    "track": true
+  },
   "policy.decide": {
     "admin_only": false,
     "audience": "user",

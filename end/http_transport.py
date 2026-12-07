@@ -625,6 +625,15 @@ class Handler(BaseHTTPRequestHandler):
                 'attachment; filename="spec-%s.json"' % project_id,
             )
             return
+        if path.startswith("/media/projects/") and path.endswith("/feed-package"):
+            project_id = path.split("/")[3]
+            package = server.project_dir(project_id) / "feed-package.zip"
+            if not server.valid_id(project_id) or not package.is_file():
+                self._send(404, {"error": "还没有投喂稿包"})
+                return
+            disposition = 'attachment; filename="feed-package-%s.zip"' % project_id
+            _send_media_file(self, package, "application/zip", disposition, head_only=getattr(self, "_head_only", False))
+            return
         parts = [part for part in path.split("/") if part]
         if (
             len(parts) == 5

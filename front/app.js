@@ -442,6 +442,10 @@ document.querySelectorAll(".js-produce").forEach((button) => {
   button.addEventListener("click", () => postControl("render"));
 });
 
+document.querySelectorAll(".js-feed-package").forEach((button) => {
+  button.addEventListener("click", () => exportFeedPackage());
+});
+
 function isVisionTrace(row) {
   if (!row) return false;
   if (String(row.stage || "") === "vision") return true;
@@ -530,6 +534,28 @@ async function postControl(action) {
   } finally {
     sending = false;
     syncComposer();
+  }
+}
+
+// 导出投喂稿包（feed-to-pro P1）：投喂稿完成后打包 manifest+媒体，下载 zip 供 Pro 画布导入。
+let exportingFeedPackage = false;
+async function exportFeedPackage() {
+  if (!current || exportingFeedPackage) return;
+  exportingFeedPackage = true;
+  syncControlButtons(current);
+  try {
+    const result = await rpc("feed.package", { projectId: current.id, mediaScope: "images-only" });
+    const link = document.createElement("a");
+    link.href = result.url;
+    link.download = "feed-package-" + current.id + ".zip";
+    document.body.append(link);
+    link.click();
+    link.remove();
+  } catch (error) {
+    if (!redirectIfAuthError(error)) alert(error.message || "导出投喂稿包失败");
+  } finally {
+    exportingFeedPackage = false;
+    if (current) syncControlButtons(current);
   }
 }
 
@@ -4407,6 +4433,11 @@ function syncControlButtons(project) {
     button.classList.toggle("hidden", !showProduce);
     button.disabled = !showProduce || sending;
     button.classList.toggle("produce-attention", attention);
+  });
+  const showFeedPackage = promptsReady(project);
+  document.querySelectorAll(".js-feed-package").forEach((button) => {
+    button.classList.toggle("hidden", !showFeedPackage);
+    button.disabled = !showFeedPackage || exportingFeedPackage;
   });
 }
 

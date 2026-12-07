@@ -171,7 +171,7 @@ class ProjectApiTest(unittest.TestCase):
         self.assertIn("Debug：只到提示词".encode(), page)
         self.assertIn(b"/app.js?h=", page)
         self.assertRegex(page, rb"/app.js\?h=[0-9a-f]{16}")
-        self.assertNotIn(b"/app.js?v=96", page)
+        self.assertNotIn(b"/app.js?v=97", page)
         self.assertIn(b"id=\"crew\"", page)
         status, script = self.request("GET", "/app.js")
         self.assertEqual(status, 200)
