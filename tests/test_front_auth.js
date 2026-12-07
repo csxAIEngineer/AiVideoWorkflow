@@ -174,8 +174,8 @@ async function testWatchAuthStop(authError) {
   // projects.tick 返回 401：停轮询并跳登录页，不进重试计数。
   const tickFail = watchContext(async () => { throw authError; });
   tickFail.context.watch();
-  const poll = tickFail.intervals.find((row) => row.ms === 2000);
-  assert.ok(poll, "watch() should schedule a 2s poll");
+  const poll = tickFail.intervals.find((row) => row.ms === 6000);
+  assert.ok(poll, "watch() should schedule a 6s poll");
   await poll.fn();
   assert.strictEqual(tickFail.context.location.href, "/login.html");
   assert.ok(tickFail.cleared.includes(tickFail.intervals.indexOf(poll) + 1), "poll timer cleared");
@@ -192,7 +192,7 @@ async function testWatchAuthStop(authError) {
     throw authError;
   });
   getFail.context.watch();
-  await getFail.intervals.find((row) => row.ms === 2000).fn();
+  await getFail.intervals.find((row) => row.ms === 6000).fn();
   assert.strictEqual(calls, 2);
   assert.strictEqual(getFail.context.location.href, "/login.html");
 
@@ -202,7 +202,7 @@ async function testWatchAuthStop(authError) {
   offline.code = 0;
   const retry = watchContext(async () => { throw offline; });
   retry.context.watch();
-  const retryPoll = retry.intervals.find((row) => row.ms === 2000);
+  const retryPoll = retry.intervals.find((row) => row.ms === 6000);
   await retryPoll.fn();
   await retryPoll.fn();
   await retryPoll.fn();

@@ -2635,11 +2635,8 @@ function watch() {
     watch.lostNotice = false;
     setSaveState("");
   }
-  // 快出瘦驱动：fast 项目布防，其余撤防（refine 完全走现状）。
-  if (typeof FastDriver !== "undefined") {
-    if (current && current.mode === "fast" && keepWatching(current)) FastDriver.start(projectId);
-    else FastDriver.stop();
-  }
+  // web 不自动替用户作答：不布防快出驱动，停点交现有问答 UI 由用户手动选择/出片。
+  // （小程序 autopilot 仍保持自动；服务端 policy.decide 仅供小程序调用。）
   if (!keepWatching(current)) return;
   timer = setInterval(async () => {
     if (watch.busy) return;
@@ -2669,8 +2666,6 @@ function watch() {
       const listed = projects.find((item) => item.id === current.id);
       if (listed) assignMenuFields(listed, current);
       renderHistory();
-      // fast 模式：把最新视图喂给瘦驱动，决策在服务端 policy.decide。
-      if (current && current.mode === "fast" && typeof FastDriver !== "undefined") FastDriver.feed(current);
       const reload = shouldReloadAfterTick(previous, tick);
       if (reload) {
         const project = await rpc("projects.get", { id: current.id });

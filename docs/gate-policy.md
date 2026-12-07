@@ -82,15 +82,16 @@ render_epoch（该步的重置代数，`reset_current_step` 每重置一次 +1 �
 
 ## 6. 客户端职责（瘦）
 
+- **分工（当前）**：**web 端不自动替用户作答**——不加载/不接线快出驱动，停点交现有问答 UI 由用户手动选择/出片；
+  **小程序 autopilot 保持自动**（下述瘦执行器）。服务端 `policy.decide` 现仅供小程序调用。
 - 轮询 tick；当 `can_reply` 或 gate 且非手动 → 调 `policy.decide`：
   - `wait_human` → 展示问题卡片（现有 UI）。
   - `rpc` → 执行（补 id），记录决策日志 chips。
   - `error` → 错误卡+重试。
 - **推进中的静默态也要低频问 decide**（否则看门狗与失败暂停没人踢）：`status∈{writing,building,paused}`
-  且无门时按窗口问一次（小程序已接，miniprogram/utils/autopilot.js:713-722；web 快出驱动已接，
-  `front/fast-driver.js` 的 paused 低频通道 + `renderFailSign` 快路径，见 §11 末「客户端配合」，
-  修复 commit `9826ff6`，测试 tests/test_fast_driver.js）。客户端**绝不擅自** resume/reset，
-  只执行服务端 directive。
+  且无门时按窗口问一次（小程序已接，miniprogram/utils/autopilot.js:713-722）。客户端**绝不擅自** resume/reset，
+  只执行服务端 directive。（web 曾有的 paused 低频通道/`renderFailSign` 快路径随 web 手动化不再接线，
+  模块 `front/fast-driver.js` 保留作单元参考，测试 tests/test_fast_driver.js。）
 - 手动模式 / refine 人工门：不调 decide 自动执行，展示问题等人答。
 - 删除客户端硬编码决策矩阵（mini autopilot / web 判断），改为上述通用执行。
 - pause/resume/retry/stop/去重/render 一次 等现有保护保留。
