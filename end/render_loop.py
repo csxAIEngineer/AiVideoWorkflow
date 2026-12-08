@@ -54,7 +54,6 @@ from end.render.ffmpeg import (
 )
 from end.render.prompts import (
     ASPECT_RATIOS,
-    EXTEND_INTENT,
     FACE_LOCK,
     FRAME_OPENING,
     H3_MAX_REFERENCE_IMAGES,
@@ -89,7 +88,6 @@ from end.render.prompts import (
     _wan_dump_part,
     _wan_official_lines,
     _with_caption_lock,
-    _with_extend_intent,
     _with_reference_sheet_guide,
     aspect_for_image,
     assemble_shot_media,
