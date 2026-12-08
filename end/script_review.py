@@ -737,14 +737,22 @@ def planned_image_texts(asset, template=None):
     return texts
 
 
-def planned_video_text(spec, shot, index, template=None, soundtrack="off", user_image_ids=(), has_tail=None):
-    """Clip prompt for one tail state. ``has_tail`` defaults to later shots only."""
+def planned_video_text(spec, shot, index, template=None, soundtrack="off", user_image_ids=(), has_tail=None, continuity=""):
+    """Clip prompt for one tail state. ``has_tail`` defaults to later shots only.
+
+    ``continuity`` selects the policy variant: ``extend`` submits as reference and
+    prepends the 延长意图句; ``first_frame`` forces the previous-tail first-frame mode.
+    """
     from end.render_loop import choose_video_mode, delivery_prompt
 
     if has_tail is None:
         has_tail = index > 0
     has_tail = bool(has_tail)
     mode = choose_video_mode(shot, user_image_ids=user_image_ids, continues=has_tail)
+    if continuity == "first_frame":
+        mode = "first_frame"
+    elif continuity == "extend":
+        mode = "reference"
     _assets, shots = _assets_shots(spec)
     spoken = _shot_spoken(spec, shots, index)
     return delivery_prompt(
@@ -755,6 +763,7 @@ def planned_video_text(spec, shot, index, template=None, soundtrack="off", user_
         mode,
         soundtrack=soundtrack,
         template=template,
+        continuity=continuity,
     )
 
 
@@ -775,8 +784,19 @@ def _payload(text, binding):
 
 
 def video_payloads(spec, shot, index, template=None, soundtrack="off", user_image_ids=()):
-    """Both tail states for a later shot. Shot 1 has no previous frame."""
-    from end.render_loop import choose_video_mode
+    """Both tail states for a later shot, plus the continuity-policy variants.
+
+    Shot 1 has no previous frame. A later temporal shot may submit as ``extend``
+    (reference + 延长意图句) or ``first_frame`` (previous-tail first frame) depending
+    on the route caps and whether a tail clip is reachable at submit time, so both
+    reviewed texts are snapshotted here. Non-temporal shots keep only the tail states.
+    """
+    from end.render_loop import (
+        _continuity_temporal,
+        _seam_entry_for,
+        choose_video_mode,
+        continuity_caps,
+    )
 
     _assets, shots = _assets_shots(spec)
     flags = (False, True) if index else (False,)
@@ -801,6 +821,27 @@ def video_payloads(spec, shot, index, template=None, soundtrack="off", user_imag
             images,
             tail_from if has_tail else "",
         )))
+    if index:
+        entry = _seam_entry_for(spec, (shot or {}).get("id"), index)
+        temporal = _continuity_temporal(shot, entry)
+        if temporal:
+            caps = continuity_caps()
+            duration = float((shot or {}).get("duration") or 0)
+            if caps.get("extend") and duration < 30:
+                text = planned_video_text(
+                    spec, shot, index, template=template, soundtrack=soundtrack,
+                    user_image_ids=user_image_ids, has_tail=False, continuity="extend",
+                )
+                rows.append(_payload(text, _binding(
+                    shot.get("id"), "reference", False, images, "",
+                )))
+            text = planned_video_text(
+                spec, shot, index, template=template, soundtrack=soundtrack,
+                user_image_ids=user_image_ids, has_tail=True, continuity="first_frame",
+            )
+            rows.append(_payload(text, _binding(
+                shot.get("id"), "first_frame", True, images, tail_from,
+            )))
     return rows
 
 
@@ -1025,8 +1066,12 @@ def _match_live(folder, payload, brief):
         )
 
 
-def authorize_video_submit(folder, shot_id, has_tail, user_image_ids=(), template=None, soundtrack="off", brief="", project_id=""):
-    """Read the shot from disk twice. Submit only the text that was reviewed for this tail state."""
+def authorize_video_submit(folder, shot_id, has_tail, user_image_ids=(), template=None, soundtrack="off", brief="", project_id="", continuity=""):
+    """Read the shot from disk twice. Submit only the text that was reviewed for this tail state.
+
+    ``continuity`` selects the policy variant (``extend`` / ``first_frame``) whose text
+    was snapshotted by ``video_payloads``; empty keeps the written-mode tail states.
+    """
     from end.render_loop import project_lock
 
     lock = project_lock(project_id or str(folder))
@@ -1046,11 +1091,16 @@ def authorize_video_submit(folder, shot_id, has_tail, user_image_ids=(), templat
             soundtrack=soundtrack,
             user_image_ids=user_image_ids,
             has_tail=bool(has_tail),
+            continuity=continuity,
         )
         assert_generation_prompt(folder, text)
         from end.render_loop import choose_video_mode
 
         mode = choose_video_mode(shot, user_image_ids=user_image_ids, continues=bool(has_tail))
+        if continuity == "first_frame":
+            mode = "first_frame"
+        elif continuity == "extend":
+            mode = "reference"
         tail_from = shots[index - 1]["id"] if has_tail and index else ""
         payload = _payload(text, _binding(shot_id, mode, has_tail, shot.get("images") or [], tail_from))
         payload["source_hash"] = disk_source_hash(folder, brief)

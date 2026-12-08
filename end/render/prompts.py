@@ -227,6 +227,8 @@ VIDEO_MODES = ("text", "first_frame", "first_last_frame", "reference")
 VIDEO_MODEL = "MiniMax/MiniMax-H3"
 VIDEO_MODE_MODELS = {mode: VIDEO_MODEL for mode in VIDEO_MODES}
 FRAME_OPENING = "从这张首帧的可见内容开始，主体、材质和构图保持一致，只做本镜写的光影和轻微运镜。"
+# 衔接策略 extend：prompt 前置的延长意图句（docs/continuity-policy.md 决策树分支 2）。
+EXTEND_INTENT = "承接上一段尾帧向后延长，保持角色与音色连贯："
 # Official Wan 3.0 负向清单. The three phrases are written once.
 # Spoken lines stay; this lock does not drop dialogue.
 NO_ONSCREEN_CAPTION = "负向清单：不要字幕，不要水印，不要复杂文字。"
@@ -358,6 +360,81 @@ def choose_video_mode(shot, user_image_ids=(), continues=False):
     if images:
         return "reference"
     return "text"
+
+
+def choose_continuity(duration, prev_exists, temporal, consistency, caps):
+    """衔接策略决策树（docs/continuity-policy.md，硬约束）。纯函数，按序命中即停。
+
+    返回 ``{"strategy", "tail_seconds"}``：
+    1. 无上一成片 → images-only；
+    2. temporal 且路由支持 extend 且 D<30 → extend，尾段 min(15, 30-D)；
+    3. temporal 且（不支持 extend 或 D>=30）→ first_frame；
+    4. 非 temporal 且需一致且支持 reference_video 且 D<=15 → reference_video，尾 15s；
+    5. 其余 → images-only。
+    ``caps`` 为 ``{extend, reference_video, first_frame}``（dict/TypedDict 均可）。
+    """
+    caps = caps or {}
+    extend = bool(caps.get("extend"))
+    reference_video = bool(caps.get("reference_video"))
+    try:
+        seconds = float(duration)
+    except (TypeError, ValueError):
+        seconds = 0.0
+    if not prev_exists:
+        return {"strategy": "images-only", "tail_seconds": 0}
+    if temporal and extend and seconds < 30:
+        return {"strategy": "extend", "tail_seconds": min(15, 30 - seconds)}
+    if temporal and (not extend or seconds >= 30):
+        return {"strategy": "first_frame", "tail_seconds": 0}
+    if (not temporal) and consistency and reference_video and seconds <= 15:
+        return {"strategy": "reference_video", "tail_seconds": 15}
+    return {"strategy": "images-only", "tail_seconds": 0}
+
+
+def continuity_caps(mode=None):
+    """从 video_catalog 路由推导衔接能力 caps。
+
+    wan3.0-video → extend/reference_video/first_frame 全 true；
+    MiniMax-H3 / OmniRef → extend false，reference_video/first_frame true。
+    目录不可读时按出厂 wan3 路线处理（全 true），与 ``_clearly_minimax_h3_only``
+    的「读不到当作 Wan」一致。``mode`` 为提交参数档（preview/generate），缺省 generate。
+    """
+    caps = {"extend": True, "reference_video": True, "first_frame": True}
+    try:
+        from AI.qwen_api.video_catalog import describe_profile, resolve_model_id
+    except Exception:
+        return caps
+    try:
+        _name, _params, route = describe_profile(mode)
+    except Exception:
+        return caps
+    token = str((route or {}).get("model") or "").strip()
+    platform = str((route or {}).get("platform") or "").strip().lower()
+    try:
+        model_id = str(resolve_model_id(token) or "").strip()
+    except Exception:
+        model_id = token
+    blob = ("%s %s" % (token, model_id)).lower()
+    # OmniRef 是本地 MiniMax 平台：无论模型 token 写什么，该平台不支持 extend。
+    if platform == "omniref":
+        return {"extend": False, "reference_video": True, "first_frame": True}
+    if "wan3" in blob:
+        return caps
+    if (
+        token in _MINIMAX_MODEL_NAMES
+        or model_id in _MINIMAX_MODEL_NAMES
+        or "minimax" in blob
+    ):
+        return {"extend": False, "reference_video": True, "first_frame": True}
+    return caps
+
+
+def _with_extend_intent(text, continuity):
+    """extend 策略把延长意图句前置到提示词最前；其余策略原样返回。"""
+    body = str(text or "")
+    if continuity == "extend" and EXTEND_INTENT not in body:
+        return EXTEND_INTENT + "\n" + body
+    return body
 
 
 def _resolve_first_frame(shot, url_for, tail_url):
@@ -683,7 +760,7 @@ def _with_caption_lock(text, shot=None):
     return body
 
 
-def delivery_prompt(shot, spoken, index, has_tail, mode="reference", soundtrack="off", template=None):
+def delivery_prompt(shot, spoken, index, has_tail, mode="reference", soundtrack="off", template=None, continuity=""):
     """Prompt sent with the clip. Vehicle lines come only from the active template's skills.
 
     Music or narration is mixed after the join, so those shots keep only room tone.
@@ -691,7 +768,8 @@ def delivery_prompt(shot, spoken, index, has_tail, mode="reference", soundtrack=
     ``<d>`` and ``[Chinese]``, keeps the spoken line, and places leftover 情绪/情节/对白
     in official slots. Reference images get a 母版/故事板 guidance line. The official
     Chinese 负向清单 is last, once. Burned 字幕.ass is a later ffmpeg step and still
-    reads only shot dialogue and narration.
+    reads only shot dialogue and narration. ``continuity="extend"`` prepends the
+    延长意图句 (EXTEND_INTENT) so the clip extends the previous tail.
     """
     from end.ai_client import template_render
     from end.prompt_gate import is_full_delivery
@@ -702,7 +780,7 @@ def delivery_prompt(shot, spoken, index, has_tail, mode="reference", soundtrack=
     if wan:
         base = _unwrap_spoken_d_tags(base)
     if is_full_delivery(base):
-        return _with_caption_lock(base, shot)
+        return _with_extend_intent(_with_caption_lock(base, shot), continuity)
     render = template_render(template)
     if mode in ("first_frame", "first_last_frame"):
         parts = [base, FRAME_OPENING]
@@ -741,4 +819,4 @@ def delivery_prompt(shot, spoken, index, has_tail, mode="reference", soundtrack=
     text = "\n".join(parts)
     if wan:
         text = _with_reference_sheet_guide(text, shot)
-    return _append_lock(text, NO_ONSCREEN_CAPTION)
+    return _with_extend_intent(_append_lock(text, NO_ONSCREEN_CAPTION), continuity)

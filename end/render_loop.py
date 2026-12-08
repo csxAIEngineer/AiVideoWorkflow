@@ -54,6 +54,7 @@ from end.render.ffmpeg import (
 )
 from end.render.prompts import (
     ASPECT_RATIOS,
+    EXTEND_INTENT,
     FACE_LOCK,
     FRAME_OPENING,
     H3_MAX_REFERENCE_IMAGES,
@@ -88,12 +89,15 @@ from end.render.prompts import (
     _wan_dump_part,
     _wan_official_lines,
     _with_caption_lock,
+    _with_extend_intent,
     _with_reference_sheet_guide,
     aspect_for_image,
     assemble_shot_media,
     assign_dialogues,
+    choose_continuity,
     choose_video_mode,
     compact_data_url,
+    continuity_caps,
     data_url,
     delivery_prompt,
     image_prompt,
@@ -1211,15 +1215,62 @@ def _reference_tail_continues(current, entry=None):
     return False
 
 
-def _reference_video_tail(ctx, current, previous_clip, spec, shot_id, shot_index=None):
-    """承接的 reference 单元：上一成片尾部 15s 的公网 URL，拿不到返回 ""。
+_CONTINUITY_PROSE = re.compile(r"承接|延续|延长")
 
-    reference 模式下若 seam 标明承接且上一单元成片在盘，截尾 15s 作为
-    reference_video 追加进 media（原有 reference_image 保留）。裁剪幂等：
-    ``<shot_id>_ref_tail.mp4`` 已存在且时长合规则复用。裁剪失败、上传失败或
-    拿不到 HTTP(S) 公网地址都只记日志并返回 ""，绝不阻断提交。
+
+def _continuity_temporal(current, entry=None):
+    """政策 temporal：seam/镜头标明时间承接，或投喂稿 prose 含承接/延续/延长。
+
+    复用 ``_reference_tail_continues``（action_continuous / plot_continuous /
+    first_frame_source=previous_tail），并补上台账条目的 previous_tail 与 prose 关键词。
     """
-    if not _reference_tail_continues(current, _seam_entry_for(spec, shot_id, shot_index)):
+    current = current or {}
+    entry = entry or {}
+    if _reference_tail_continues(current, entry):
+        return True
+    if str(entry.get("first_frame_source") or "").strip() == "previous_tail":
+        return True
+    return bool(_CONTINUITY_PROSE.search(str(current.get("prompt") or "")))
+
+
+def _continuity_consistency(current, entry=None, spoken=()):
+    """政策 consistency：有台词/旁白/音色参考，或 seam 标角色延续。
+
+    角色延续以 seam 显式标出的 scene_relation（same_scene/dialogue_split/oner）为准；
+    缺省关系不算「标明」，避免把每个镜头都判成需要一致。
+    """
+    from end.seam_ledger import CONTINUE_RELATIONS, normalize_scene_relation
+
+    current = current or {}
+    entry = entry or {}
+    dialogue = str(current.get("dialogue") or "").strip()
+    if dialogue and dialogue not in ("无", "无台词"):
+        return True
+    if str(current.get("narration") or "").strip():
+        return True
+    if str(current.get("voice") or current.get("voice_reference") or "").strip():
+        return True
+    if spoken:
+        return True
+    for row in (entry, current):
+        raw = row.get("scene_relation")
+        if raw is None or not str(raw).strip():
+            continue
+        if normalize_scene_relation(raw, first=False) in CONTINUE_RELATIONS:
+            return True
+    return False
+
+
+def _reference_video_tail(ctx, current, previous_clip, spec, shot_id, shot_index=None, tail_seconds=None, force=False):
+    """承接尾段的公网 URL，拿不到返回 ""。
+
+    默认（``force=False``）仅在 seam 标明承接时截尾 ``REFERENCE_VIDEO_TAIL_SECONDS``
+    （15s）；策略驱动调用可传 ``tail_seconds`` 覆写裁尾秒数（extend 按 min(15,30-D)），
+    或 ``force=True`` 跳过承接标志检查（reference_video 策略只参考不接续，由策略本身把关）。
+    裁剪幂等：``<shot_id>_ref_tail.mp4`` 已存在且时长 ≤ 目标秒数则复用。裁剪失败、
+    上传失败或拿不到 HTTP(S) 公网地址都只记日志并返回 ""，绝不阻断提交。
+    """
+    if not force and not _reference_tail_continues(current, _seam_entry_for(spec, shot_id, shot_index)):
         return ""
     if not _clip_on_disk(previous_clip):
         return ""
@@ -1230,14 +1281,17 @@ def _reference_video_tail(ctx, current, previous_clip, spec, shot_id, shot_index
     if not ffmpeg:
         _append_render_log(ctx.work_dir, "镜头 %s 本机没有 ffmpeg，跳过 reference_video 承接尾段" % shot_id)
         return ""
+    seconds = REFERENCE_VIDEO_TAIL_SECONDS if tail_seconds is None else float(tail_seconds)
+    if seconds <= 0:
+        return ""
     dest = Path(ctx.work_dir) / ("%s_ref_tail.mp4" % shot_id)
     tail_path = None
     if _clip_on_disk(dest):
         duration = (_clip_geometry(ffmpeg, dest) or {}).get("duration")
-        if duration is not None and 0 < duration <= REFERENCE_VIDEO_TAIL_SECONDS + 0.1:
+        if duration is not None and 0 < duration <= seconds + 0.1:
             tail_path = dest
     if tail_path is None:
-        tail_path = ffmpeg_tail_clip(previous_clip, dest, seconds=REFERENCE_VIDEO_TAIL_SECONDS)
+        tail_path = ffmpeg_tail_clip(previous_clip, dest, seconds=seconds)
     if not tail_path or not _clip_on_disk(tail_path):
         _append_render_log(ctx.work_dir, "镜头 %s 承接尾段裁剪失败，跳过 reference_video" % shot_id)
         return ""
@@ -2800,21 +2854,6 @@ def run_local_pipeline(
                 candidate, _candidate_relative = output_paths(ctx.work_dir, previous_shot.get("id"), "video")
                 if _clip_on_disk(candidate):
                     previous = candidate
-            mode = choose_video_mode(current, user_image_ids=user_ids)
-            source = str(current.get("first_frame_source") or "")
-            use_tail = mode in ("first_frame", "first_last_frame") and source == "previous_tail"
-            tail_url = ""
-            if use_tail:
-                tail_url = _require_previous_tail(
-                    ctx,
-                    current,
-                    previous_shot,
-                    previous,
-                    unit_index=shot_index - 1 if shot_index else None,
-                )
-                if tail_url:
-                    tail_url = get_image_store().refresh_url(tail_url) or tail_url
-
             def url_for(asset_id):
                 info = images.get(asset_id) or _saved_image(ctx, asset_id)
                 if not info:
@@ -2826,19 +2865,72 @@ def run_local_pipeline(
                     _remember_public_url(ctx.work_dir, ctx.project_id, asset_id, url)
                 return url, info.get("path")
 
-            _aspect, media = assemble_shot_media(current, mode, url_for, tail_url)
-            # reference 承接：上一单元成片尾部 15s 作为 reference_video 追加，
-            # 原有 reference_image 保留；拿不到尾段 URL 不阻断提交。
-            # wan3 约束：参考视频输入 + 输出时长 ≤30s，故仅输出 ≤15s 的单元用参考视频；
-            # 更长单元的承接走尾帧首帧（seam first_frame / previous_tail）。
-            if (
-                mode == "reference"
-                and _clip_on_disk(previous)
-                and float(current.get("duration") or 0) <= REFERENCE_VIDEO_TAIL_SECONDS
-            ):
+            # 衔接策略动态选择（docs/continuity-policy.md）：temporal/consistency 从 seam
+            # 条目与镜头字段推导，caps 从提交路由推导，决策树返回 strategy/tail_seconds。
+            written_mode = choose_video_mode(current, user_image_ids=user_ids)
+            source = str(current.get("first_frame_source") or "")
+            entry = _seam_entry_for(fresh, shot_id, shot_index)
+            temporal = _continuity_temporal(current, entry)
+            consistency = _continuity_consistency(current, entry, spoken)
+            caps = continuity_caps(ctx.video_submit_mode)
+            prev_exists = _clip_on_disk(previous)
+            duration = float(current.get("duration") or 0)
+            decision = choose_continuity(duration, prev_exists, temporal, consistency, caps)
+            strategy = decision["strategy"]
+            ref_tail_url = ""
+            if strategy == "extend":
                 ref_tail_url = _reference_video_tail(
-                    ctx, current, previous, fresh, shot_id, shot_index
+                    ctx, current, previous, fresh, shot_id, shot_index,
+                    tail_seconds=decision["tail_seconds"],
                 )
+                if not ref_tail_url:
+                    # 拿不到尾段不阻断提交：退回无 extend 能力的次优策略（temporal→first_frame）。
+                    decision = choose_continuity(
+                        duration, prev_exists, temporal, consistency, dict(caps, extend=False)
+                    )
+                    strategy = decision["strategy"]
+            if strategy == "reference_video":
+                # 只参考不接续：策略本身已把关，跳过 seam 承接标志检查，尾 15s。
+                ref_tail_url = _reference_video_tail(
+                    ctx, current, previous, fresh, shot_id, shot_index,
+                    tail_seconds=REFERENCE_VIDEO_TAIL_SECONDS, force=True,
+                )
+
+            continuity = ""
+            tail_url = ""
+            if strategy == "extend":
+                mode = "reference"
+                continuity = "extend"
+                if list(current.get("images") or []):
+                    _aspect, media = assemble_shot_media(current, "reference", url_for, "")
+                else:
+                    media = []
+                media.append({"role": "reference_video", "url": ref_tail_url})
+            elif strategy == "first_frame":
+                mode = "first_frame"
+                continuity = "first_frame"
+                tail_url = _require_previous_tail(
+                    ctx, current, previous_shot, previous,
+                    unit_index=shot_index - 1 if shot_index else None,
+                )
+                if tail_url:
+                    tail_url = get_image_store().refresh_url(tail_url) or tail_url
+                effective = dict(current)
+                effective["video_mode"] = "first_frame"
+                effective["first_frame_source"] = "previous_tail"
+                _aspect, media = assemble_shot_media(effective, "first_frame", url_for, tail_url)
+            else:
+                # reference_video / images-only：沿用镜头写定的 mode 与尾帧首帧路径。
+                mode = written_mode
+                use_tail = mode in ("first_frame", "first_last_frame") and source == "previous_tail"
+                if use_tail:
+                    tail_url = _require_previous_tail(
+                        ctx, current, previous_shot, previous,
+                        unit_index=shot_index - 1 if shot_index else None,
+                    )
+                    if tail_url:
+                        tail_url = get_image_store().refresh_url(tail_url) or tail_url
+                _aspect, media = assemble_shot_media(current, mode, url_for, tail_url)
                 if ref_tail_url:
                     media.append({"role": "reference_video", "url": ref_tail_url})
             text = authorize_video_submit(
@@ -2850,6 +2942,7 @@ def run_local_pipeline(
                 soundtrack=ctx.soundtrack,
                 brief=ctx.brief,
                 project_id=ctx.project_id,
+                continuity=continuity,
             )
             _remember_video_mode(ctx, shot_id, mode)
             # Only text-to-video accepts aspect_ratio. Image and reference follow the input image.
