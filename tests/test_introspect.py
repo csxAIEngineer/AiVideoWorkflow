@@ -165,6 +165,13 @@ class LogoutRouteTest(unittest.TestCase):
             status, location, _cookies = self._logout()
         self.assertEqual((status, location), (302, "/"))
 
+    def test_crlf_next_cannot_inject_headers(self):
+        # next 百分位解码后含 CRLF：不得进入 Location（响应头注入），回落首页。
+        with patch("end.auth.logout"):
+            status, location, _cookies = self._logout(
+                "?next=http%3A%2F%2F127.0.0.1%3A3001%2F%0d%0aSet-Cookie:%20aivideo_user=evil")
+        self.assertEqual((status, location), (302, "/"))
+
 
 if __name__ == "__main__":
     unittest.main()

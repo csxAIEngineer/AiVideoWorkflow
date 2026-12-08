@@ -93,13 +93,16 @@ class _GzipBodyCache:
 
 
 def _safe_next(raw):
-    """登录/登出回跳地址：仅允许回环 http(s)，防开放重定向；其余回首页。"""
+    """登录/登出回跳地址：仅允许回环 http(s)，防开放重定向与响应头注入；其余回首页。"""
+    text = str(raw or "")
+    if any(ch in text for ch in "\r\n\t\0"):
+        return "/"
     try:
-        url = urlparse(str(raw or ""))
+        url = urlparse(text)
     except ValueError:
         return "/"
     if url.scheme in ("http", "https") and url.hostname in ("127.0.0.1", "localhost", "::1"):
-        return raw
+        return urlunparse((url.scheme, url.netloc, url.path or "/", url.params, url.query, url.fragment))
     return "/"
 
 
