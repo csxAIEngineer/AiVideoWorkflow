@@ -8,6 +8,7 @@ legacy row-mapping symbols for existing callers. Module globals
 """
 
 import json
+import os
 import sqlite3
 import threading
 from datetime import datetime, timezone
@@ -31,8 +32,10 @@ from end.store_rows import (  # noqa: F401 -- re-export: legacy end.db symbols
 )
 
 ROOT = Path(__file__).resolve().parents[1]
-DATA = ROOT / "data" / "web_projects"
-DB_PATH = ROOT / "data" / "aivideo.db"
+# AIVIDEO_DATA_DIR：隔离验证/多实例时替换数据根目录（默认 <repo>/data）。
+DATA_ROOT = Path(os.environ.get("AIVIDEO_DATA_DIR") or ROOT / "data")
+DATA = DATA_ROOT / "web_projects"
+DB_PATH = DATA_ROOT / "aivideo.db"
 
 _LOCK = threading.RLock()
 _CONN = None
