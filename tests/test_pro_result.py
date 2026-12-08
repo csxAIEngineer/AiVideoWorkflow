@@ -208,11 +208,11 @@ class ProResultRouteTest(unittest.TestCase):
             status, body = self._post(self.video_payload(user_id=7))
         self.assertEqual((status, body["path"]), (200, "clips/S01.mp4"))
 
-    def test_ownerless_project_is_allowed(self):
-        # 没有 owner 列（SQLite）或老 PG 行无归属：无法判定时放行并记日志（契约 §1）。
+    def test_ownerless_project_is_403(self):
+        # PG 启用但项目无归属记录：拒绝（对齐账户设计 D3，fail-closed）。
         with self._pg_ownership(owner=None):
-            status, body = self._post(self.video_payload())
-        self.assertEqual((status, body["path"]), (200, "clips/S01.mp4"))
+            status, _body = self._post(self.video_payload())
+        self.assertEqual(status, 403)
 
     # --- 校验 --------------------------------------------------------------
 
@@ -267,8 +267,9 @@ class ProResultRouteTest(unittest.TestCase):
         status, body = self._post(self.video_payload(unit_index=2, media=b"clip-2"))
         self.assertEqual((status, body["path"]), (200, "clips/S02.mp4"))
         self.assertEqual((self.folder / "outputs" / "clips" / "S02.mp4").read_bytes(), b"clip-2")
-        # run_state 只更新已存在的 step（契约 §1：对应 step 若存在置为 done）。
-        self.assertNotIn("S02", self.read_state()["steps"])
+        # 缺 step 时按 blank_step 建 done：回传后 Basic 再出片会跳过，不重复扣费（P1）。
+        step = self.read_state()["steps"]["S02"]
+        self.assertEqual((step["status"], step["output_file"]), ("done", "clips/S02.mp4"))
 
     def test_repeat_return_overwrites_same_file(self):
         first, _body = self._post(self.video_payload(media=b"first"))
@@ -296,7 +297,14 @@ class ProResultRouteTest(unittest.TestCase):
         with patch.object(server, "save_asset_image", side_effect=RuntimeError("存储不可用")):
             status, body = self._post(self.image_payload())
         self.assertEqual(status, 500)
-        self.assertIn("存储不可用", body.get("error", ""))
+        self.assertIn("落盘失败", body.get("error", ""))
+        self.assertNotIn("存储不可用", body.get("error", ""))
+
+    def test_busy_step_replace_is_409(self):
+        with patch.object(server, "save_asset_image", side_effect=RuntimeError("这一步已经提交，完成前不能替换图片")):
+            status, body = self._post(self.image_payload())
+        self.assertEqual(status, 409)
+        self.assertIn("已经提交", body.get("error", ""))
 
     def test_log_lines_report_path_without_media(self):
         # 日志记 [pro-result] user project kind path，不含媒体内容（契约 §1）。

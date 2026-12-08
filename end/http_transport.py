@@ -604,13 +604,16 @@ class Handler(BaseHTTPRequestHandler):
     def _pro_owner_allowed(self, project_id, user_id):
         """归属判定（docs/pro-result-return.md §1）：沿用现有机制 pg_store.project_owner。
 
-        SQLite 后端没有 owner 列、老 PG 行可能没有 owner：无法判定时放行但记日志。
+        账户后端（PG）启用时项目必须能对上 owner：无归属记录的老行拒绝（对齐 D3）。
+        未启用账户后端时是单机形态，放行。
         """
         from end import pg_store
-        owner = pg_store.project_owner(project_id) if pg_store.enabled() else None
-        if owner is None:
-            print("[pro-result] 归属无法判定，放行 user=%s project=%s" % (user_id, project_id))
+        if not pg_store.enabled():
             return True
+        owner = pg_store.project_owner(project_id)
+        if owner is None:
+            print("[pro-result] 项目无归属记录，拒绝 user=%s project=%s" % (user_id, project_id))
+            return False
         return str(owner) == str(user_id if user_id is not None else "")
 
     def _pro_store_clip(self, project_id, folder, payload, data):
@@ -631,6 +634,8 @@ class Handler(BaseHTTPRequestHandler):
         feed_path = folder / "_内部_" / "feed.md"
         if not feed_path.is_file():
             raise ValueError("投喂稿还没完成（缺少 feed.md）")
+        # 单元计数与导出侧同源（feed_package 用 _feed_units 生成 unit.index），
+        # Pro 只会发送包内存在的序号；命名则走 render 自己的 assemble_steps。
         units = _feed_units(feed_path.read_text(encoding="utf-8"))
         if not 1 <= unit_index <= len(units):
             raise ValueError("封装单元序号越界（共 %s 个）" % len(units))
@@ -643,17 +648,23 @@ class Handler(BaseHTTPRequestHandler):
         path, relative = server.output_paths(folder, step_id, "video")
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary = path.with_name(path.name + ".part")
-        temporary.write_bytes(data)
-        temporary.replace(path)
+        try:
+            temporary.write_bytes(data)
+            temporary.replace(path)
+        except Exception:
+            temporary.unlink(missing_ok=True)
+            raise
         with server.project_lock(project_id):
             state = server.load_run_state(folder)
-            step = (state.get("steps") or {}).get(step_id)
-            if step is not None:
-                step["kind"] = "video"
-                step["status"] = "done"
-                step["output_file"] = relative
-                step["error"] = ""
-                server.save_run_state(folder, state)
+            steps = state.setdefault("steps", {})
+            from end.render_loop import blank_step
+            step = steps.get(step_id) or blank_step("video")
+            step["kind"] = "video"
+            step["status"] = "done"
+            step["output_file"] = relative
+            step["error"] = ""
+            steps[step_id] = step
+            server.save_run_state(folder, state)
         return relative
 
     def _pro_store_image(self, project_id, folder, payload, data):
@@ -691,7 +702,8 @@ class Handler(BaseHTTPRequestHandler):
         if kind not in ("video", "image"):
             self._send(400, {"error": "kind 只能是 video 或 image"})
             return
-        if not server.valid_id(project_id) or server.read_project(project_id) is None:
+        from end import db
+        if not server.valid_id(project_id) or server.read_project(project_id) is None or db.is_deleted(project_id):
             self._send(400, {"error": "没有这个项目"})
             return
         if not self._pro_owner_allowed(project_id, payload.get("user_id")):
@@ -716,9 +728,17 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as error:
             self._send(400, {"error": str(error)})
             return
-        except Exception as error:
+        except RuntimeError as error:
+            # busy 替换拒绝（asset_io 自有文案）是 409 可重试；其余（ffmpeg 等）是落盘故障。
+            if "已经提交" in str(error):
+                self._send(409, {"error": str(error)})
+                return
             traceback.print_exc()
-            self._send(500, {"error": "落盘失败：%s" % error})
+            self._send(500, {"error": "落盘失败，详情见服务端日志"})
+            return
+        except Exception:
+            traceback.print_exc()
+            self._send(500, {"error": "落盘失败，详情见服务端日志"})
             return
         print("[pro-result] user=%s project=%s kind=%s path=%s"
               % (payload.get("user_id"), project_id, kind, relative))
