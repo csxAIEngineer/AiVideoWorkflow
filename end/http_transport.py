@@ -562,6 +562,24 @@ class Handler(BaseHTTPRequestHandler):
             return False
         return True
 
+    def _introspect(self):
+        """Pro 共享账户内省（docs/pro-shared-auth.md §0）：仅回环来源 + 共享密钥。"""
+        from end import server
+        secret = os.environ.get("AIVIDEO_INTROSPECT_TOKEN") or ""
+        ip = self.client_address[0] if self.client_address else ""
+        try:
+            loopback = ipaddress.ip_address(ip).is_loopback
+        except ValueError:
+            loopback = False
+        if not secret or not loopback or self.headers.get("X-Introspect-Token") != secret:
+            self._send(403, {"error": "来源不被允许"})
+            return
+        user = server._session_from_request(server._build_request_ctx(self), "user")
+        if user is None:
+            self._send(401, {"error": "会话无效或已过期"})
+            return
+        self._send(200, {"user_id": user["id"], "username": user["username"], "expires_at": user.get("expires_at")})
+
     def do_GET(self):
         from end import server
         host_header = str(self.headers.get("Host") or "").strip()
@@ -570,6 +588,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         parsed = urlparse(self.path)
         path = parsed.path
+        if path == "/auth/introspect":
+            self._introspect()
+            return
         if path.startswith("/media/projects/"):
             # Per-request thread: set the account context for the media guard.
             server._REQUEST_CTX.set(server._build_request_ctx(self))

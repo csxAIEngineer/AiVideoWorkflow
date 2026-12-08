@@ -88,6 +88,8 @@ def _user_out(row):
         "last_login_at": row["last_login_at"].isoformat() if row.get("last_login_at") else None,
         "prev_login_at": row["prev_login_at"].isoformat() if row.get("prev_login_at") else None,
         "created_at": row["created_at"].isoformat() if row.get("created_at") else None,
+        # Session rows carry s.expires_at (introspection contract); plain user rows don't.
+        "expires_at": row["expires_at"].isoformat() if row.get("expires_at") else None,
     }
 
 
