@@ -1123,6 +1123,7 @@ def authorize_video_submit(folder, shot_id, has_tail, user_image_ids=(), templat
             "template": template or "",
             "soundtrack": soundtrack or "off",
             "brief": brief or "",
+            "continuity": continuity or "",
             "source_hash": first["source_hash"],
             "payload_hash": first["hash"],
         })
@@ -1189,6 +1190,7 @@ def _video_lease_current(folder, lease):
     index = next((i for i, shot in enumerate(shots) if shot.get("id") == shot_id), None)
     if index is None:
         return False
+    continuity = str(lease.get("continuity") or "")
     text = planned_video_text(
         spec,
         shots[index],
@@ -1197,6 +1199,7 @@ def _video_lease_current(folder, lease):
         soundtrack=lease.get("soundtrack") or "off",
         user_image_ids=lease.get("user_image_ids") or (),
         has_tail=bool(lease.get("has_tail")),
+        continuity=continuity,
     )
     from end.render_loop import choose_video_mode
 
@@ -1205,6 +1208,10 @@ def _video_lease_current(folder, lease):
         user_image_ids=lease.get("user_image_ids") or (),
         continues=bool(lease.get("has_tail")),
     )
+    if continuity == "first_frame":
+        mode = "first_frame"
+    elif continuity == "extend":
+        mode = "reference"
     tail_from = shots[index - 1]["id"] if lease.get("has_tail") and index else ""
     payload = _payload(text, _binding(shot_id, mode, lease.get("has_tail"), shots[index].get("images") or [], tail_from))
     return payload["hash"] == lease.get("payload_hash")
