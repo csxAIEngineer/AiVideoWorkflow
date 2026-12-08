@@ -121,5 +121,50 @@ class IntrospectRouteTest(unittest.TestCase):
         resolve.assert_not_called()
 
 
+class LogoutRouteTest(unittest.TestCase):
+    """GET /auth/logout（契约 §3）：清用户会话后回跳 next，仅回环防开放重定向。"""
+
+    def setUp(self):
+        from end.server import Handler
+
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self.httpd.server_address[1]
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+    def _logout(self, query="", cookie="aivideo_user=tok"):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        conn.request("GET", "/auth/logout" + query, headers={"Cookie": cookie} if cookie else {})
+        response = conn.getresponse()
+        status, location = response.status, response.getheader("Location")
+        cookies = response.getheader("Set-Cookie") or ""
+        response.read()
+        conn.close()
+        return status, location, cookies
+
+    def test_logout_clears_cookie_and_returns_loopback_next(self):
+        with patch("end.auth.logout") as logout:
+            status, location, cookies = self._logout("?next=http%3A%2F%2F127.0.0.1%3A3001%2Fcanvas")
+        self.assertEqual(status, 302)
+        self.assertEqual(location, "http://127.0.0.1:3001/canvas")
+        self.assertIn("aivideo_user=", cookies)
+        self.assertIn("Max-Age=0", cookies)
+        logout.assert_called_once_with("tok", "user")
+
+    def test_non_loopback_next_falls_back_home(self):
+        with patch("end.auth.logout"):
+            status, location, _cookies = self._logout("?next=https%3A%2F%2Fevil.example%2F")
+        self.assertEqual((status, location), (302, "/"))
+
+    def test_missing_next_falls_back_home(self):
+        with patch("end.auth.logout"):
+            status, location, _cookies = self._logout()
+        self.assertEqual((status, location), (302, "/"))
+
+
 if __name__ == "__main__":
     unittest.main()

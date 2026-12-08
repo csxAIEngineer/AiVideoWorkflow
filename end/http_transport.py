@@ -92,6 +92,17 @@ class _GzipBodyCache:
 
 
 
+def _safe_next(raw):
+    """登录/登出回跳地址：仅允许回环 http(s)，防开放重定向；其余回首页。"""
+    try:
+        url = urlparse(str(raw or ""))
+    except ValueError:
+        return "/"
+    if url.scheme in ("http", "https") and url.hostname in ("127.0.0.1", "localhost", "::1"):
+        return raw
+    return "/"
+
+
 def _media_type(content_type):
     return (content_type or "").split(";", 1)[0].strip().lower()
 
@@ -562,6 +573,16 @@ class Handler(BaseHTTPRequestHandler):
             return False
         return True
 
+    def _logout(self):
+        """Pro 共享账户登出（docs/pro-shared-auth.md §3）：清用户会话后回跳 next（仅回环）。"""
+        from end import auth, server
+        ctx = server._build_request_ctx(self)
+        auth.logout((ctx.get("cookies") or {}).get(server.USER_COOKIE, ""), "user")
+        location = _safe_next(parse_qs(urlparse(self.path).query).get("next", [""])[0])
+        self._send(302, b"", "text/plain; charset=utf-8",
+                   extra_headers=[server._cookie_header(server.USER_COOKIE, "", 0, ctx.get("secure"))],
+                   header_pairs={"Location": location})
+
     def _introspect(self):
         """Pro 共享账户内省（docs/pro-shared-auth.md §0）：仅回环来源 + 共享密钥。"""
         from end import server
@@ -590,6 +611,9 @@ class Handler(BaseHTTPRequestHandler):
         path = parsed.path
         if path == "/auth/introspect":
             self._introspect()
+            return
+        if path == "/auth/logout":
+            self._logout()
             return
         if path.startswith("/media/projects/"):
             # Per-request thread: set the account context for the media guard.

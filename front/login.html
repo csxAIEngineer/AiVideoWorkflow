@@ -138,6 +138,16 @@
     });
     paintTheme();
 
+    function safeNext() {
+      const raw = new URLSearchParams(location.search).get("next") || "";
+      try {
+        const url = new URL(raw, location.origin);
+        if (["http:", "https:"].includes(url.protocol) &&
+            ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)) return url.href;
+      } catch (_error) {}
+      return "/";
+    }
+
     async function rpc(method, params) {
       const response = await fetch("/rpc", {
         method: "POST",
@@ -176,7 +186,7 @@
         if (result && result.must_change_password) {
           showChange();
         } else {
-          location.href = "/";
+          location.href = safeNext();
         }
       } catch (error) {
         errorBox.textContent = error.message;
@@ -209,7 +219,7 @@
         if (result && result.must_change_password) {
           errorBox.textContent = "仍需改密，请重试";
         } else {
-          location.href = "/";
+          location.href = safeNext();
         }
       } catch (error) {
         errorBox.textContent = error.message;
