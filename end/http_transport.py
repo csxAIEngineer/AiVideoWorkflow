@@ -588,7 +588,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _introspect(self):
         """Pro 共享账户内省（docs/pro-shared-auth.md §0）：仅回环来源 + 共享密钥。"""
-        from end import server
+        from end import pg_store, server
+        pg_store.load_env()
         secret = os.environ.get("AIVIDEO_INTROSPECT_TOKEN") or ""
         ip = self.client_address[0] if self.client_address else ""
         try:

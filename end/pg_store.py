@@ -41,10 +41,11 @@ _POOL_LOCK = threading.Lock()
 _TOMBSTONES = set()
 
 
-def _load_dotenv():
-    # Only the DSN key: injecting the whole .env into os.environ here would
+def load_env():
+    # Only allowlisted keys: injecting the whole .env into os.environ here would
     # leak unrelated config into later callers (and tests) in this process.
-    if "AIVIDEO_PG_DSN" in os.environ:
+    wanted = {"AIVIDEO_PG_DSN", "AIVIDEO_INTROSPECT_TOKEN"}
+    if wanted <= os.environ.keys():
         return
     path = ROOT / ".env"
     if not path.is_file():
@@ -55,11 +56,15 @@ def _load_dotenv():
             if not line or line.startswith("#") or "=" not in line:
                 continue
             key, _, value = line.partition("=")
-            if key.strip() == "AIVIDEO_PG_DSN":
-                os.environ[key.strip()] = value.strip().strip('"').strip("'")
-                return
+            key = key.strip()
+            if key in wanted and key not in os.environ:
+                os.environ[key] = value.strip().strip('"').strip("'")
     except OSError:
         pass
+
+
+def _load_dotenv():
+    load_env()
 
 
 def dsn():
