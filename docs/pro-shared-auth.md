@@ -1,6 +1,7 @@
 # Pro 共享账户鉴权（pro-shared-auth，方案 A 内省式）
 
-状态：计划定稿，实施中。
+状态：**已实施并部署**（End feat/shared-auth、Pro feat/shared-auth）。隔离验证 CDP 23/23（双用户隔离/登出锁定）；真实栈已起：End 8787（含 /auth/introspect）、Pro 3000（共享账户模式，数据归位 users/4=shaneson）。合并前修复：logout Location CRLF 注入、canvas presence 路由内省+所有权、clientId 防抢占、内省 5s 超时。
+遗留：stdio MCP 桥需 cookie 转发（后续）；登出→Pro 上锁最长 30s 缓存窗口；生产父域 cookie/HTTPS 与 GET 登出 CSRF 收紧（§6）。
 目标：ReyvAI Pro 与 ReyvAI **共用同一账户系统**（End 的 Argon2id + PG 会话）。Pro 不建账户/会话/密码逻辑，只问 End"这个 cookie 是谁、还有效吗"。
 
 ## 0. 契约（两侧共同遵守）
