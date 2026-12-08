@@ -586,9 +586,12 @@ class Handler(BaseHTTPRequestHandler):
                    extra_headers=[server._cookie_header(server.USER_COOKIE, "", 0, ctx.get("secure"))],
                    header_pairs={"Location": location})
 
-    def _introspect(self):
-        """Pro 共享账户内省（docs/pro-shared-auth.md §0）：仅回环来源 + 共享密钥。"""
-        from end import pg_store, server
+    def _introspect_allowed(self):
+        """服务端到服务端的信任边界（docs/pro-shared-auth.md §0）：仅回环来源 + 共享密钥。
+
+        密钥未配置时一律拒绝：不开无鉴权路由。
+        """
+        from end import pg_store
         pg_store.load_env()
         secret = os.environ.get("AIVIDEO_INTROSPECT_TOKEN") or ""
         ip = self.client_address[0] if self.client_address else ""
@@ -596,7 +599,135 @@ class Handler(BaseHTTPRequestHandler):
             loopback = ipaddress.ip_address(ip).is_loopback
         except ValueError:
             loopback = False
-        if not secret or not loopback or self.headers.get("X-Introspect-Token") != secret:
+        return bool(secret) and loopback and self.headers.get("X-Introspect-Token") == secret
+
+    def _pro_owner_allowed(self, project_id, user_id):
+        """归属判定（docs/pro-result-return.md §1）：沿用现有机制 pg_store.project_owner。
+
+        SQLite 后端没有 owner 列、老 PG 行可能没有 owner：无法判定时放行但记日志。
+        """
+        from end import pg_store
+        owner = pg_store.project_owner(project_id) if pg_store.enabled() else None
+        if owner is None:
+            print("[pro-result] 归属无法判定，放行 user=%s project=%s" % (user_id, project_id))
+            return True
+        return str(owner) == str(user_id if user_id is not None else "")
+
+    def _pro_store_clip(self, project_id, folder, payload, data):
+        """单元 index -> 同序号分镜 id -> clips/<step_id>.mp4（命名权威在 End）。
+
+        分镜 id 取自 render 的同一条路径（workflow_from_spec.assemble_steps /
+        render_loop.output_paths），临时文件 + rename 原子替换，run_state 里
+        已存在的这一步置为 done。返回项目内相对路径。
+        """
+        from end import server
+        from end.stages.feed_format import _feed_units
+        from end.workflow_from_spec import assemble_steps
+
+        try:
+            unit_index = int(payload.get("unit_index"))
+        except (TypeError, ValueError):
+            raise ValueError("unit_index 必须是封装单元序号")
+        feed_path = folder / "_内部_" / "feed.md"
+        if not feed_path.is_file():
+            raise ValueError("投喂稿还没完成（缺少 feed.md）")
+        units = _feed_units(feed_path.read_text(encoding="utf-8"))
+        if not 1 <= unit_index <= len(units):
+            raise ValueError("封装单元序号越界（共 %s 个）" % len(units))
+        _assets, shots, _sources = assemble_steps(
+            server.load_spec(project_id) or {}, locks=server.read_locks(folder)
+        )
+        step_id = str(shots[unit_index - 1].get("id") or "") if unit_index <= len(shots) else ""
+        if not step_id:
+            raise ValueError("这一单元没有对应的分镜命名")
+        path, relative = server.output_paths(folder, step_id, "video")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_name(path.name + ".part")
+        temporary.write_bytes(data)
+        temporary.replace(path)
+        with server.project_lock(project_id):
+            state = server.load_run_state(folder)
+            step = (state.get("steps") or {}).get(step_id)
+            if step is not None:
+                step["kind"] = "video"
+                step["status"] = "done"
+                step["output_file"] = relative
+                step["error"] = ""
+                server.save_run_state(folder, state)
+        return relative
+
+    def _pro_store_image(self, project_id, folder, payload, data):
+        """资产图走现成图片存储通道落 outputs/images/<asset_id>.<ext>（幂等覆盖）。"""
+        from end import server
+        asset_id = str(payload.get("asset_id") or "")
+        if server._spec_asset(server.load_spec(project_id) or {}, asset_id) is None:
+            raise ValueError("没有这个资产")
+        server.save_asset_image(project_id, asset_id, data, "asset")
+        path, relative = server.output_paths(folder, asset_id, "image")
+        if not path.is_file():
+            raise OSError("图片没有落进 outputs/images")
+        return relative
+
+    def _pro_result(self):
+        """Pro 结果自动回传（docs/pro-result-return.md §1）：回环 + token，落盘与状态由 End 算。"""
+        from end import server
+        if not self._introspect_allowed():
+            self._send(403, {"error": "来源不被允许"})
+            return
+        raw = self._read_limited(server.MAX_RPC_BYTES)
+        if raw is None:
+            self._send(413, {"error": "内容太大"})
+            return
+        try:
+            payload = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            self._send(400, {"error": "需要 JSON body"})
+            return
+        if not isinstance(payload, dict):
+            self._send(400, {"error": "需要 JSON 对象"})
+            return
+        project_id = str(payload.get("project_id") or "")
+        kind = str(payload.get("kind") or "")
+        if kind not in ("video", "image"):
+            self._send(400, {"error": "kind 只能是 video 或 image"})
+            return
+        if not server.valid_id(project_id) or server.read_project(project_id) is None:
+            self._send(400, {"error": "没有这个项目"})
+            return
+        if not self._pro_owner_allowed(project_id, payload.get("user_id")):
+            self._send(403, {"error": "这个项目不属于该用户"})
+            return
+        mime = str(payload.get("mime") or "").split(";", 1)[0].strip().lower()
+        if mime and not mime.startswith(kind + "/"):
+            self._send(400, {"error": "mime 与 kind 不符"})
+            return
+        try:
+            data = server.decode_image_b64(payload.get("media_base64"))
+        except ValueError as error:
+            self._send(400, {"error": str(error)})
+            return
+        folder = server.project_dir(project_id)
+        try:
+            relative = (
+                self._pro_store_clip(project_id, folder, payload, data)
+                if kind == "video"
+                else self._pro_store_image(project_id, folder, payload, data)
+            )
+        except ValueError as error:
+            self._send(400, {"error": str(error)})
+            return
+        except Exception as error:
+            traceback.print_exc()
+            self._send(500, {"error": "落盘失败：%s" % error})
+            return
+        print("[pro-result] user=%s project=%s kind=%s path=%s"
+              % (payload.get("user_id"), project_id, kind, relative))
+        self._send(200, {"ok": True, "path": relative})
+
+    def _introspect(self):
+        """Pro 共享账户内省（docs/pro-shared-auth.md §0）：仅回环来源 + 共享密钥。"""
+        from end import server
+        if not self._introspect_allowed():
             self._send(403, {"error": "来源不被允许"})
             return
         user = server._session_from_request(server._build_request_ctx(self), "user")
@@ -789,7 +920,11 @@ class Handler(BaseHTTPRequestHandler):
             self._head_only = False
 
     def do_POST(self):
-        if urlparse(self.path).path != "/rpc":
+        path = urlparse(self.path).path
+        if path == "/pro/result":
+            self._pro_result()
+            return
+        if path != "/rpc":
             self._send(404, {"error": "没有这个接口"})
             return
         self._post_rpc()
