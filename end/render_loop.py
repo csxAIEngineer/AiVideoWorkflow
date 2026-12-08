@@ -2829,7 +2829,13 @@ def run_local_pipeline(
             _aspect, media = assemble_shot_media(current, mode, url_for, tail_url)
             # reference 承接：上一单元成片尾部 15s 作为 reference_video 追加，
             # 原有 reference_image 保留；拿不到尾段 URL 不阻断提交。
-            if mode == "reference" and _clip_on_disk(previous):
+            # wan3 约束：参考视频输入 + 输出时长 ≤30s，故仅输出 ≤15s 的单元用参考视频；
+            # 更长单元的承接走尾帧首帧（seam first_frame / previous_tail）。
+            if (
+                mode == "reference"
+                and _clip_on_disk(previous)
+                and float(current.get("duration") or 0) <= REFERENCE_VIDEO_TAIL_SECONDS
+            ):
                 ref_tail_url = _reference_video_tail(
                     ctx, current, previous, fresh, shot_id, shot_index
                 )
