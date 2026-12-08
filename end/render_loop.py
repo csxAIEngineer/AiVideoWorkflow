@@ -28,6 +28,7 @@ from end.render.ffmpeg import (
     FRAME_HEIGHT,
     FRAME_SIZES,
     FRAME_WIDTH,
+    REFERENCE_VIDEO_TAIL_SECONDS,
     SUBTITLE_FONT,
     SUBTITLE_FONTS_DIR,
     _INNER_PUNCT,
@@ -43,6 +44,7 @@ from end.render.ffmpeg import (
     display_caption,
     ffmpeg_burn_subtitles,
     ffmpeg_join,
+    ffmpeg_tail_clip,
     frame_size,
     join_clips,
     resolve_aspect,
@@ -1171,6 +1173,86 @@ def _continuation_tail_url(ctx, previous_clip, shot_id):
     except Exception as error:
         ctx.note("尾帧没有公开地址：%s" % error)
         return ""
+
+
+def _seam_entry_for(spec, shot_id, shot_index=None):
+    """当前单元对应的 seam 台账条目：先按 id（含封装 id）匹配，再按序号兜底。"""
+    ledger = (spec or {}).get("seam_ledger")
+    entries = ledger.get("entries") if isinstance(ledger, dict) else None
+    if not isinstance(entries, list):
+        return None
+    targets = {str(shot_id)}
+    targets.update(_packed_ids(spec, shot_index))
+    for entry in entries:
+        if isinstance(entry, dict) and str(entry.get("shot_id") or "") in targets:
+            return entry
+    if shot_index is not None and 0 <= shot_index < len(entries):
+        entry = entries[shot_index]
+        if isinstance(entry, dict):
+            return entry
+    return None
+
+
+def _reference_tail_continues(current, entry=None):
+    """seam 是否标明本 reference 单元承接上一单元（纯标志判断）。
+
+    action_continuous / plot_continuous 落在镜头或台账条目上为真，或首帧来源
+    写了 previous_tail，都算承接。上一段成片是否在盘由调用方单独把关。
+    """
+    from end.seam_ledger import _flag
+
+    current = current or {}
+    entry = entry or {}
+    if str(current.get("first_frame_source") or "").strip() == "previous_tail":
+        return True
+    for row in (current, entry):
+        if _flag(row.get("action_continuous")) or _flag(row.get("plot_continuous")):
+            return True
+    return False
+
+
+def _reference_video_tail(ctx, current, previous_clip, spec, shot_id, shot_index=None):
+    """承接的 reference 单元：上一成片尾部 15s 的公网 URL，拿不到返回 ""。
+
+    reference 模式下若 seam 标明承接且上一单元成片在盘，截尾 15s 作为
+    reference_video 追加进 media（原有 reference_image 保留）。裁剪幂等：
+    ``<shot_id>_ref_tail.mp4`` 已存在且时长合规则复用。裁剪失败、上传失败或
+    拿不到 HTTP(S) 公网地址都只记日志并返回 ""，绝不阻断提交。
+    """
+    if not _reference_tail_continues(current, _seam_entry_for(spec, shot_id, shot_index)):
+        return ""
+    if not _clip_on_disk(previous_clip):
+        return ""
+    if not getattr(ctx, "project_id", None):
+        _append_render_log(ctx.work_dir, "镜头 %s 没有项目编号，跳过 reference_video 承接尾段" % shot_id)
+        return ""
+    ffmpeg = _ffmpeg_bin()
+    if not ffmpeg:
+        _append_render_log(ctx.work_dir, "镜头 %s 本机没有 ffmpeg，跳过 reference_video 承接尾段" % shot_id)
+        return ""
+    dest = Path(ctx.work_dir) / ("%s_ref_tail.mp4" % shot_id)
+    tail_path = None
+    if _clip_on_disk(dest):
+        duration = (_clip_geometry(ffmpeg, dest) or {}).get("duration")
+        if duration is not None and 0 < duration <= REFERENCE_VIDEO_TAIL_SECONDS + 0.1:
+            tail_path = dest
+    if tail_path is None:
+        tail_path = ffmpeg_tail_clip(previous_clip, dest, seconds=REFERENCE_VIDEO_TAIL_SECONDS)
+    if not tail_path or not _clip_on_disk(tail_path):
+        _append_render_log(ctx.work_dir, "镜头 %s 承接尾段裁剪失败，跳过 reference_video" % shot_id)
+        return ""
+    try:
+        store = get_image_store()
+        hosted = store.ensure_clip(ctx.project_id, Path(tail_path).name, source=tail_path)
+        url = store.refresh_url(hosted) or hosted
+    except Exception as error:
+        _append_render_log(ctx.work_dir, "镜头 %s 承接尾段上传失败，跳过 reference_video：%s" % (shot_id, error))
+        return ""
+    url = _http_media_url(url)
+    if not url:
+        _append_render_log(ctx.work_dir, "镜头 %s 承接尾段没有公网地址，跳过 reference_video" % shot_id)
+        return ""
+    return url
 
 
 def _should_skip(step, path):
@@ -2745,6 +2827,14 @@ def run_local_pipeline(
                 return url, info.get("path")
 
             _aspect, media = assemble_shot_media(current, mode, url_for, tail_url)
+            # reference 承接：上一单元成片尾部 15s 作为 reference_video 追加，
+            # 原有 reference_image 保留；拿不到尾段 URL 不阻断提交。
+            if mode == "reference" and _clip_on_disk(previous):
+                ref_tail_url = _reference_video_tail(
+                    ctx, current, previous, fresh, shot_id, shot_index
+                )
+                if ref_tail_url:
+                    media.append({"role": "reference_video", "url": ref_tail_url})
             text = authorize_video_submit(
                 ctx.work_dir,
                 shot_id,

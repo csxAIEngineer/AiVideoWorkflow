@@ -21,6 +21,9 @@ FRAME_SIZES = {
 }
 CAPTION_LIMIT = 12
 _INNER_PUNCT = "，。、；："
+# wan3.0-video 的 reference_video 输入总时长上限（官方文档）。承接上一单元
+# 成片时只截尾部这么多秒，重编码保证产物精确不超限。
+REFERENCE_VIDEO_TAIL_SECONDS = 15
 
 
 def _ffmpeg_bin():
@@ -50,6 +53,60 @@ def _clip_geometry(ffmpeg, path):
         hours, minutes, secs = duration.groups()
         seconds = int(hours) * 3600 + int(minutes) * 60 + float(secs)
     return {"duration": seconds, "has_audio": "Audio:" in text}
+
+
+def ffmpeg_tail_clip(source, dest, seconds=REFERENCE_VIDEO_TAIL_SECONDS):
+    """把 ``source`` 尾部 ``seconds`` 秒重编码写到 ``dest``，成功返回 dest。
+
+    reference_video 输入总时长必须 ≤15s（wan3.0-video 官方限制），而承接的
+    上一单元成片可能长达 30s。``-sseof`` 从尾部定位、``-t`` 截断，重编码
+    （而非流拷贝）保证产物精确 ≤seconds 且首帧可解。无 ffmpeg、源缺失或
+    编码失败一律返回 None，不抛——承接尾段拿不到不该阻断提交。
+    """
+    ffmpeg = _ffmpeg_bin()
+    if not ffmpeg:
+        return None
+    source = Path(source)
+    dest = Path(dest)
+    try:
+        seconds = float(seconds)
+        if seconds <= 0 or not source.is_file() or source.stat().st_size <= 0:
+            return None
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        proc = subprocess.run(
+            [
+                ffmpeg,
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-sseof",
+                "-%g" % seconds,
+                "-i",
+                str(source),
+                "-t",
+                "%g" % seconds,
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "20",
+                "-c:a",
+                "aac",
+                "-movflags",
+                "+faststart",
+                str(dest),
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+    except (OSError, ValueError):
+        return None
+    if proc.returncode != 0 or not dest.is_file() or dest.stat().st_size <= 0:
+        return None
+    return dest
 
 
 def frame_size(aspect):
