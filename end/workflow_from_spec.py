@@ -247,13 +247,19 @@ def _feed_shot_images(unit, known, template, board_images=None):
     and a unit with no line copies the storyboard shot at the same index.
     This does not read or write run state.
     """
-    if board_images is not None:
+    # `is not None` 会把**空列表**也当成"分镜给了数据"，于是直接返回空 images，
+    # 后面两条来源根本没机会跑。实测项目 fc88537177c8：1 单元 = 整片时
+    # `unit_storyboard_images` 对该单元算出的是 `[]`（不是 None），封装稿里明明
+    # 引了 图1…图5，提交时却是「参考模式没有可用的参考图」→ 已暂停。
+    # 空列表按"这一路没有可用资产"处理，继续往下走。
+    if board_images:
         names = [
             name
             for name in board_images
             if name in known or _is_upload_id(name)
         ]
-        return names[:MAX_SHOT_REFERENCES], "storyboard_assets"
+        if names:
+            return names[:MAX_SHOT_REFERENCES], "storyboard_assets"
     from end.seam_ledger import cap_reference_ids
     from end.storyboard_contract import asset_ids_from_text
 
@@ -265,6 +271,17 @@ def _feed_shot_images(unit, known, template, board_images=None):
             if name in known or _is_upload_id(name)
         ]
         return cap_reference_ids(names, "资产"), "storyboard_assets"
+    # 封装稿自己的 `参考素材引用：` 段是**第三个合法来源**，此前完全没读：
+    # `资产：` 行是分镜格式，投喂稿写的是万相七栏的引用段。1 单元 = 整片时
+    # （happywan-45 的 45 秒正是这种形态）单元与分镜的索引映射给不出 board_images，
+    # 于是直接落到 template 兜底、images 为空 → 提交时报「参考模式没有可用的参考图」。
+    from end.seam_ledger import ids_from_reference_cite
+
+    cited = ids_from_reference_cite(unit)
+    if cited:
+        names = [name for name in cited if name in known or _is_upload_id(name)]
+        if names:
+            return cap_reference_ids(names, "参考素材引用"), "feed_reference_cite"
     return list((template or {}).get("images") or []), "storyboard_index_fallback"
 
 
@@ -487,11 +504,17 @@ def assemble_steps(spec, locks=None, report=None):
                     listed = chosen.get("video_images")
                     if not isinstance(listed, list):
                         listed = chosen.get("images") or []
-                    rebuilt[-1]["images"] = [
+                    kept = [
                         name
                         for name in listed
                         if name in known or _is_upload_id(name)
                     ][:MAX_SHOT_REFERENCES]
+                    # 存下来的提交记录说"这单元走 reference"，但它的 images 是空的——
+                    # 这**不等于**"这单元不该有参考图"。实测项目 fc88537177c8：那条记录
+                    # 是在 `ids_from_reference_cite` 还只解析第一行、且不剥 `（说明）` 的时候
+                    # 写的，空列表把刚按封装稿引用算出的 5 张全部抹掉 → 「参考模式没有可用的
+                    # 参考图」→ 已暂停。空的历史列表就让位给现算的结果，不反过来。
+                    rebuilt[-1]["images"] = kept if kept else rebuilt[-1].get("images") or []
         shots = rebuilt
     return assets, shots, sources
 

@@ -488,12 +488,20 @@ def ids_from_reference_cite(text):
         if _REFERENCE_CITE_STOP.match(stripped):
             break
         chunks.append(stripped)
-        break
+        # 这里原来紧跟一个 `break`：只收第一行就停。实测封装稿的引用是**逐行一条**
+        # （图1（…）⏎图2（…）⏎…图5（…）），于是 5 条只解析出 1 条，
+        # 剩下 4 张参考图在提交时凭空消失（项目 fc88537177c8 就是这条：
+        # images 解析成空 → 「参考模式没有可用的参考图」→ 已暂停）。
+        # 继续收集，直到遇到停止标记或空行为止。
     if not chunks:
         return None
     found = []
     for part in re.split(r"[、,，\s]+", " ".join(chunks)):
         text = str(part or "").strip()
+        # 剥掉厂商/技能写法里的说明后缀：`图1（玩家视角手部资产）` 的 id 是 `图1`。
+        # 不剥就和资产 id 空间对不上——资产 id 是 `图1`…`图6`/`A1`，
+        # 带括号的字符串永远匹配不到，结果就是"有引用、没参考图"。
+        text = re.sub(r"\s*[（(][^）)]*[）)]\s*$", "", text).strip()
         if text and text not in found:
             found.append(text)
     return found or None
