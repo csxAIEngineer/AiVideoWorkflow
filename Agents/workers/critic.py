@@ -25,13 +25,32 @@ _PREAMBLE = "\n".join((
 
 
 def critic_user(task, *sections):
-    """User message: the machine-check skill, then the stage's own notes."""
+    """User message: the machine-check skill, then the stage's own notes.
+
+    P2.5 收尾（F2）：审查员也要读**本路线能力**。它的评判标准就是这一阶段的机检，而机检里的
+    单段上限是路线事实 —— 看不见卡，45 秒路线的合法单元会被判成「超过 30 秒」，返修于是越改
+    越打脸（§15 F1 那种两边各改一次、永不收敛的振荡就有它一份）。卡挂在**末尾的固定锚点小节**，
+    与机检技能正文分开；已有锚点就原样返回（同一份提示词里只一张卡）。
+    """
     parts = [critic_reference(task)]
     for section in sections:
         text = str(section or "").strip()
         if text:
             parts.append(text)
-    return "\n\n".join(parts)
+    return _attach_route_card("\n\n".join(parts), task)
+
+
+def _attach_route_card(text, task):
+    """挂路线卡。End 层取不到（包表缺席 / 单独跑 Agents 侧）就让原文照发。"""
+    try:
+        # 动态取（同 _feed_skill 的 importlib 先例）：Agents 层静态 import end.* 会新增一条
+        # 被 tests/import_baseline.json 冻结的跨层边。
+        import importlib
+
+        runner = importlib.import_module("end.stage_runner")
+    except Exception:                                       # noqa: BLE001（审查提示词不该被装配层拖住）
+        return text
+    return runner.attach_route_card(text, task)
 
 
 def critic_reference(task):

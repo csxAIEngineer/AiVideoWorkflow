@@ -18,7 +18,7 @@ from end.gates import (
     unverified_claim,
 )
 from end.intake import enrich_brief, load_intake, writer_upload_block
-from end.locks import clip_limit, lock_brief, pack_limit
+from end.locks import clip_limit, lock_brief, pack_limit, route_header_line
 from end.product_names import (
     DRAFT_NAME,
     EMPTY_DRAFT,
@@ -157,6 +157,8 @@ from end.stages.feed_format import (
     _pregate_feed,
     feed_from_result,
     render_feed_text,
+    # 门面再导出（tests/test_stage_split_facade 逐名核对）：feed_format 新增的声明时长越界上报。
+    _report_declared_over_cap,
 )
 from end.stages.previs import (
     _HEADING_SEGMENT,
@@ -446,7 +448,10 @@ def _repair_with_graph(
         saved = _saved_stage(stage, asset, previs, storyboard, feed)
         saved["_noop_repair"] = True
         return saved
-    brief = repair_brief(stage, units)
+    # 单元级修补也带路线事实：`repair_brief` 只列点名的失败格，模型在改「这一段的时长」时
+    # 照样要知道单段上限（F2：返修时看不到路线事实，只能沿上一稿的措辞猜）。卡挂在整份
+    # 简报末尾的结构位，不插进失败项中间。
+    brief = _with_capability_card(repair_brief(stage, units), locks or {}, stage)
     prompts = begin_trace(folder, stage, repair=True, brief="建议修补 %s 项" % len(units))
     result = _write_model(
         write_model,
@@ -1586,6 +1591,7 @@ def mount_header(stage, locks, carried, only):
         "来源：%s" % source,
         "动作档：%s" % combat,
         "模型：%s" % (locks.get("model") or "h3"),
+        route_header_line(locks),
         "素材形态：%s" % (locks.get("material_mode") or "M1"),
     ]
     if prefix:
@@ -1628,8 +1634,20 @@ def stage_instruction(stage, locks=None, known_ids=None):
 # 锚点：卡正文从这一行起，到下一个空行止。快照（tests/fixtures/prompts/）与以后删
 # 残留的 legacy 数字都按这个锚点对齐，所以它是**契约**而不是文案。
 CAPABILITY_ANCHOR = "【本路线能力】"
-# 注入落点：P1 剧本 / P3 分镜 / P4 封装。qc·recon·asset·seam 不在本批（数字对它们不是判据）。
-CARD_STAGES = ("script", "storyboard", "feed")
+# 注入落点：P1 剧本 / P3 分镜 / P4 封装，**外加 P0 赛道分流**（F2 收尾补的第二个入口）。
+# 为什么把 P0 也算进来：赛道分流写的就是 ``_内部_/路线.md``——F3 的实证正出在这份文件上
+# （happywan 项目里它写着「严格沿用已锁定的只读参数（…MiniMax H3模型…）」）。这一阶段
+# 一边被要求复述路线事实、一边拿不到路线事实，泄漏就成了它的默认填法；给了卡，它才有东西可抄。
+# qc·recon·asset·seam 仍不在本批（数字对它们不是判据）。
+CARD_STAGES = ("route", "script", "storyboard", "feed")
+# 卡片裁剪档位：pack_resolver 只认 P0–P5。``_STAGE_CODE`` 那张表服务 mount_header 的
+# 「阶段：」行，P0 赛道分流不在里面（那一路的简报头是自己拼的）——这里单列一格映射到
+# ``"P0"``，不去动那张表：动了会把每一份简报头部的阶段码一起带跑。
+# P1 用的是 pack_resolver 已有的那一档（``CARD_SECTIONS_BY_STAGE["P1"]`` = 时长窗+配额+切分偏好），
+# 要再窄到「只剩段数关系」就得在这里按行裁同一份渲染结果 = 第二套卡片实现，P2.5 不开这个头。
+# 卡的第一条就是「单段时长窗 + 本片 N 秒 → 至少 M 段（尾段 X 秒）」，正是剧本阶段要的判据。
+_STAGE_CODE_FOR_CARD = dict(_STAGE_CODE)
+_STAGE_CODE_FOR_CARD["route"] = "P0"
 
 
 def route_pack(locks=None):
@@ -1668,7 +1686,7 @@ def capability_card(locks=None, stage="feed"):
     body = str(pr.render_capability_card(
         route_pack(locks),
         total_seconds=(locks or {}).get("duration_seconds"),
-        stage=_STAGE_CODE.get(stage, "P4"),
+        stage=_STAGE_CODE_FOR_CARD.get(stage, "P4"),
     ) or "").strip()
     return body
 
@@ -1737,14 +1755,19 @@ def _card_seconds_text(value):
 
 
 def _with_capability_card(text, locks=None, stage="feed"):
-    """把能力卡作为独立小节挂在阶段指令末尾（空行分隔 = 节的结尾）。
+    """把能力卡作为独立小节挂在阶段指令末尾（空行分隔 = 节的结尾）。**幂等**：文里已经有
+    锚点就原样返回——返修简报会把「首稿简报 + 只改点名失败项那一段」拼成同一条消息，
+    两边都要挂卡，不去重就成了两张可能不一致的卡同时发给模型。
 
     注入点是**本轮的核心防回归**：同一节里的「最后一刀不超过 N 秒」与能力卡的单段上限必须
     是同一个数。对不上就抛 ``RouteNumberConflict``——宁可这一稿发不出去，也不许再让模型同时
     读到两个数（P2 的 2.0 档、P3 的 happywan-45 都是这么静默打脸的）。
     """
+    body = str(text or "")
+    if CAPABILITY_ANCHOR in body:
+        return body
     card = route_card_block(locks, stage)
-    out = "\n\n".join(part for part in (str(text or "").rstrip(), card) if part)
+    out = "\n\n".join(part for part in (body.rstrip(), card) if part)
     if card:
         assert_card_matches_instruction(locks, out, card)
     return out
@@ -1825,6 +1848,153 @@ def advisory_qc_enabled():
 
     raw = (os.environ.get("AIVIDEO_ADVISORY_QC") or "").strip().lower()
     return raw in ("1", "true", "yes", "on")
+
+
+# ------------------------------------------------- P2.5 收尾 · 一份提示词只一张卡 + 返修取数
+
+# 本轮简报背后的锁。返修提示词（``Agents.worker.revision_brief`` 那一类）没有 locks 形参——
+# 调用方在 Agents/workers/*，本批改不动它们的签名；而卡里的「单段上限」在
+# ``limits.duration_variants`` 收窄档（seedance 的 2.0 = 15 秒）上还取决于 ``locks.model``，
+# 只有 pack id 渲不出那句收窄补注。所以由 ``_produce_with_worker`` 在起跑 worker 回路前记一次，
+# 与 ``AI/skills/registry._ROUTE_CONTEXT`` 同一套「装配与读取紧挨着发生」的先例。
+_BRIEF_LOCKS = {}
+# 同一轮的阶段名。``_worker_complete`` 的签名不能加形参（tests/worker_model.py 的桥接按四个
+# 位置参数替换它），所以阶段与锁一样走「记一次、紧邻读取」这条路，与 ``_BRIEF_LOCKS`` 同生命周期。
+_BRIEF_STAGE = "feed"
+
+
+def set_brief_locks(locks, stage=""):
+    """记住这一轮生产用的锁与阶段。传 None / 非字典 = 清空，不残留上一项目的路线。"""
+    global _BRIEF_LOCKS, _BRIEF_STAGE
+    _BRIEF_LOCKS = dict(locks) if isinstance(locks, dict) else {}
+    _BRIEF_STAGE = str(stage or "feed")
+    return _BRIEF_LOCKS
+
+
+def active_brief_stage():
+    """本轮的阶段名（``CARD_STAGES`` 之外的阶段自己会落空，不挂卡）。"""
+    return _BRIEF_STAGE
+
+
+def active_brief_locks():
+    """本轮生产记下的那份锁；没记过 → ``{}``（调用方据此**不挂卡**）。
+
+    为什么不兜到 ``AI.skills.registry.route_context()``：``tests/test_process_split.py`` 与
+    ``tests/import_baseline.json`` 把 ``end → AI`` 这条边冻住了（装配权在 AI 侧，End 不许回读），
+    而那份上下文也只有 pack_id/stage/total_seconds——少了 ``locks.model`` 就渲不出
+    ``duration_variants`` 的收窄补注，拿并集上界冒充本锁生效的数正是 P2.5 一直在防的打脸。
+    宁缺毋伪：没记到锁就一节都不写（``route_card_block`` 的同一口径）。
+    """
+    return dict(_BRIEF_LOCKS)
+
+
+def capability_card_sections(text):
+    """提示词里每一节能力卡（锚点行 + 紧随其后的连续 ``- `` 行）→ ``[(起, 止, 原文), ...]``。
+
+    节的形状是既有契约：``render_capability_card`` 只出 bullet 行，``variant_narrowing_note``
+    也是 ``- 注意：`` 起头（``tests/test_ws4_card.py`` 断言的「卡正文每行都以 ``- `` 起」就是它）。
+    为什么按 ``- `` 收而不是「吃到下一个空行」：两份文本拼进同一条提示词时卡后面未必留了空行
+    （模型回显过锚点更是这样），按空行收会把后面人写的段落一起当成卡删掉；按 ``- `` 收既删得
+    干净，也不会伤到邻居。
+    """
+    body = str(text or "")
+    found = []
+    at = body.find(CAPABILITY_ANCHOR)
+    while at >= 0:
+        lines = body[at:].split("\n")
+        used = 1
+        for line in lines[1:]:
+            if not line.startswith("- "):
+                break
+            used += 1
+        end = at + len("\n".join(lines[:used]))
+        nxt = body.find(CAPABILITY_ANCHOR, at + len(CAPABILITY_ANCHOR))
+        if 0 <= nxt < end:
+            # 两张卡中间没空行（回显的那种形状）：前节到下一张的锚点为止，否则小节数比锚点数
+            # 少一个，去重与断言都会看漏第二张。
+            end = nxt
+        found.append((at, end, body[at:end]))
+        at = body.find(CAPABILITY_ANCHOR, end)
+    return found
+
+
+def collapse_capability_cards(text):
+    """同一条消息里能力卡只留第一处；重复的整节删掉，**数字不一致**才抛。
+
+    为什么还需要这一层（``_with_capability_card`` 已经幂等了）：幂等只管**一次调用**看到的
+    那段文字，而返修轮里一条真实消息是拼出来的——``Agents/workers/generator.py`` 把
+    「首稿简报（带卡）+ 返修段（带卡）」放进同一个 user content。两个注入方各自只挂了一次，
+    合起来就是两次。
+
+    为什么按「生效单段上限」判同而不是逐字节比：同一份锁在不同裁剪档下渲出来的卡内容本来
+    就不同（P0–P3 是精简三段、P4/P5 是全量），逐字节比会把合法的阶段差当成事故；模型自己
+    回显过锚点时更是如此。这条消息里只能有一个数 —— 上限一致就删重复，不一致才宁可这一稿
+    发不出去（与 ``assert_card_matches_instruction`` 同一个口径），不替模型挑「留哪一张」。
+    """
+    body = str(text or "")
+    sections = capability_card_sections(body)
+    if len(sections) < 2:
+        return body
+    first = sections[0][2]
+    cap = card_unit_max(first)
+    for _start, _end, section in sections[1:]:
+        other = card_unit_max(section)
+        if other is not None and cap is not None and other != cap:
+            raise RouteNumberConflict(
+                "同一份提示词里两张能力卡的单段上限不一致（%s 与 %s）——路线数字必须只有一个真相"
+                % (_card_seconds_text(cap), _card_seconds_text(other))
+            )
+    parts = []
+    cursor = 0
+    for start, end, _section in sections[1:]:
+        parts.append(body[cursor:start])
+        cursor = end
+    parts.append(body[cursor:])
+    # 删掉整节后留下的是「空行 + 空行」，压回一个空行分隔（节与节本来就是空行分隔的）。
+    return re.sub(r"\n{3,}", "\n\n", "".join(parts))
+
+
+def attach_route_card(text, stage="", locks=None):
+    """给一份不带锁的提示词挂上本轮那张卡（幂等，见 ``_with_capability_card``）。
+
+    返修简报与 worker 出口都走这里：卡放**结构位置**（末尾的固定锚点小节），不插在失败项
+    与报告中间，「只改点名失败项」那段与卡各说各的，互不覆盖。
+    锁一个都没记到 → 原样返回（不挂卡 = 不拿默认包冒充本项目的路线；装配侧一定会记）。
+    """
+    resolved = active_brief_locks() if locks is None else locks
+    if locks is None and not resolved:
+        return text
+    return _with_capability_card(text, resolved, str(stage or active_brief_stage() or "feed"))
+
+
+def route_card_messages(messages, stage="", locks=None):
+    """worker 出口的提示词归一：每条消息里卡最多一张；末尾那条 user 简报没卡就补一张。
+
+    为什么落在这个出口（``_worker_complete``）而不是逐个 worker 文件：所有阶段循环
+    （script / storyboard / feed / seam / critic）都从这里过，去重与补写只需要一处实现。
+    只动 ``role == "user"`` 的那条：system 装的是角色定义与本节点原文，把卡塞进那里等于
+    给「技能原文」旁边再放一份事实表，读的人（和下一个人改文案的人）都找不到它在哪。
+    """
+    items = list(messages or [])
+    stage = str(stage or active_brief_stage() or "feed")
+    resolved = active_brief_locks() if locks is None else locks
+    backfill = bool(resolved) or locks is not None
+    out = []
+    for item in items:
+        if not isinstance(item, dict) or not isinstance(item.get("content"), str):
+            out.append(item)
+            continue
+        out.append(dict(item, content=collapse_capability_cards(item.get("content"))))
+    if stage in CARD_STAGES and backfill:
+        for index in range(len(out) - 1, -1, -1):
+            item = out[index]
+            if not isinstance(item, dict) or item.get("role") != "user":
+                continue
+            content = item.get("content")
+            if isinstance(content, str) and CAPABILITY_ANCHOR not in content:
+                out[index] = dict(item, content=_with_capability_card(content, resolved, stage))
+            break
+    return out
 
 
 def stage_brief(stage, locks, carried):
@@ -2137,8 +2307,13 @@ def _script_brief(project, folder, locks, only, pipeline, step_id, previous):
         draft = _read(Path(folder) / "_内部_" / "剧本.md").strip()
         if draft:
             lines.extend(["", "要改的底稿", draft])
-    return "\n".join(line for line in lines if line is not None).strip()
-
+    # F2 落点之一：P1 剧本简报以前只挂 `lock_brief`，从不经过 `stage_instruction`，
+    # 于是「本路线能力」在 P1 出现 0 次（trace 实测）。这里补上，卡挂在末尾的固定锚点小节。
+    # 注意本函数**同时**服务返修（step_id 5 的 repair 分支）：`_with_capability_card` 已含
+    # 锚点就原样返回，所以同一份简报里卡只出现一次，且不会被上面的失败项挤到中间。
+    return _with_capability_card(
+        "\n".join(line for line in lines if line is not None).strip(), locks or {}, "script"
+    )
 
 
 def _with_asset_skeleton(brief, script, locks=None):
@@ -2275,6 +2450,10 @@ def _worker_complete(project, folder, write_model, prompts):
     def complete(role, messages, return_meta=False):
         from end.ai_client import complete_node
 
+        # 出口归一：一条消息里【本路线能力】最多一张（重复的删、不一致的抛），末尾那条
+        # user 简报没卡就补一张 —— 返修轮的 director / critic 消息里没有首稿简报，路线事实
+        # 只能从这一处补回去（F2）。traced 之前做，trace 里看到的就是模型真正读到的那一份。
+        messages = route_card_messages(messages)
         traced = prompts if role != "critic" and prompts else ""
         kwargs = {
             "model": project.get("model"),
@@ -2325,6 +2504,10 @@ def _produce_with_worker(stage, project, folder, locks, write_model, opening, pr
     from Agents.workers.storyboard import run_storyboard_loop
     from end.seam_ledger import check_seam_ledger
 
+    # 返修简报（Agents.worker.revision_brief）与 worker 出口拿不到 locks 形参：
+    # 在这里记一次本轮的锁与阶段，供 attach_route_card / route_card_messages 取回同一张卡
+    # （调用方都在本批不许改的文件里，_worker_complete 的签名又被测试桥接钉死）。
+    set_brief_locks(locks, stage)
     complete = _worker_complete(project, folder, write_model, prompts)
     spec = _load_spec(folder)
     if stage == "script":
@@ -2561,7 +2744,12 @@ def _script_suite_brief(project, folder, locks, only, pipeline):
     block = writer_upload_block(load_intake(folder))
     if block:
         lines.extend(["", block])
-    return "\n".join(line for line in lines if line is not None).strip()
+    # F2 的 P1 落点（现网走的是这一份，`_script_brief` 是同形的逐步版）：返修轮本函数也服务
+    # （上面的 repair 分支），卡一律挂在**末尾的固定锚点小节**，在「只改点名的条目」与失败项
+    # 清单之后 —— 两段各说各的，谁也不覆盖谁。
+    return _with_capability_card(
+        "\n".join(line for line in lines if line is not None).strip(), locks or {}, "script"
+    )
 
 
 def _save_script_partials(chain, partials):
@@ -2621,7 +2809,11 @@ def _produce(project, folder, stage, locks, only, write_model, load_pack):
             repair_choices,
         )
     if repair:
-        brief = "\n\n".join(
+        # F2 的返修落点：`repair` 就是 extensibility.compose_repair_brief 拼出来的失败项清单
+        # （end/stage_gates.py:353 / end/packing_gate.py），这条路径不经过 stage_instruction，
+        # 以前一份路线事实都不带。卡挂在**整份简报末尾**（固定锚点小节），排在「只改机检点名的
+        # 失败项」之后 —— 失败项说改哪一格，卡说这一路线能装多少秒，互不覆盖。
+        brief = _with_capability_card("\n\n".join(
             part
             for part in (
                 header,
@@ -2638,7 +2830,7 @@ def _produce(project, folder, stage, locks, only, write_model, load_pack):
                 "再确认：只改机检点名的失败项。锁定参考整段保留，不要为它另写一批。",
             )
             if part
-        )
+        ), locks, stage)
     else:
         brief = "\n\n".join(
             part
@@ -2824,20 +3016,25 @@ def _write_route(project, folder, locks, only, write_model):
 
     del only
 
-    brief = "\n".join(
+    # F2 收尾补的入口：这一路产出的就是 ``_内部_/路线.md``，而 F3 的实证恰好写在这份文件里
+    # （happywan 项目复述出「…MiniMax H3模型…」）。以前它既看不到卡、又被要求写路线说明，
+    # 只能把锁说明里残留的旧厂商名当事实抄。现在卡（裁剪档 = pack_resolver 已有的 P0 档）
+    # 与出镜锁的包投影同时在场，P0 才有可抄的真相。
+    brief = _with_capability_card("\n".join(
         (
             "阶段：P0",
             "赛道：%s" % ((locks or {}).get("track") or "1"),
             "来源：%s" % ((locks or {}).get("source") or "1"),
             "动作档：%s" % ((locks or {}).get("combat") or "none"),
             "模型：%s" % ((locks or {}).get("model") or "h3"),
+            route_header_line(locks),
             "素材形态：%s" % ((locks or {}).get("material_mode") or "M1"),
             "",
             "任务：赛道分流",
             lock_brief(locks),
             "写路线说明，放在 text。不要改已经选定的锁。",
         )
-    )
+    ), locks, "route")
     debug = bool((project.get("progress") or {}).get("debug_llm"))
     debug_dir = Path(folder) / "debug" if debug or (project.get("progress") or {}).get("debug_stop") else None
     prompts = begin_trace(folder, "route", False, brief, label="赛道分流")
@@ -2873,6 +3070,7 @@ def _write_side(project, folder, locks, write_model, task_line, filename, label,
             "来源：%s" % ((locks or {}).get("source") or "1"),
             "动作档：%s" % ((locks or {}).get("combat") or "none"),
             "模型：%s" % ((locks or {}).get("model") or "h3"),
+            route_header_line(locks),
             "素材形态：%s" % ((locks or {}).get("material_mode") or "M1"),
             "",
             task_line,

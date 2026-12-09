@@ -45,6 +45,7 @@ from Agents.workers.asset_skeleton import (
     format_asset_skeleton,
     restore_asset_locks,
 )
+from locks import route_lock_line
 
 STAGE = "P2"
 TASK = "asset"
@@ -476,11 +477,12 @@ def format_locks(locks):
             continue
         seen.add(label)
         lines.append("%s：%s" % (label, value))
-    model = str(locks.get("model") or "").strip()
-    if model == "h3":
-        lines.append("出镜：MiniMax H3")
-    elif model:
-        lines.append("模型：%s" % model)
+    # 出镜说明与根 ``locks.lock_brief`` 同一口径：**复用** ``locks.route_lock_line``（包 label +
+    # 单段上限 + 本片段数全从包投影），本文件不再自己拼一份。认不出包 = 「出镜路线：未选定」，
+    # 绝不回落成任何厂商名——这条线每一轮简报都带，模型会当路线事实复述（标签泄漏的最后一处）。
+    # 内部路由键「模型：%s」也不写在这儿：它的读者是 ``parse_route``，喂的是 ``mount_header``
+    # 那份头部；本简报给资产写手看，多写一遍只多一处可复述的旧标签。
+    lines.append(route_lock_line(locks))
     lines.append("角色、场景、道具、九宫格整板写 16:9。")
     if str(locks.get("material_mode") or "M1") != "M2":
         lines.append("没有看见图。不要写已核验，也不要写与资产图册一致。")

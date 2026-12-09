@@ -1,8 +1,9 @@
 """SK-09: parse_route 缺模型行时兜底产品默认 h3，不再误走 Seedance 2.5。
 
 locks 默认模型 h3（视频走万相 3.0），stage_runner.mount_header 恒带模型行；
-但 lock_brief 对 h3/空模型只写「出镜：MiniMax H3」（非「模型：」键），
-任何缺「模型：」行的简报都应落到 h3 小包，而不是 10 倍大的 Seedance 全包。
+``lock_brief`` 那一格自 p25-close 起写**路线包投影**（「出镜路线：<包 label>（单段最长…）」，
+认不出包写「出镜路线：未选定」）：它是给人和模型看的文案，不是路由键。
+所以简报里只有出镜说明、没有「模型：」行时，仍要落到 h3 小包，而不是 10 倍大的 Seedance 全包。
 """
 
 import unittest
@@ -19,8 +20,27 @@ class ParseRouteFallbackTest(unittest.TestCase):
     def test_missing_model_line_falls_back_to_h3(self):
         self.assertEqual(parse_route("")["model"], "h3")
         self.assertEqual(parse_route("赛道：1\n来源：1\n动作档：none")["model"], "h3")
-        # lock_brief 的 h3 行是「出镜：MiniMax H3」，不是「模型：」键。
-        self.assertEqual(parse_route("出镜：MiniMax H3")["model"], "h3")
+        # 出镜说明是包投影，不写「模型：」键；带这一行也不许把路由带偏。
+        self.assertEqual(parse_route("出镜路线：Wan 3.0 30秒（单段最长 30 秒）")["model"], "h3")
+        self.assertEqual(parse_route("出镜路线：未选定")["model"], "h3")
+        # 连 label 自带厂商名的那条包（minih3-15 = 「MiniMax H3 15秒」）也只当文案、不当路由输入。
+        self.assertEqual(parse_route("出镜路线：MiniMax H3 15秒（单段最长 15 秒）")["model"], "h3")
+        self.assertEqual(parse_route("出镜路线：MiniMax H3 15秒（单段最长 15 秒）")["pack"], "wan3-30")
+
+    def test_real_lock_brief_is_not_a_routing_input(self):
+        """根 ``locks.lock_brief`` 的真简报：h3 / 空锁值不带「模型：」行 → 落 h3；带就必须认得。"""
+        from locks import lock_brief
+
+        for model, want in (("h3", "h3"), ("", "h3"), ("2.5", "2.5"), ("2.0", "2.0")):
+            with self.subTest(model=model):
+                brief = lock_brief({"model": model, "track": "1", "source": "1",
+                                    "duration_seconds": 45})
+                self.assertIn("出镜路线：", brief)
+                self.assertEqual(parse_route(brief)["model"], want)
+        # 给人看的出镜说明换了写法，路由侧只认「模型：」键这一处不变。
+        seedance = lock_brief({"model": "2.0", "track": "1", "source": "1", "duration_seconds": 45})
+        self.assertIn("模型：2.0", seedance)
+        self.assertNotIn("模型：h3", lock_brief({"model": "h3", "track": "1", "source": "1"}))
 
     def test_explicit_model_line_still_wins(self):
         self.assertEqual(parse_route("模型：Seedance 2.5")["model"], "2.5")

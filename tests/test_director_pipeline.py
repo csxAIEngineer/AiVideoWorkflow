@@ -198,9 +198,24 @@ class LockMachineTest(unittest.TestCase):
         self.assertEqual(question["id"], "aspect")
         self.assertNotIn("Seedance 2.5", question["options"])
         brief = lock_brief(locks)
-        self.assertIn("出镜：MiniMax H3", brief)
+        # 出镜说明是**路线包投影**（p25-close F3）：锁值 h3 补的是默认包 wan3-30，
+        # 说明就写包 label，绝不再回落成 legacy 厂商名（旧那一格与所选路线无关，每一
+        # 阶段简报都带，模型会当路线事实复述）。时长还没选 → 只报单段上限、不报段数。
+        self.assertIn("出镜路线：", brief)
+        self.assertIn("出镜路线：Wan 3.0 30秒（单段最长 30 秒）", brief)
+        for leak in ("出镜：", "MiniMax", "minimax", "海螺", "H3"):
+            self.assertNotIn(leak, brief, "出镜说明里还留着旧标签/厂商名 %r" % leak)
+        # 「模型：」是内部路由键，读者是 parse_route：h3 / 空锁值不往正文写，mount_header 那份恒带。
         self.assertNotIn("模型：h3", brief)
         self.assertIn("模型：h3", mount_header("script", locks, "", ""))
+        # 换包必须换说明：同一条 h3 锁值 + route.pack=happywan-45，旧实现照喊 MiniMax H3。
+        happy = dict(locks)
+        happy["route"] = {"pack": "happywan-45"}
+        happy["duration_seconds"] = 45
+        happy_brief = lock_brief(happy)
+        self.assertIn("出镜路线：HappyWan 45秒（单段最长 45 秒；本片 45 秒 → 1 段）", happy_brief)
+        for leak in ("出镜：", "MiniMax", "minimax", "海螺", "H3"):
+            self.assertNotIn(leak, happy_brief, "happywan 项目的简报还在喊 %r" % leak)
         kept = prepare_locks(_base_locks(model="2.0"), "12秒")
         self.assertEqual(kept["model"], "2.0")
         self.assertIn("模型：2.0", lock_brief(kept))

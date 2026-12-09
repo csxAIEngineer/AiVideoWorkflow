@@ -873,7 +873,9 @@ class ModelPredicateRatchetTest(unittest.TestCase):
         must_miss = (
             'print("FAIL self-test: 合规 H3 Ref2VA 样例不应报错", iss)',
             'raise RuntimeError("封装稿必须按万相 3.0 官方公式写（总体描述、参考素材引用、分镜、台词）")',
-            'lines.append("出镜：MiniMax H3")',
+            'lines.append("出镜路线：MiniMax H3 15秒（单段最长 15 秒）")',
+            'lines.append("出镜路线：未选定")',
+            'lines.append("静帧后端仍是 MiniMax-H3-Image")',
             'ap.add_argument("--path", help="待校验的 H3 稿件")',
         )
         for line in must_hit:

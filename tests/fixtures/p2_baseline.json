@@ -1434,8 +1434,8 @@
         "15"
       ],
       "last_cut_seconds": [],
-      "length": 297,
-      "sha": "3fbd66fd69b0e7e1",
+      "length": 1488,
+      "sha": "1c18f630d27c0093",
       "shot_max_seconds": [
         "15"
       ]
@@ -1445,8 +1445,8 @@
         "30"
       ],
       "last_cut_seconds": [],
-      "length": 237,
-      "sha": "7c1a36d967fcc1eb",
+      "length": 1428,
+      "sha": "ee0244239934acde",
       "shot_max_seconds": [
         "30"
       ]
@@ -1456,8 +1456,8 @@
         "30"
       ],
       "last_cut_seconds": [],
-      "length": 1625,
-      "sha": "c6a6b0e7e7a7d9cc",
+      "length": 2816,
+      "sha": "d8e328fbdf27a941",
       "shot_max_seconds": [
         "30"
       ]
@@ -1467,8 +1467,8 @@
         "30"
       ],
       "last_cut_seconds": [],
-      "length": 1625,
-      "sha": "c6a6b0e7e7a7d9cc",
+      "length": 2816,
+      "sha": "d8e328fbdf27a941",
       "shot_max_seconds": [
         "30"
       ]
@@ -1478,8 +1478,8 @@
         "30"
       ],
       "last_cut_seconds": [],
-      "length": 237,
-      "sha": "7c1a36d967fcc1eb",
+      "length": 1428,
+      "sha": "ee0244239934acde",
       "shot_max_seconds": [
         "30"
       ]
@@ -1534,9 +1534,9 @@
     }
   },
   "ratchet_census": {
-    "open": 17,
-    "p1_max_open": 19,
-    "p1_max_total": 48,
+    "open": 16,
+    "p1_max_open": 18,
+    "p1_max_total": 47,
     "per_file": {
       "AI/minimax_api/image.py": 1,
       "AI/qwen_api/video_catalog.py": 5,
@@ -1547,28 +1547,25 @@
       "AI/skills/manju-laoli-skill/short-drama-director/scripts/test_validator_stability.py": 1,
       "AI/skills/manju-laoli-skill/short-drama-director/scripts/validate_prompt.py": 8,
       "AI/skills/registry.py": 3,
-      "Agents/workers/asset.py": 1,
       "Agents/workers/feed/plan.py": 2,
       "end/build_workflows.py": 1,
       "end/gates.py": 2,
       "end/minimax_video.py": 2,
       "end/remote.py": 1,
       "end/render/prompts.py": 2,
-      "end/server.py": 2,
-      "end/stage_runner.py": 6
+      "end/server.py": 1,
+      "end/stage_runner.py": 7
     },
     "per_file_open": {
       "AI/skills/manju-laoli-skill/sd-feed-engine/scripts/gate_check.py": 2,
       "AI/skills/manju-laoli-skill/short-drama-director/scripts/validate_prompt.py": 2,
-      "Agents/workers/asset.py": 1,
       "Agents/workers/feed/plan.py": 2,
       "end/gates.py": 2,
       "end/render/prompts.py": 1,
-      "end/server.py": 1,
-      "end/stage_runner.py": 6
+      "end/stage_runner.py": 7
     },
-    "scanned_files": 136,
-    "total": 46
+    "scanned_files": 137,
+    "total": 45
   },
   "reference_caps": {
     "MAX_SHOT_REFERENCES": 8,
@@ -1676,11 +1673,13 @@
       "stale_number_items",
       "stale_number_lines",
       "to_display_refs",
-      "to_suite_refs"
+      "to_suite_refs",
+      "vendor_doc_lines"
     ],
     "resolver_touching_files": [
       "end/gates.py",
       "end/prompt_gate.py",
+      "end/server.py",
       "end/stage_runner.py"
     ],
     "scanned_dirs": [

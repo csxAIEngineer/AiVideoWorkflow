@@ -19,7 +19,9 @@ _PACK_SHELL_CACHE = {}
 _PACK_UNIT_CACHE = {}
 _ROUTE_CACHE = {}
 
-_HEADER_KEYS = ("阶段", "赛道", "来源", "动作档", "模型", "素材形态", "只加载", "预演")
+_HEADER_KEYS = ("阶段", "赛道", "来源", "动作档", "模型", "素材形态", "只加载", "预演",
+    "路线",      # P3：机器可读的路线包 id（装配与判据同源）
+    )
 
 
 def _skill_body(path):
@@ -232,13 +234,25 @@ def parse_route(context, stage="P4"):
     lock_model = model or "h3"
     # 模型行直接写 pack id（happywan-45 / minih3-15 这类没进 alias_of 的新路线）时先认它：
     # _model_code 会把这种值折成 ""→h3→wan3-30，于是装配与槽位都拿到默认包的数字。
+    # 首选：头部显式带的机器可读路线轴（`路线：happywan-45`）。这是装配与判据同源的**唯一**保证。
+    # 为什么不能只靠下面那条从「模型：」反推的路：happywan-45 / minih3-15 没有 alias_of，
+    # 它们的锁是 model="h3"（legacy 兜底）+ route.pack="happywan-45"，反推只会得到 wan3-30，
+    # 于是 skill 正文把机检 C1 渲染成「≤30s」而能力卡写 45 —— 一条提示词两套路线事实。
+    declared = str(header.get("路线") or "").strip().lower()
     direct_pack = ""
-    try:
-        from locks import route_pack_id as _route_pack_id
+    if declared:
+        # 只兜「表读不到」。名字写错/类型错必须炸出来：上一版这里用裸 Exception 把
+        # NameError 吞了，于是这根轴加了却根本不生效，探针显示「轴在头部里、装配仍是
+        # wan3-30」——静默兜底会把修复变成假修复。
+        index = _pack_module().pack_index()          # 读不到表会自己抛，这里不兜
+        direct_pack = declared if declared in index else ""
+    if not direct_pack:
+        try:
+            from locks import route_pack_id as _route_pack_id
 
-        direct_pack = str(_route_pack_id(str(header.get("模型") or "").strip()) or "")
-    except Exception:                                       # noqa: BLE001（认不出就走 legacy 翻译层）
-        direct_pack = ""
+            direct_pack = str(_route_pack_id(str(header.get("模型") or "").strip()) or "")
+        except Exception:                                   # noqa: BLE001（认不出就走 legacy 翻译层）
+            direct_pack = ""
     route = {
         "stage": (header.get("阶段") or stage or "P4").upper(),
         "track": header.get("赛道") or _search(r"赛道\s*[:：]\s*([1-4])", context) or "1",

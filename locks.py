@@ -49,6 +49,10 @@ _SEGMENT_BY_LOCK = {}
 # 指令行写 30，与刚修掉的「2.0 档提示词说 30 而 DP 按 15 分组」是同一个 bug 的新实例）。
 _SEGMENT_BY_PACK = {}
 _ROUTE_PACKS = {}            # {pack_id: RuntimePack}（继承已合并）
+# {pack_id: label 字典}（``label.short`` / ``label.zh`` / ``label.desc``）。出镜锁说明读它：
+# **只取本包自己声明的那一格**，不沿 inherits 链合并——base 的 label 是「通用底座（不可选）」，
+# 继承过来会把一条不能选的路线念成当前路线的名字。没声明 → 调用方落包 id，仍不是厂商名。
+_ROUTE_LABELS = {}
 _ROUTE_DEFAULT_PACK = ""     # 空锁值命中的包 = 现行默认路线
 _ROUTE_TABLE_OK = False      # 包表可读？
 _PACK_TABLE_WARNED = False
@@ -152,13 +156,19 @@ def _load_route_table():
         seconds, _narrowed = _pack_unit_seconds(packs[pack_id], facts.get(pack_id))
         if seconds is not None:
             by_pack[pack_id] = (seconds, pack_id, False)
+    # 声明原样（未合并继承）的那一份才有 label；resolve_pack 的 RuntimePack 不带这个字段。
+    labels = {}
+    for pack_id, pack in index.items():
+        label = pack.get("label") if isinstance(pack, dict) else None
+        labels[pack_id] = dict(label) if isinstance(label, dict) else {}
     return {"segments": segments, "default": default, "packs": packs,
-            "aliases": dict(aliases), "by_pack": by_pack}
+            "aliases": dict(aliases), "by_pack": by_pack, "labels": labels}
 
 
 def _apply_route_table():
     """把模块级判据换成包生成的值；读不到包表就原样保留今天的常数（已告警）。"""
     global _SEGMENT_BY_LOCK, _SEGMENT_BY_PACK, _ROUTE_PACKS, _ROUTE_DEFAULT_PACK
+    global _ROUTE_LABELS
     global _ROUTE_TABLE_OK
     global SEGMENT_LIMITS, DEFAULT_CLIP_LIMIT, DEFAULT_PACK_LIMIT
     global REF_IMAGE_LIMIT, REFERENCE_VIDEO_TOTAL_LIMIT
@@ -168,6 +178,7 @@ def _apply_route_table():
     _SEGMENT_BY_LOCK = dict(table["segments"])
     _SEGMENT_BY_PACK = dict(table["by_pack"])
     _ROUTE_PACKS = dict(table["packs"])
+    _ROUTE_LABELS = dict(table.get("labels") or {})
     _ROUTE_TABLE_OK = True
     # 键集必须仍是 alias_of 登记过的那几个旧锁值（"" 除外，见 _load_route_table 的注释）。
     SEGMENT_LIMITS = {value: entry[0] for value, entry in _SEGMENT_BY_LOCK.items()}
@@ -249,6 +260,104 @@ def route_facts(pack_id=None, total_seconds=None):
         return dict(resolver.derive_pack_facts(pid, total_seconds))
     except Exception:                                                   # noqa: BLE001
         return {}
+
+
+def route_label(pack_id=None):
+    """包的人读名：``label.short`` → ``label.zh`` → 包 id 本身。认不出包 → ``""``。
+
+    **不**沿 ``inherits`` 链合并（见 ``_ROUTE_LABELS`` 的注释）：base 那一格写的是
+    「通用底座（不可选）」，继承过来就把一条不可选的底座念成了当前路线的名字。
+    也**不**回落默认包：``pack_id`` 空 = 还没选路线，替用户猜一条正是 §14 要消灭的行为。
+    """
+    pid = str(pack_id or "").strip().lower()
+    if not pid or pid not in _ROUTE_LABELS:
+        return ""
+    label = _ROUTE_LABELS.get(pid) or {}
+    for key in ("short", "zh"):
+        text = str(label.get(key) or "").strip()
+        if text:
+            return text
+    return pid
+
+
+def _seconds_text(value):
+    """秒数写进中文的形状：整数去掉 ``.0``（``2.0`` 档收窄后是 15，不是 15.0）。"""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return str(value or "")
+    return str(int(number)) if number.is_integer() else ("%g" % number)
+
+
+def route_lock_line(locks=None):
+    """**给人看的**出镜锁说明（F3 的落点）：包 label + 单段上限 + 本片要几段。
+
+    取代旧的 legacy 标签翻译（``model in ("", "h3") → "出镜：MiniMax H3"``）。为什么宁可写
+    「未选定」也不许回落成任何厂商名：这条线是**每一阶段简报都带**的，模型会把它当路线事实
+    复述——实测 happywan-45 项目的 ``_内部_/路线.md`` 写着「严格沿用已锁定的只读参数
+    （…MiniMax H3模型…45秒时长、单段…）」。锁已经翻成包了，说明还在喊旧厂商名 = 标签泄漏。
+
+    数据源全部是包投影（没有一处写死的数字）：
+      * 身份 ``route_pack_id(locks=locks)``（``locks.route.pack`` 优先于旧锁值）；
+      * 名字 ``route_label(pack_id)``（``config/route_packs.json`` 的 ``label.short``）；
+      * 单段上限 ``_unit_entry(locks)`` —— 与 ``clip_limit`` / ``seam_needed`` 同一个入口，
+        所以 ``limits.duration_variants`` 收窄档（``2.0`` = 15 秒）不会被包的并集上界（30）冒充；
+      * 段数 = ``ceil(总时长 / 单段上限)``，与 ``derive_pack_facts.min_units`` 同值
+        （非收窄档 ``unit_max`` 就是这个上限），又与 ``seam_needed`` 的本地除法同源。
+
+    内部路由用的键不在这儿：那是 ``stage_runner.mount_header`` 的「模型：%s」一行，
+    读者是 ``AI/skills/registry.parse_route``；本函数这一行读者是模型与人。
+    """
+    locks = locks if isinstance(locks, dict) else {}
+    pack_id = str(route_pack_id(locks=locks) or "").strip()
+    name = route_label(pack_id)
+    if not pack_id or not name:
+        return "出镜路线：未选定"
+    entry = _unit_entry(locks=locks)
+    cap = entry[0] if entry else 0
+    if not cap:
+        return "出镜路线：%s" % name
+    try:
+        total = float(locks.get("duration_seconds") or 0)
+    except (TypeError, ValueError):
+        total = 0.0
+    if total <= 0:
+        return "出镜路线：%s（单段最长 %s 秒）" % (name, _seconds_text(cap))
+    units = int(-(-total // float(cap)))
+    return "出镜路线：%s（单段最长 %s 秒；本片 %s 秒 → %s 段）" % (
+        name, _seconds_text(cap), _seconds_text(total), units)
+
+
+def route_header_line(locks=None):
+    """简报头部的**机器可读**路线轴：`路线：<pack_id>`；认不出包 → 空串（不写这一行）。
+
+    为什么必须有这一行（实测过的暗渠）：`AI/skills/registry.parse_route()` 过去只能从
+    「模型：」那行**反推**包，而 `happywan-45` 没有 `alias_of`，它的锁是
+    `model="h3"`（legacy 兜底）+ `route.pack="happywan-45"` —— 于是反推得到 `wan3-30`。
+    结果是同一条提示词里两套路线事实：判据/四道门/能力卡按 45，而 skill 正文槽位按 30，
+    连机检口径 C1 自己都被渲染成「段时长 ≤ 30s」。装配与判据必须取同一个身份，
+    所以身份要**显式传**，不能从一个人读的标签反推。
+
+    这一行给人看的是 `lock_brief` 的「出镜路线：HappyWan 45秒…」，给机器读的是这里。
+    """
+    pack_id = str(route_pack_id(locks=locks) or "").strip()
+    return "路线：%s" % pack_id if pack_id else ""
+
+
+def seam_lock_line(locks=None):
+    """段缝那一格的措辞：已经选了就报所选，没选就说**这一路线要不要**（别一律写「单段」）。
+
+    旧措辞无条件写「段缝：单段」，于是 90 秒的 wan3-30 项目同一份锁说明里，出镜锁说
+    「本片 90 秒 → 3 段」、段缝却说「单段」——模型读到的是一句自相矛盾的锁。判据不新造：
+    走 ``seam_needed``（它已经按 ``derive_pack_facts.seam_gate`` 派生，收窄档另有本地除法）。
+    """
+    locks = locks if isinstance(locks, dict) else {}
+    chosen = "、".join(str(item) for item in (locks.get("seams") or []) if str(item or "").strip())
+    if chosen:
+        return "段缝：%s" % chosen
+    if locks.get("duration_seconds") and seam_needed(locks):
+        return "段缝：本片要分段，段缝还没选（段数见「出镜路线」那一行）"
+    return "段缝：单段"
 
 
 def route_shell(pack_id=None):
@@ -1158,23 +1267,31 @@ def lock_brief(locks):
     """Text the writer may read. Director names stay out of this brief."""
     locks = locks or {}
     model = str(locks.get("model") or "")
-    if model in ("", "h3"):
-        model_line = "出镜：MiniMax H3"
-    else:
-        model_line = "模型：%s" % model
+    # 两类键分开（F3）：
+    #   * ``模型：%s`` = **内部路由键**。读者是 ``AI/skills/registry.parse_route``（它按这一行
+    #     选装配的原文集与壳），不是人。空锁值与 ``h3`` 都不写它——``mount_header`` 那一份
+    #     头部恒带「模型：」，简报正文里再写一遍是给解析器多一个可匹配的串，没有读者。
+    #   * ``route_lock_line(locks)`` = **给人和模型看的出镜说明**，一律从路线包投影
+    #     （label + 单段上限 + 本片段数），绝不再翻译回厂商名。
     lines = [
         "以下锁已由用户选定，只读。不要改写，也不要写进正文里的人名、工作室名、影片名。",
         "赛道：%s" % (locks.get("track") or ""),
         "来源：%s" % (locks.get("source") or ""),
-        model_line,
+        route_lock_line(locks),
+    ]
+    if model not in ("", "h3"):
+        # 内部路由键：老项目/新包 id 都把值写在这里，parse_route 的兜底正则才认得「模型：2.0」
+        # 这种没进 alias_of 的锁值。它**不是**出镜说明——出镜说明是上面那一行 route_lock_line。
+        lines.append("模型：%s" % model)
+    lines.extend([
         "成片画幅：%s" % (locks.get("aspect") or ""),
         "成片时长秒：%s" % (locks.get("duration_seconds") or ""),
-        "段缝：%s" % ("、".join(locks.get("seams") or []) or "单段"),
+        seam_lock_line(locks),
         "画风正文：%s" % (locks.get("style_look") or ""),
         "动作强度：%s" % (locks.get("combat") or ""),
         "素材形态：%s" % (locks.get("material_mode") or "M1"),
         "角色、场景、道具、九宫格、故事板整板写 16:9。",
-    ]
+    ])
     if locks.get("narration_kind"):
         lines.append("解说子类型：%s" % locks["narration_kind"])
     if locks.get("reference_mode"):
