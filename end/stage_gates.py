@@ -471,7 +471,13 @@ def check_stage(folder, stage, locks, title=""):
         spec_now = _load_spec(folder)
         extras = feed_duration_failures(text, stage_runner._read(internal / "分镜.md"), spec_now.get("shots"), locks=locks)
         # 画风锁 / 镜号骨架硬门是否附加：真源是路线包 caps（锁值归一化后查包，不再比名字）。
-        model_lock = (locks or {}).get("model")
+        # 身份优先取 route.pack：happywan-45 / minih3-15 没有 alias_of，它们的
+        # `locks.model` 仍是 legacy 兜底 "h3"，只按 model 判就会拿 **wan3-30 的 caps**
+        # 来决定这条路线附加哪几道硬门（暗渠的第三处实例：前两处是 parse_route 与
+        # stage 装配）。判据与装配必须和出片走同一个身份。
+        model_lock = str(((locks or {}).get("route") or {}).get("pack")
+                         if isinstance((locks or {}).get("route"), dict)
+                         else ((locks or {}).get("route") or "")) or (locks or {}).get("model")
         if style_lock_required(model_lock):
             from Agents.workers.feed import agreed_style, style_lock_failures
 
@@ -484,6 +490,11 @@ def check_stage(folder, stage, locks, title=""):
                 "storyboard": stage_runner._read(internal / "分镜.md"),
                 "shots": spec_now.get("shots") or [],
                 "source": str(spec_now.get("source") or ""),
+                # 这一格以前没有：`packing_shot_skeleton` 拿不到 locks 就落
+                # `clip_limit(locks=None)=30`，于是 happywan-45（上限 45、本片正好 45）
+                # 被要求拆成 2 段，而简报那条路径算出的是 1 段——同一个稿子两条路径
+                # 判出相反结论，模型三轮返修都改不对（实测项目 fc88537177c8，白跑 3 次）。
+                "locks": locks or {},
             }))
         if code != 0:
             if extras:
