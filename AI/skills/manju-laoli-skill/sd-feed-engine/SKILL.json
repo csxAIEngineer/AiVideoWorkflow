@@ -1,0 +1,30 @@
+{
+  "id": "sd-feed-engine",
+  "title": "P4 投喂适配与六道闸门（交付层最后一关）",
+  "stage_affinity": ["P4"],
+  "provides": {
+    "shells": ["wan7", "seedance7", "h3_en4"],
+    "discipline": ["feed", "gate-check", "asset-mapping"]
+  },
+  "requires": {
+    "unit_max_seconds": { "gte": 4 }
+  },
+  "slots": {
+    "unit_max_seconds": { "type": "int", "from": "limits.unit_seconds[1]" },
+    "unit_min_seconds": { "type": "int" },
+    "ref_image_max": { "type": "int", "from": "limits.ref.image" },
+    "char_soft": { "type": "int", "default": 1900 },
+    "char_hard": { "type": "int", "default": 2000 }
+  },
+  "files": {
+    "core": "sd-feed-engine/SKILL.md",
+    "gates": "sd-feed-engine/references/feed-mode-and-gates.md",
+    "mapping": "sd-feed-engine/references/asset-mapping-and-rules.md"
+  },
+  "tests": [
+    "tests/test_feed_packing_plan.py",
+    "tests/test_feed_dialogue_noise.py",
+    "tests/test_parse_route_fallback.py"
+  ],
+  "coverage_notes": "files 三键 = slice_context.py STAGE_FILES[\"P4\"] 中本门的全部路径（:59-61），可被 binding.files 逐键选中；P4 其余三路径（model-adapters/segment-splicing/prompt-feeding-checklist）属 short-drama-director 门。原文级壳标注（新契约）：三份 files 全保持字符串——六道闸门流程壳中立（节奏/台词时长/字数/语义/图数/编号在任何壳下都要过），壳字段权威本就委托总控适配器，无『只在某壳下成立』的整册。壳覆盖：gates 的六道闸门主体按 Seedance 七段式写（feed-mode-and-gates.md:21/:98-110），:249 声明 H3 六段式同样适用闸门 1-6（h3_en4 部分覆盖），SKILL.md 又是 Wan 路线 P4 收缩后唯一保留的技能文件（slice_context.py:108-111 + :134-137 prepend wan-adapter），故 wan7 依赖总控 wan-adapter.md 承担字段权威——本门只供闸门流程，不定义壳字段。模型专属内容混入（待 P4 期改槽位，数值单源前这些行必须替换）：feed-mode-and-gates.md:46/:98-110 字数分档（2.0=1900/2000、2.5=2600/3000）→ 槽 char_soft/char_hard；:139-154 与 :169 图数分档（H3≤9 总≤12、2.5≤30 总≤50、2.0≤9）→ 槽 ref_image_max；:168 分组门槛 A 单段上限（2.0=15s/2.5=30s/H3=30s）→ 槽 unit_max_seconds；SKILL.md:94/:97/:117 同口径复写。scripts/ 故意不进 files（可执行脚本非原文注入）：scripts/gate_check.py:48 IMG_LIMIT_BY_MODEL={'2.5':30,'2.0':9,'h3':9,'jimeng':9}、:540 w_soft,w_hard=(2600,3000) if model=='2.5' else (1900,2000)、:556 按 --model 分档——模型分档目前活在脚本代码里，路线包须以 --img-limit/--char 类入参覆写而非传模型名。悬空引用（不得进 files）：SKILL.md:26 与 feed-mode-and-gates.md:249 引用的 short-drama-director/references/h3-adapter.md 不存在；SKILL.md:114/:115 规则库索引中的 segment-continuity-strategy.md、engineering-language-cleanup.md 不存在（内容已迁总控 segment-splicing.md）。slot unit_min_seconds 无 from：正文下限引『总控 §〇 ⑦』（feed-mode-and-gates.md:168），本门无数值权威，由 pack/binding 填。"
+}

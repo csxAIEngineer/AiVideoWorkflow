@@ -1,0 +1,42 @@
+{
+  "id": "short-drama-director",
+  "title": "全流程总控：前置锁系统、跨阶段权威原文与输出壳",
+  "stage_affinity": ["P0", "P1", "P2", "P3", "P4", "P5"],
+  "provides": {
+    "shells": ["wan7", "seedance7"],
+    "discipline": ["lock_system", "pipeline", "segment_splicing", "aspect_ratio", "asset_first", "feeding_checklist", "quality_gate", "style_lock", "acting", "blocking", "dialogue"]
+  },
+  "requires": {},
+  "slots": {
+    "unit_max_seconds": { "type": "int", "from": "limits.unit_seconds[1]" },
+    "unit_min_seconds": { "type": "int", "from": "limits.unit_seconds[0]" },
+    "ref_image_max": { "type": "int", "from": "limits.ref.image" },
+    "seam_gate": { "type": "string", "from": "facts.seam_gate" }
+  },
+  "files": {
+    "core": "short-drama-director/SKILL.md",
+    "wan7": { "path": "short-drama-director/references/wan-adapter.md", "shells": ["wan7"] },
+    "adapters": { "path": "short-drama-director/references/model-adapters.md", "shells": ["seedance7"] },
+    "splicing": "short-drama-director/references/segment-splicing.md",
+    "feed_checklist": "short-drama-director/references/prompt-feeding-checklist.md",
+    "routing": "short-drama-director/references/track-routing.md",
+    "asset_first": "short-drama-director/references/asset-first-pipeline.md",
+    "delivery_modes": "short-drama-director/references/asset-delivery-modes.md",
+    "aspect_ratio": "short-drama-director/references/aspect-ratio-adaptation.md",
+    "spatial_ledger": "short-drama-director/references/asset-spatial-ledger.md",
+    "acting": "short-drama-director/references/acting-direction.md",
+    "blocking": "short-drama-director/references/blocking-direction.md",
+    "dialogue_doctor": "short-drama-director/references/dialogue-doctor-7d.md",
+    "quality_gate": "short-drama-director/references/quality-gate-review.md",
+    "board_lite": "short-drama-director/references/storyboard-board-lite.md",
+    "style_catalog": "short-drama-director/references/style-bible/director-style-catalog-74.md"
+  },
+  "tests": [
+    "AI/skills/manju-laoli-skill/short-drama-director/scripts/test_slice_stability.py",
+    "AI/skills/manju-laoli-skill/short-drama-director/scripts/test_validator_stability.py",
+    "tests/test_skill_templates.py",
+    "tests/test_director_pipeline.py",
+    "tests/test_product_names.py"
+  ],
+  "coverage_notes": "files 十六键覆盖 slice_context.py STAGE_FILES 里属于本门的全部路径（P0: routing/asset_first/delivery_modes/aspect_ratio :25-28；P1: dialogue_doctor :38；P2: spatial_ledger/delivery_modes :46-47；P3: acting/blocking :50-51；P4: adapters/splicing/feed_checklist :62-64；P5: quality_gate/board_lite :70-71）+ prepend 的 wan7（:134-137）+ 画风锁候选源 style_catalog（SKILL.md:212 权威引用，不在切片表内）。壳覆盖按文件内容判：wan7 由 wan-adapter.md 全文承担（:17 七栏公式、:31-42 稿源映射、:44-52 硬约束）；seedance7 由 model-adapters.md §5 七段式承担（:492 时长契约、:483-485 模型契约表）。原文级壳归属（修订 3；门级 provides.shells 降级为描述）：只有两份原文标了 shells——wan7 键 = wan-adapter.md（:17 七栏公式与「缺栏即 FAIL」、:29 明写不要改用 H3 的四个英文字段、:47 禁止 H3 对白壳，整册只在万相壳下成立）；adapters 键 = model-adapters.md（:1 标题即 Seedance 2.5/2.0 主推、:226 与 :455/:468 把七段式字段与 doubao-seedance-2-5-260628 绑死、:499 的 H3 追加项只是指针）。其余 14 份保持字符串，判据是「换个壳还成立吗」：segment-splicing.md 的尾帧锚定法与段缝画面锁（:101/:154/:264/:650 那些 2.5/2.0/即梦分支，其实是 caps.continuity.first_frame + caps.frames_vs_reference_mutex + caps.tail_source 的取值差异）、prompt-feeding-checklist.md 的 28 项必查（:63 末帧截图入组按模型分支、:79 读 seedance-render-engine 那条链）、asset-delivery-modes.md:108 的素材额度分档、quality-gate-review.md:13 的 P0 致命缺陷，在任何壳下都成立、只是数值不同，故走槽不标壳（本门已声明 unit_max_seconds / unit_min_seconds / ref_image_max / seam_gate）。两条如实记录：① model-adapters.md:485 的模型契约表里也有一行万相 3.0（2~30s + 七栏公式指针），标成 seedance7 专属后该行在 wan7 路线不再随这份原文注入——它已由 wan-adapter.md:35（2~30 秒，另支持 -1）与槽 unit_max_seconds 承担，不丢信息；② config/route_packs.json 里 wan-adapter.md 是作为 wan3-30 / happywan-45 的 order 90 prepend overlay 挂上去的（files: []），而 resolver 对 overlay 条目恒按 shells=[] 处理，原文级壳判定要真正生效，这条边得改成带 skill 的 files 引用、或让 resolver 认 overlay 路径的 shells 标注。h3_en4 不算覆盖：本门只在 SKILL.md:96/:384/:423 与 model-adapters.md:3/:28/:499 指到 references/h3-adapter.md，该文件在 live 树里不存在（仅 AI/skills/_archive/manju-laoli-skill/short-drama-director/references/h3-adapter.md），故不提供可挂载的 H3 原文，h3_en4 路线挂本门拿不到壳定义（h3_en4 故意不写进 provides.shells：宁可让 lint 报 shell_gap、由路线包在 gaps 里显式登记，也不虚报覆盖把缺口抹掉）。同类悬空权威（同样不得进 files）：seedance-render-engine.md（SKILL.md:266、prompt-feeding-checklist.md:79 称★主模板）、delivery-pitfalls.md（SKILL.md:272/:639）、camera-specs-15rules.md、vo-os-weaving.md、dialogue-speed-check.md、spatial-topview-camera.md、cinematic-dramaturgy-rules.md、character-lineage-and-sheets.md、production-ledger-handbook.md、scripts/style-lock-ladder.py、style-bible/director-param-library.md 与 style-bible/style-lock-protocol.md —— 均只存在于 _archive 或彻底没有。写死数字（P4 期槽位目标，已给 from 的四个名字可由 pack.slots 直接填）：SKILL.md:67 单段上限 2.5=30s/2.0=15s/H3=30s、:160 25~30s 吃满·下限 12s·禁 16~24s 碎段区·H3 4~30s、:380 30 秒 duration=4~30 与全模态 50 个（30 图+10 视频+10 音频）、:381 2.0 上限 15s·5~15s、:382 即梦 5~10s、:399 中文每组 ≤500 字·英文 ≤1000 词、:423 与 :384 素材上限 9 图/3 视频/3 音频/总 12、:102 参考图组上限 30 张 → 槽 unit_max_seconds/ref_image_max/ref_video_max/ref_audio_max；wan-adapter.md:35 万相单段 2~30 秒（另支持 -1）与 :52 凑满 30 秒 → 同槽；model-adapters.md:485 万相 2~30s、:492 25~30s/12s/15s、:499 图 ≤9/视频 ≤3/音频 ≤3/总 ≤12 → 同槽；asset-delivery-modes.md:108 整段按模型分档写死（H3 ≤9/≤3/≤3/总 12、2.5 ≤30/≤10/≤10/总 50、2.0 ≤9）→ 这是 limits.ref.* 最集中的一处。ref_video_max / ref_audio_max 明明有正文（:380 的 10 视频/10 音频、model-adapters.md:499 的 ≤3/≤3）却故意不写进 slots：pack_resolver.resolve_slots 是 fail-closed（槽无来源即抛），而现行四个包的 pack.slots 只带 unit_max_seconds / unit_min_seconds / ref_image_max / seam_gate，多声明两个名字会让每条路线的 P4/P5 槽渲染直接失败；等 pack 侧把 limits.ref.video / limits.ref.audio 提升进 pack.slots（或 resolver 改为按 from 取值）后再补；quality-gate-review.md:13 判 P0 致命缺陷用 30 秒/15 秒 → unit_max_seconds；segment-splicing.md:101/:154/:264/:650 每段 1 张截帧占参考名额并按 2.5/2.0 分支 → ref_image_max + caps.frames_vs_reference_mutex + caps.tail_source。与路线无关但仍写死的常数：SKILL.md:48 128k 窗口、:51 与 :576 单批 ≤8000 token（BATCH_TOKEN_LIMIT，在 slice_context.py:245）、:216 美学短语 ≤30 字、:397 台词 3.5~6 字/秒、:415 开口 ≥6 次/15s 与台词密度 2.0 字·秒⁻¹、:408 镜长与拉伸阈值（≤40 字→≤6s、氛围镜 ≤5s、纯氛围段 ≤10s）、:425 解说 4.5~6.5 字/秒；这些是创作口径不是路线能力，故意不声明为槽（宁缺毋滥），若要槽化需先定 owner。requires 故意为空：本门是所有路线的必读总控（含 config/route_packs.json 里 limits/caps 均为空的 base 包），任何 requires 谓词都会让 base 装配直接抛 PackError，等价性验证就跑不下去了。"
+}

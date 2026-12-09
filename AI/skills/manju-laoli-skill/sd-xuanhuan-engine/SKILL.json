@@ -1,0 +1,25 @@
+{
+  "id": "sd-xuanhuan-engine",
+  "title": "R3 玄幻仙侠打戏分镜引擎（R3 档完整规则库权威）",
+  "stage_affinity": ["P3", "P4"],
+  "provides": {
+    "shells": ["seedance7"],
+    "discipline": ["combat-r3", "storyboard", "vfx-scale"]
+  },
+  "requires": {},
+  "slots": {
+    "unit_max_seconds": { "type": "int", "from": "limits.unit_seconds[1]" }
+  },
+  "files": {
+    "core": "sd-xuanhuan-engine/SKILL.md",
+    "laws": "sd-xuanhuan-engine/references/core-combat-laws.md",
+    "elements": "sd-xuanhuan-engine/references/xuanhuan-elements-vfx.md",
+    "scale": "sd-xuanhuan-engine/references/grand-scale-domains.md",
+    "camera": "sd-xuanhuan-engine/references/camera-specs-15modes.md"
+  },
+  "tests": [
+    "tests/test_director_pipeline.py",
+    "tests/test_skill_templates.py"
+  ],
+  "coverage_notes": "files 五键 = slice_context.py COMBAT_FILES[\"R3\"]（:94-99）中属于本门的五项；R3 清单另含 sd-combat-engine/references/combat-intensity-guardrails.md 与 combat-rhythm-and-load-guardrails.md（:100-101），已由 sd-combat-engine manifest 的 intensity/load 键承载，本门不重复收录（路径在他门目录，lint 的 files 存在性虽可过，但所有权应归该门）。挂载与模型无关（slice_context.py:132-133），壳覆盖只到 seedance7：SKILL.md:12『直投 Seedance 2.5/2.0』；core-combat-laws.md §六『Seedance 2.5 官方提示词工程规范与避坑底线』（:144-146：单段最高 30 秒、子节点 2~4 秒整数秒）；SKILL.md:23 投喂格式委托总控（七段式=model-adapters / h3·万相 3.0=wan-adapter）；SKILL.md:26 时间轴双态互通与 C30a/b/e/f/g/i 玄幻外挂指纹探针为机检口径复述。对 wan7/h3_en4 无专属章节，建议路线包只挂 core+laws+elements+scale+camera 做分镜层，封装层由总控适配器承担。原文级壳标注（新契约）判定后不标任何文件：laws §六『Seedance 2.5 官方规范』实测仅 12/221 行（:144-155），且其主张（单段 30s 上限、整数秒节点、禁 S01 嵌套、正向描述替代负面堆砌）换成万相单文本框形态依旧成立——30s 属数值，交槽；不满足『整册只在某壳下成立』。写死数字→槽：unit_max_seconds（core-combat-laws.md:146『单段最高 30 秒』；SKILL.md:65『30 秒提示词禁分 S01/S02 嵌套』同源）。非路线数值不建槽：2~3 秒黄金颗粒度（SKILL.md:40、laws §一）、贴身 ≥1/3 片长（SKILL.md:68）属创作纪律。模型无关主体：xuanhuan-elements-vfx.md（13 种三层复合元素）、grand-scale-domains.md（尺度四件套）、camera-specs-15modes.md（15 运镜/模式 A~K）四文件 grep 无模型名命中，可全路线复用。跨门依赖：SKILL.md:25/:46 引用 sd-combat-engine guardrails §五/§七 放行（见该门 load 键）。"
+}

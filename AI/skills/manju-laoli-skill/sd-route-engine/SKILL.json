@@ -1,0 +1,20 @@
+{
+  "id": "sd-route-engine",
+  "title": "赛道分流：P0A 路线结论与四赛道基准登记",
+  "stage_affinity": ["P0"],
+  "provides": {
+    "shells": [],
+    "discipline": ["routing", "baseline_registration", "axis_declaration", "ip"]
+  },
+  "requires": {},
+  "slots": {},
+  "files": {
+    "core": "sd-route-engine/SKILL.md"
+  },
+  "tests": [
+    "tests/test_route_skill.py",
+    "tests/test_suite_graph.py",
+    "tests/test_auto_gates.py"
+  ],
+  "coverage_notes": "files 一键：本门目录里只有 SKILL.md（find 已核，无 references/、无 scripts/），路径 = registry.py:559 suite_files 的 route 分支唯一挂载项（return [\"sd-route-engine/SKILL.md\"]）。壳覆盖：空数组（与出镜壳无关）——本门只写 P0A 路线结论：SKILL.md:8 明写简报里的锁只读、:22 把段级时长分配/剧本/资产/分镜/投喂全留给后续阶段，它既不产壳也不判壳。⚠️ 最值得 lead 注意的一处模型专属泄漏：SKILL.md:35「出镜锁为 h3 时，P4/P5 挂 wan-adapter.md（万相官方公式），不再挂 h3-adapter」——这是一条按模型身份写的挂载分支，被写进了一个本应只登记路线的门，而且它引用的两份原文里 h3-adapter.md 在 live 树根本不存在（只在 AI/skills/_archive/manju-laoli-skill/short-drama-director/references/h3-adapter.md）、wan-adapter.md 属 short-drama-director 门；等价改写时应把它下沉成 binding{skill: short-drama-director, files:[wan7], when.stage:[P4,P5]}，正文里只留「按路线包登记的挂载表抄录」一句，模型名字面量必须消失。写死数字（跨赛道创作常数，与路线包无关，故 slots 留空）：SKILL.md:28 国内剧 3.5~6 字/秒 + 黄金前 3 秒钩子、:29 海外英文约 2.2~3.0 词/秒（并禁中文字/秒口径）、:30 解说旁白 4.5~6.5 字/秒 / 金句 3~4 / 钩子 0~3s 且 ≤15 字、:41 画外声 ≤30% 与 60~80 字/分钟、:42 机检码范围 C1~C26 及增量主码 C27–C30（这份清单在总控与 sd-qc-engine 手册里另有权威，本门属复写，改判时要同步）、:50 A0~A3 与 M0~M2 两轴定义、:52 画幅声明 16:9/9:16/21:9（仅明确指定时 1:1）+ 资产参考图统一 16:9 横屏白底。原文级壳归属（修订 3）：唯一一份原文保持字符串、不标 shells——虽然 :35 那句按 h3 分支的挂载描述确属模型专属泄漏，但整份 P0A 路线说明在任何壳下都必须成立（四赛道基准、两轴与画幅声明都与壳无关），给它标 shells 会让整门在某条路线上被判成缺口，正确修法是把那句改成「按路线包登记的挂载表抄录」、把挂载本身下沉成 binding。requires 故意为空：一是本门确实对路线无前提（任何包都该装得起），二是 config/route_packs.json 的 base 包 limits/caps 全空、写任何数值谓词都会让 base 的 P0 装配抛 PackError、破坏与 slice_context 的等价性验证。数据侧待补：现行四个路线包（含 base）没有任何一条 skill=sd-route-engine 的 binding，reverse_index 里本门是空挂——但 registry 的 route 任务实打实只读这一份原文，请 lead 决定是否补一条 when.stage=[\"P0\"] 的 base 边（P0 期不切行为，只补索引）。"
+}

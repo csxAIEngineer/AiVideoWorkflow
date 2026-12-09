@@ -1,0 +1,21 @@
+{
+  "id": "sd-overseas-engine",
+  "title": "赛道② 海外剧：语言合同与本土化剧本纪律",
+  "stage_affinity": ["P0", "P1", "P4"],
+  "provides": {
+    "shells": [],
+    "discipline": ["localization", "language-contract", "dialogue"]
+  },
+  "requires": {},
+  "slots": {},
+  "files": {
+    "core": "sd-overseas-engine/SKILL.md",
+    "contract": "sd-overseas-engine/references/language-contract.md",
+    "language": "sd-overseas-engine/references/north-american-english.md"
+  },
+  "tests": [
+    "tests/test_route_skill.py",
+    "tests/test_skill_templates.py"
+  ],
+  "coverage_notes": "赛道驱动、与模型无关（已逐行核对）：挂载条件是 track==2（slice_context.py:119-124，stage ∈ P0/P1/P4），与 --model 零关联；requires 故为空，provides.shells 为空数组——SKILL.md:25 与 :180 两处明确『不拥有投喂格式（七段式/H3）、机检脚本、资产编号』，本门文本不产出任何壳内容。files 三键 = slice_context.py :120-123 中本门的全部路径。唯一模型字样命中是 SKILL.md:25 的委托声明（『七段式 / H3』为格式名提及，非分支判据），无按模型分档的数值。文内数字均为语言驱动而非路线驱动，不建槽：语速表 :136-141（中文 3.5~6 字/秒、英文约 2.2~3.0 词/秒）、时长倒推公式 :142『镜长 ≥ 词数÷3.0+停顿补偿』——按目标语言取值，与 RoutePack 无关；若未来要求语义门数值化，应挂在 track 轴而非 pack。悬空引用（不得进 files）：SKILL.md §八 规则库索引 :152/:153 引用的 references/evidence-and-authority.md 与 references/overseas-platform-and-audience.md 在目录中不存在；:138 引用的总控 dialogue-speed-check.md 也不存在（属总控门 coverage）。跨阶段交接块（SKILL.md:161-169）为纯数据字段声明，绑定层无需处理。"
+}

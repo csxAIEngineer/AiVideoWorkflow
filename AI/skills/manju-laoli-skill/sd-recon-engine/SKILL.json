@@ -1,0 +1,23 @@
+{
+  "id": "sd-recon-engine",
+  "title": "素材采风引擎：对标情报卡与信源分级证据纪律",
+  "stage_affinity": ["P0", "P1"],
+  "provides": {
+    "shells": [],
+    "discipline": ["research", "source_provenance", "evidence", "intel_card"]
+  },
+  "requires": {},
+  "slots": {},
+  "files": {
+    "core": "sd-recon-engine/SKILL.md",
+    "source_ladder": "sd-recon-engine/references/source-ladder.md",
+    "intel_card": "sd-recon-engine/references/intel-card.md",
+    "recon_evidence": "sd-recon-engine/references/recon-evidence.md"
+  },
+  "tests": [
+    "tests/test_auto_gates.py",
+    "tests/test_route_skill.py",
+    "tests/test_crew.py"
+  ],
+  "coverage_notes": "files 四键 = slice_context.py 里 source 3/4 分支追加的四条路径（:112-118），逐字一致，可被 binding.files 全键选中（现行 config/route_packs.json 只给 sd-recon-engine 一条边、走轴谓词 source）。壳覆盖：空数组（与出镜壳无关）——本门只交一份《对标情报卡》，SKILL.md:46 明写「不拥有：投喂格式（七段式 / H3）、机检脚本、资产编号、语速口径」，三套壳都不经过；:21-34 甚至限定轻量版只做信源清单/模板/证据纪律三件事。写死数字：SKILL.md:80-82 检索预算（国内源 ≥3、其中至少 1 个 T1/T1.5；外网源 ≥2；同一目标 6~12 轮超出即收手）→ 这是采风自身的预算，与路线包无关，故意不声明为槽；recon-evidence.md:30 与 :134 的过期门槛（日榜距今 > 3 天、周榜 > 14 天即标已过期）、source-ladder.md:8（按目标类型选 3~5 个源）、SKILL.md:64（一次采风只答一到两个主问题）同理。本门内部口径不一致（值得 lead 注意，但不是壳/路线问题）：SKILL.md:97 写「十一字段模板」，同文件 :113 与 :151 以及 intel-card.md:14 都写「十三项字段」——十一是旧口径残留，落卡时按模板走不会错，但正文自相矛盾。原文级壳归属（修订 3）：四份原文全部保持字符串、不标 shells——信源分级、情报卡十三项字段与六条证据纪律都是采风层判据，与出镜壳完全无关（SKILL.md:46 已自述不拥有投喂格式）。悬空引用核对：本门 files 内四份文件在 live 树全部真实存在（ls 已核），SKILL.md 正文只引用同目录 references/ 与总控条目，没有指向 _archive 的路径；唯一外部依赖是 :41/:54 引用的总控锁系统（属 short-drama-director 门，由 binding 拼原文，本门不重复声明路径）。requires 故意为空：本门挂在 base 包（limits/caps 全空）上，任何数值/caps 谓词都会让 base 装配抛 PackError，破坏与 slice_context 的等价性验证；真正确定它挂载的是轴（source 3/4），应留在 binding.when 而不是 requires。"
+}

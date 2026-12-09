@@ -1,0 +1,32 @@
+{
+  "id": "sd-real-engine",
+  "title": "R1 真人写实打斗分镜引擎（写实克制档权威）",
+  "stage_affinity": ["P3", "P4"],
+  "provides": {
+    "shells": ["seedance7"],
+    "discipline": ["combat-r1", "storyboard", "action-physics"]
+  },
+  "requires": {},
+  "slots": {
+    "unit_max_seconds": { "type": "int", "from": "limits.unit_seconds[1]" },
+    "ref_image_max": { "type": "int", "from": "limits.ref.image" },
+    "body_char_max": { "type": "int", "default": 500 }
+  },
+  "files": {
+    "core": "sd-real-engine/SKILL.md",
+    "r1-core": "sd-real-engine/references/r1-combat-core.md",
+    "kinetic-chain": "sd-real-engine/references/kinetic-chain-11.md",
+    "defense": "sd-real-engine/references/defense-evasion-rules.md",
+    "impact": "sd-real-engine/references/impact-physics.md",
+    "camera": "sd-real-engine/references/camera-action-specs.md",
+    "render": {
+      "path": "sd-real-engine/references/render-adapters.md",
+      "shells": ["seedance7"]
+    }
+  },
+  "tests": [
+    "tests/test_director_pipeline.py",
+    "tests/test_skill_templates.py"
+  ],
+  "coverage_notes": "files 七键 = slice_context.py COMBAT_FILES[\"R1\"] 全部路径（:76-84），逐键可被 binding.files 等价选中。挂载与模型无关（slice_context.py:132-133 对任意 --model 在 P3/P4 追加 R1 清单），但壳覆盖只到 seedance7：分镜纪律正文（r1-combat-core/kinetic-chain/defense/impact/camera）基本 shell-agnostic，封装段 render-adapters.md 整份是 Seedance 专属——标题 :1『Seedance 2.5/2.0 投喂封装』、版本语法对照 :20-28（2.5 官方字符/2.0 禁顿挫词/2.0 图 ≤9）、音效分版 :83-106、2.0 禁首尾帧 :116。建议并已按新契约落实：render 在原文级带 shells=[seedance7]，wan7/h3_en4 路线只挂 core+r1-core+kinetic-chain+defense+impact+camera，封装由总控 wan-adapter.md/H 侧规程承担；其余六册不标——Hit-Stop『仅 2.5』与蓄力分版（r1-combat-core:67/:108、kinetic-chain-11:11）各是百行册里的 1~2 行片段，整册标壳反而让万相路线失去 R1 武学权威，属 P4 期改写/overlay 对象。模型专属内容混入其余行：r1-combat-core.md:67/:108 Hit-Stop『仅 2.5 可用』、kinetic-chain-11.md:11 蓄力按 2.5/2.0 分版、SKILL.md:12/:25/:70『直投 Seedance 2.5/2.0』、:24 真人脸红线属 Seedance 平台约束。写死数字→槽：unit_max_seconds（render-adapters.md:10-12『2.5 默认 25~30s / 2.0 上限 15s / 下限 12s』，正文自称权威在总控 model-adapters §5，属委托而非本门数值）、ref_image_max（render-adapters.md:26 2.0 图 ≤9）、body_char_max（render-adapters.md:135『只计【时间轴分镜】段正文 ≤500 字/组，本条是字数统计口径唯一真源』；SKILL.md:51 复写）。跨引擎依赖：SKILL.md:65-66 引用 sd-combat-engine 两份 guardrails（在 sd-combat-engine manifest 的 intensity/load 键下），R1 档豁免见其 §六/§七。悬空引用（不得进 files）：render-adapters.md:79/:143 引用的 multi-opponent-rules.md 不存在。机检 C30b/C30j/C30k/C30l 探针（machine-check-manual.md:117/:336-338）判据对象是本门指纹，非壳专属。"
+}

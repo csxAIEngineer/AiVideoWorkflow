@@ -1,0 +1,29 @@
+{
+  "id": "sd-asset-engine",
+  "title": "资产引擎：三清单提取与按素材形态产出生图提示词",
+  "stage_affinity": ["P2"],
+  "provides": {
+    "shells": [],
+    "discipline": ["asset", "character_ip", "scene_grid", "prop", "wiring_sheet", "image_prompt"]
+  },
+  "requires": {},
+  "slots": {
+    "ref_image_max": { "type": "int", "from": "limits.ref.image" }
+  },
+  "files": {
+    "core": "sd-asset-engine/SKILL.md",
+    "three_list": "sd-asset-engine/references/three-list-extraction.md",
+    "scene_grid": "sd-asset-engine/references/scene-grid-template.md",
+    "character_portrait": "sd-asset-engine/references/character-portrait-templates.md",
+    "prop_template": "sd-asset-engine/references/prop-template.md"
+  },
+  "tests": [
+    "tests/test_asset_skeleton.py",
+    "tests/test_asset_slot_fill.py",
+    "tests/test_asset_prompt_shape.py",
+    "tests/test_asset_voice_label.py",
+    "tests/test_a3_lock_prompt.py",
+    "tests/test_asset_blocks.py"
+  ],
+  "coverage_notes": "files 五键 = slice_context.py STAGE_FILES[\"P2\"] 里属于本门的五条路径（:41-45）+ SKILL.md（:41 即 core），另与 registry 的 asset 任务清单同源；references/ 目录实存四份全部收录（ls 已核）。SKILL.md:82/:125 引用的 references/continuity-and-crowd.md 不存在于 live 树（群像卡 GRP-N 那套纪律没有原文可挂），故 files 里没有 group/crowd 键——写进去就违反 lint 的悬空硬规则；同样不得进 files 的还有 :113 指的总控 references/delivery-pitfalls.md 与 :86 指的 style-bible/director-param-library.md（都只在 AI/skills/_archive 里）。壳覆盖：空数组（与出镜壳无关）——本门产出生图提示词文本，SKILL.md:34 明写「只产出生图提示词文本，不产视频投喂格式」、:115 台账登记交总控，三套壳都不经过。原文级壳归属（修订 3）：五份原文全部保持字符串、一份都不标 shells——scene-grid-template.md:12/:14 虽然拿 H3 的 9 图额度论证九宫格，但「1 张图 = 9 个视角 = 只占 1 个素材槽」这套压缩纪律在 ref.image=9 还是 50 的路线下都成立、只是额度不同，属数值差异 → 走槽 ref_image_max（已声明，from limits.ref.image），标壳会让 P2 资产模板在任何非本壳路线上被判成缺口；character-portrait-templates.md:71 的「平台限制单图只能出 1 格（如即梦四宫格支持有限）→ 允许拆成 4 张」是平台能力降级条款，同理不标壳，但现行 pack 里没有对应的能力位，建议 P4 期由 lead 决定是否加一个 caps 开关（例如 caps.grid_split_allowed）而不是在正文里点名平台。模型专属内容混进本门（P4 期槽位目标，最值得 lead 注意的一处）：scene-grid-template.md:12 把九宫格的存在理由写成「对抗视频模型的素材数量上限（如 MiniMax H3：图 9 张 / 视频 3 条 / 音频 3 条 · 总 12；见总控 references/h3-adapter.md）」——既写死了单一模型的额度，又指向一个 live 树里不存在的文件；:14 更进一步把「3×3 = 9 格」论证成「9 格 = 单次素材上限，一图吃满一组视角」，也就是说本门的核心版式规格其实是从 H3 的 9 图额度倒推出来的，一旦换到 ref.image=50 的万相路线，这句论证直接失真 → 数字应改槽 ref_image_max（已声明，from limits.ref.image），版式 9 格本身属工艺常数、不随路线变。其余写死数字：SKILL.md:53 延续场景锁参考图强度 0.7–0.85、:74 真人 6.5~7.5 头身、:79/:108 统一 50mm 摄影参数、:107 每块必须写明 16:9（A2 机检项，资产板不随 B 锁画幅变）、:80-84 图底音色速览标签 ≤8 词 + 完整版 Voice Description 2–4 句不入图 + 「全图共 4 格」/「全图共 9 格」字样、:109 五官 10 项锁定与服装材质 6 项、:125 资产红线 9 条、:32 16 项资产锁——均为跨路线常数，故意不声明为槽（宁缺毋滥）。:30/:36 两处把 A 锁候选项按模型名罗列（Seedance 2.5 / 2.0 / MiniMax H3）并声明 2.5/2.0 语法禁混写，属指性质但模型名已进正文；character-portrait-templates.md:71 还按「即梦单图四宫格支持有限」给平台专属降级口径。requires 故意为空：本门挂在 base 包（limits/caps 全空）的 P2 上，数值谓词会让 base 装配抛 PackError。"
+}

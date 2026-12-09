@@ -1,0 +1,33 @@
+{
+  "id": "sd-script-engine",
+  "title": "剧本引擎：来源登记到五席圆桌审核的六阶段编剧链",
+  "stage_affinity": ["P1"],
+  "provides": {
+    "shells": [],
+    "discipline": ["script", "ip", "story_bible", "episode_planning", "dialogue", "roundtable_review", "source_provenance"]
+  },
+  "requires": {},
+  "slots": {
+    "unit_max_seconds": { "type": "int", "from": "limits.unit_seconds[1]" }
+  },
+  "files": {
+    "core": "sd-script-engine/SKILL.md",
+    "six_stage_pipeline": "sd-script-engine/references/six-stage-pipeline.md",
+    "source_registration": "sd-script-engine/references/source-registration.md",
+    "story_bible_ip": "sd-script-engine/references/story-bible-and-ip.md",
+    "episode_planning": "sd-script-engine/references/episode-planning.md",
+    "formal_script": "sd-script-engine/references/formal-script.md",
+    "roundtable_review": "sd-script-engine/references/roundtable-review.md",
+    "roundtable_review_protocol": "sd-script-engine/references/roundtable-review-protocol.md",
+    "dialogue_naturalization": "sd-script-engine/references/dialogue-naturalization.md",
+    "opening_hook": "sd-script-engine/references/opening-hook-10s.md"
+  },
+  "tests": [
+    "tests/test_script_chain.py",
+    "tests/test_script_formal_skill.py",
+    "tests/test_roundtable_split.py",
+    "tests/test_script_two_critics.py",
+    "tests/test_skeleton_fold.py"
+  ],
+  "coverage_notes": "files 十键 = 本门 references/ 目录的真实全集（ls 枚举，10 份）+ SKILL.md；被实际使用的子集都在里面：slice_context.py STAGE_FILES[\"P1\"] 的 core + six_stage_pipeline + dialogue_naturalization（:35-37），registry.py SCRIPT_FILES 的 formal_script + dialogue_naturalization（:417-418），registry.script_step_pack 的六阶段链按步挂 source_registration / story_bible_ip / episode_planning / six_stage_pipeline / roundtable_review_protocol + roundtable_review（:304-357），opening_hook 由 formal-script.md:66 引用。壳覆盖：空数组（与出镜壳无关，不参与壳匹配）——本门只交文字剧本，SKILL.md:14 明写不生成视频提示词，:22 声明七段式/H3 格式权威在总控、自己不得另立，三套壳都不经过这里。写死数字（P4 期槽位目标）：episode-planning.md:66/:81/:91 每集 60—180 秒、默认约 90 秒 → 属路线侧 limits.pack_target，本门不敢声明该槽（现行四包 pack.slots 里没有 pack_target，声明即让 resolve_slots fail closed）；episode-planning.md:169「15 秒投喂段 ≥1 个情节点」与 :226「每 15-20 秒一个钩子」的 15 就是单段上限 → 已声明槽 unit_max_seconds；formal-script.md:31 DURATION_TARGET：60 秒 与 :66/:74 前 10 秒钩子（SC01 0s-10s）→ 前者同 pack_target、后者是平台节奏常数；SKILL.md:69 解说语速 4.5~6.5 字/秒、:68/:135 语言合同 14 字段、:159 五席固定权重与 S/A/B/NOT_READY 档位、:206 IP 十二项 / 故事十五项 / 剧本二十五项 / 圆评六项质量门——都是赛道与工艺常数，故意不声明为槽（宁缺毋滥）。模型专属内容混入（本门应完全模型无关，实测三处）：SKILL.md:22 把「七段式 / H3 六段式」两套壳名连同 validate_prompt.py 写进边界条款——只是不拥有声明、但字面模型名已进正文；SKILL.md:69 与 :159 的 C14 配额豁免口径（按赛道③）实际绑的是 Seedance 系机检码，走 wan7 路线时 C 系是否还判 C14 由 pack.validator 决定，本门把它当恒真规则写死；原文级壳归属（修订 3）：十份原文全部保持字符串、不标 shells——六阶段链、来源登记、故事圣经、分集规划、正式剧本格式、圆桌审核与台词拟人化都是文字剧本层判据，换任何壳都成立；本门唯一与壳有关的话是 SKILL.md:22 那句「七段式 / H3 六段式权威在总控、本引擎不得另立」，那是边界声明不是壳判据，标壳会把整条剧本链在无该壳的路线上误判成缺口。SKILL.md:99/:124/:195 的规程唯一权威 references/external-script-polish.md 在 live 树不存在（ls 已确认），外来剧本润色层整条环无原文可挂，files 里因此没有 polish 键。另注：:69 与 :70 引用的总控 track-routing.md 属 short-drama-director 门，跨门引用只能由 binding 拼两份原文，本门不重复声明路径。requires 故意为空：本门挂在 base 包（limits/caps 皆空）的 P1 上，任何谓词都会让 base 装配抛 PackError。"
+}

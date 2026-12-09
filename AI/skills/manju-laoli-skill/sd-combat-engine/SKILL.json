@@ -1,0 +1,27 @@
+{
+  "id": "sd-combat-engine",
+  "title": "R2 通用打戏分镜引擎（铁律全表·八类句·双护栏）",
+  "stage_affinity": ["P3", "P4"],
+  "provides": {
+    "shells": ["seedance7"],
+    "discipline": ["combat-r2", "storyboard", "guardrails"]
+  },
+  "requires": {},
+  "slots": {
+    "unit_max_seconds": { "type": "int", "from": "limits.unit_seconds[1]" }
+  },
+  "files": {
+    "core": "sd-combat-engine/SKILL.md",
+    "iron-laws": "sd-combat-engine/references/combat-iron-laws.md",
+    "construction": "sd-combat-engine/references/combat-construction.md",
+    "masters": "sd-combat-engine/references/eight-sentence-masters.md",
+    "intensity": "sd-combat-engine/references/combat-intensity-guardrails.md",
+    "load": "sd-combat-engine/references/combat-rhythm-and-load-guardrails.md",
+    "tiers": "sd-combat-engine/references/tier-and-finisher-system.md"
+  },
+  "tests": [
+    "tests/test_director_pipeline.py",
+    "tests/test_skill_templates.py"
+  ],
+  "coverage_notes": "files 七键 = slice_context.py COMBAT_FILES[\"R2\"] 全部路径（:85-93）。特殊：COMBAT_FILES[\"R3\"]（:94-102）末两项复用本门的 intensity/load 两份 guardrails——玄幻路线应再挂一条 {skill: sd-combat-engine, files:[intensity, load], when:{combat:\"R3\"}} 的边即可等价，无需在本门重复声明。壳覆盖：写作纪律主体（构思/铁律 0-49/句母版/护栏/档位表）与壳无关；Seedance 专属内容集中在 combat-iron-laws.md 铁律50『Seedance 2.5 官方提示词工程规范』（:445-447 单段正文，3/488 行：单段≤30s、整数秒、禁 S01 嵌套、无独立 Negative 框）与铁律43 A轨『单文本框模型（Seedance 2.5 等）』（:383）、:374『Seedance 等无独立负面字段的模型』；SKILL.md:12『直投 Seedance 2.5/2.0』、:21 投喂格式权威委托总控（七段式=model-adapters/wan7=h3·万相 3.0=wan-adapter）、:24 2.5/2.0 语法分开。对 wan7/h3_en4 无专属章节，机检委托总控 C/H 系（SKILL.md:23）。原文级壳标注（新契约）判定后不标任何文件：铁律50 实测仅 3/488 行（:445-447），铁律43 A轨『单文本框』形态万相 3.0 同样成立（:381-383），标整册会让 wan 路线丢掉 50 条铁律正文——少标优于多标；30s/整数秒是 Seedance 时代数值与格式陈旧，30s→槽 unit_max_seconds，『严禁冒号时码』与万相通道的『分镜1（00:00.000-00:08.000）』（registry._feed_merge_shape）相抵触，列 P4 期改写对象。写死数字→槽：unit_max_seconds（iron-laws.md:447『Seedance 2.5 原生支持单段最高 30 秒』；tier-and-finisher-system.md 的『15 秒完播评分』属创作口径非路线值，不声明）。非路线数值（不建槽）：贴身 ≥1/3 片长（SKILL.md:67，intensity guardrails §二）、IAU 3s 镜 ≤2（load §一）、爆发点 ≤3——均为创作纪律而非模型差异。悬空引用（不得进 files）：iron-laws.md:488 引用的 seedance-dual-engine.md 不存在。跨门依赖：SKILL.md:21 与 R1/R3 引擎引用的 short-drama-director/references/wan-adapter.md、model-adapters.md 真实存在（属总控门 files）；SKILL.md 规则库索引（:57）声明定档后 R1→sd-real-engine / R3→sd-xuanhuan-engine 取完整库。"
+}

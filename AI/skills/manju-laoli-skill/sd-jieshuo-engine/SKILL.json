@@ -1,0 +1,22 @@
+{
+  "id": "sd-jieshuo-engine",
+  "title": "赛道③ 解说叙事：旁白稿规范与 C14 配额豁免",
+  "stage_affinity": ["P0", "P1", "P3", "P4", "P5"],
+  "provides": {
+    "shells": ["seedance7"],
+    "discipline": ["narration", "vo-script", "track-3"]
+  },
+  "requires": {},
+  "slots": {},
+  "files": {
+    "core": "sd-jieshuo-engine/SKILL.md",
+    "vo": "sd-jieshuo-engine/references/narration-vo-script.md",
+    "visual": "sd-jieshuo-engine/references/history-visual-style.md",
+    "formulas": "sd-jieshuo-engine/references/explainer-formulas.md"
+  },
+  "tests": [
+    "tests/test_route_skill.py",
+    "tests/test_skill_templates.py"
+  ],
+  "coverage_notes": "赛道驱动（track==3，slice_context.py:125-131，stage ∈ P0/P1/P3/P4/P5），requires 为空：本门对机检的影响是赛道谓词而非模型谓词——C14 三项篇幅 WARN 豁免/改判 C14n 由 --track 3 触发（SKILL.md:103，machine-check-manual.md:9/:29/:71），与 RoutePack 无关。files 四键 = slice_context.py :126-131 中本门的全部路径。shells 仅 seedance7 且是部分覆盖，依据（模型内容混入本应模型无关的赛道门的三处证据）：SKILL.md:105『版本适配：2.5 走官方音效字符 <>；2.0 以文字声音描述写音效』；narration-vo-script.md:132 同一版本契约复写；history-visual-style.md:47『Seedance 2.5/2.0 禁上传含真人人脸参考素材』平台红线。七段式 VO 投喂写法（SKILL.md:99-107、narration-vo-script.md 投喂段）按 Seedance 中文栏建模，wan7/h3_en4 无对应章节——非 Seedance 路线建议只挂 core+formulas（剧本层），vo/visual 两键由路线包 overlay 补壳侧口径。原文级壳标注（新契约）判定后不标任何文件、也不新增槽：:105/:132/:47 各是 146/142/98 行册里的 1~2 行片段，整册标壳=少标优于多标之反例；且 grep 证实本门全文无『15 秒一镜』类段时长数字（:84/vo:77 的『≤15』是钩子字数、非秒），unit_max_seconds 无宿主文本，不凭空声明。三处的正确归宿是内容搬家：版本语法行交路线 overlay（万相/H 侧各写各的音效标注法），真人脸红线交 pack 的 caps/平台域，而非槽或壳。文内数字为赛道口径非路线值，不建槽：解说语速 4.5~6.5 字/秒（SKILL.md:80）、单句 ≤25 字（:81）、钩子 ≤15 字（:84）、金句/缓冲 0.3~0.8s——SKILL.md:104 明示『篇幅与语速是语义项、机检不判』。悬空引用（不得进 files）：SKILL.md:88/:103 引用的总控 short-drama-director/references/vo-os-weaving.md 不存在；:26 声明的 H3 格式权威同样在该缺位文件族（h3-adapter.md 不存在）。跨门依赖：信源分级引用 sd-recon-engine 的 T1/T2 口径（SKILL.md:95/:127，属 sd-recon-engine 门 files）。"
+}

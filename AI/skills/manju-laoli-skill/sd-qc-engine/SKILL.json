@@ -1,0 +1,32 @@
+{
+  "id": "sd-qc-engine",
+  "title": "P5 成片质检：连续性台账与出稿机检手册",
+  "stage_affinity": ["P5"],
+  "provides": {
+    "shells": ["seedance7", "h3_en4"],
+    "discipline": ["qc", "continuity-ledger", "machine-check"]
+  },
+  "requires": {
+    "unit_max_seconds": { "exists": true }
+  },
+  "slots": {
+    "unit_max_seconds": { "type": "int", "from": "limits.unit_seconds[1]" },
+    "unit_min_seconds": { "type": "int" },
+    "ref_image_max": { "type": "int", "from": "limits.ref.image" },
+    "file_char_max": { "type": "int", "default": 4500 }
+  },
+  "files": {
+    "core": "sd-qc-engine/SKILL.md",
+    "manual": {
+      "path": "sd-qc-engine/references/machine-check-manual.md",
+      "shells": ["seedance7", "h3_en4"]
+    },
+    "ledger": "sd-qc-engine/references/continuity-ledger.md"
+  },
+  "tests": [
+    "tests/test_h6_retention.py",
+    "tests/test_feed_dialogue_noise.py",
+    "tests/test_skill_templates.py"
+  ],
+  "coverage_notes": "files 三键 = slice_context.py STAGE_FILES[\"P5\"] 中本门全部路径（:66-69）；P5 其余两路径（quality-gate-review/storyboard-board-lite）属 short-drama-director 门。原文级壳标注（新契约）：仅 manual 带 shells=[seedance7,h3_en4]——它整册是 validate_prompt 判据手册，C 系查七段式中文栏（:46 起）、H 系查 Ref2VA 英文字段（:235-254），换成 wan7 壳逐条不成立，这条缺口须被 gaps 登记；core 与 ledger 保持字符串（连续性台账/双门流程壳中立，ledger 仅 :54-55 两处引 Seedance 段上限口径，属槽化对象而非壳隔离）。壳归属判据（按文件内容）：C 系 = seedance7——machine-check-manual.md §二（:46 起，--model 2.5/2.0 → C1~C26+增量码，查七段式【画幅风格】等中文栏）；H 系 = h3_en4——§三（:235-254，--model h3 → H1~H12，H1 字段集 :239 即 Ref2VA 英文六字段 subject_definitions/summary/retention_analysis/detailed_description/overall_soundscape/non_diegetic_music）。对 wan7 覆盖不完整（现状证据）：end/gates.py:243-246，check_feed 判定为万相形态稿（is_wan_shaped 且非 Ref2VA 抬头）时只跑 gate_check.py --model h3 的噪声分支即直接 return 0，不经 check_gate、不跑本手册登记的 C/H 全量判据；本门 files 内没有任何 wan7 壳专属判据章节。写死数字（待槽化）：manual:52 C1 段上限 2.5=30s/2.0=15s、:27/:241 H 系时长 4–30s（unit_min_seconds 暂不写 from：仓库现行 --model wan 窗口是 2–30s（validate_prompt.py:25、:698），与手册 4s 下限不同源，取哪个值由路线包定）、:56 C4 单文件 ≤4500 字符（file_char_max）、:243 H5 定义项 >9 告警（ref_image_max）、:262 P0 单组超模型上限口径。scripts/validate_seedance_segment_map.py 故意不进 files：可执行脚本非原文注入，且其判据仅对 Seedance 分段结构有意义（SKILL.md:73 引用），wan7/h3_en4 路线挂载本门时不产出对应校验。悬空引用（不得进 files）：SKILL.md §三/§五索引中 editing-transition-gate.md(:51/:91)、sound-design-template.md(:52/:92)、post-music-sound-design.md(:53/:93)、rule-taxonomy-and-verdict.md(:55/:95)、stage-acceptance-table.md(:56/:96) 五份文件不存在；SKILL.md:27/:103 与 manual:8/:252/:254 引用的 h3-adapter.md 不存在；manual §五(:277-286) 的总控 scripts/check_package.py 在仓内也不存在。continuity-ledger.md:54-55 亦按 2.5=30/2.0=15 写死段上限（同槽 unit_max_seconds）。"
+}

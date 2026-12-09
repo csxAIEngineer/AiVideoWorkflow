@@ -1,0 +1,31 @@
+{
+  "id": "sd-storyboard-engine",
+  "title": "分镜引擎：短剧视感机位体系、镜头经济性与故事板图",
+  "stage_affinity": ["P3", "P4"],
+  "provides": {
+    "shells": [],
+    "discipline": ["storyboard", "camera", "shot_economy", "acting", "previs", "deduction_grid", "ip"]
+  },
+  "requires": {},
+  "slots": {
+    "unit_max_seconds": { "type": "int", "from": "limits.unit_seconds[1]" },
+    "ref_image_max": { "type": "int", "from": "limits.ref.image" },
+    "frames_vs_reference_only_for": { "type": "string", "default": "none" }
+  },
+  "files": {
+    "core": "sd-storyboard-engine/SKILL.md",
+    "camera": "sd-storyboard-engine/references/short-drama-camera-system.md",
+    "economy": "sd-storyboard-engine/references/shot-economy-and-acting.md",
+    "sheet": "sd-storyboard-engine/references/storyboard-sheet-template.md",
+    "deduction_grid": "sd-storyboard-engine/references/plot-deduction-grid.md",
+    "previs": "sd-storyboard-engine/references/p45-previs-storyboard.md"
+  },
+  "tests": [
+    "tests/test_repair_rules.py",
+    "tests/test_fold_refill.py",
+    "tests/test_sk03_trim_contract.py",
+    "tests/test_suite_graph.py",
+    "tests/test_board_shots.py"
+  ],
+  "coverage_notes": "files 六键 = slice_context.py STAGE_FILES[\"P3\"] 里属于本门的五条路径（:52-56，其中 core/camera/economy/sheet/deduction_grid 全在表内）+ previs 分支单独追加的 p45-previs-storyboard.md（:138-139，对应 docs §5 例子里 when.previs 的那条边）；六份文件 ls 已核全部存在，键名沿用 docs/route-pack-skill-schema.md §5.1 的 core/camera/economy 写法。壳覆盖：空数组（与出镜壳无关）——SKILL.md:26 与 :116 明写本门产出的是中间产物、投喂封装交总控 model-adapters.md（七段式）或 h3-adapter.md（H3 六段式），本门不定义任何壳字段。原文级壳归属（修订 3）：六份原文全部保持字符串、一份都不标 shells——判据「换个壳还成立吗」的答案是成立：sheet 的七态动作相位/格数下限/出入帧继承、camera 的机位配比与四轴矩阵、economy 的镜头经济性与神态铁律、previs 的叙述体四铁律、deduction_grid 的推演宫格都与壳无关，只有 :192-193 那两句按模型名写的红线是数值/能力位差异，正确解法是开槽（ref_image_max + frames_vs_reference_only_for）而不是标壳；标了壳反而会让这份故事板图标准在别的路线上被判成无判据缺口。新增槽 frames_vs_reference_only_for 故意不写 from：现行 config/route_packs.json 里与首尾帧相关的只有 caps.continuity.first_frame 与 caps.frames_vs_reference_mutex 两个布尔位，没有「哪条路线才有首尾帧通道」的标签型字段，故给 default none（= 该路线无首尾帧通道，最保守口径），请 lead 定是拆成两个 bool 槽、还是让 pack 补一个标签位（例如 caps.first_frame_channel）。模型专属内容混进本门（三处，P4 期槽位目标）：storyboard-sheet-template.md:192「参考图数量红线：Seedance 参考素材上限 30 张、H3 图 ≤9 / 总 ≤12」并把权威指向 short-drama-director/references/h3-adapter.md（该文件不在 live 树）→ 数字应改槽 ref_image_max（已声明）；:193「first_frame/last_frame 仅限 Seedance 2.5；2.0 参考图仅用于锁定形象」是按模型身份写的互斥判据，实际就是 pack.caps.frames_vs_reference_mutex + caps.continuity.first_frame，应在正文里改读能力位而不是模型名；SKILL.md:248 与 p45-previs-storyboard.md:127（「首尾帧对（仅 Seedance 2.5）」）重复同一条判据，属跨门复写。另 short-drama-camera-system.md:5 在开头就写「口径按总控锁系统执行（Seedance 2.5 与 2.0 语法分开禁混写）」——镜头规则库被塞了一句模型语法口径。写死数字：storyboard-sheet-template.md:29 把「段」定义为投喂生成单元并写死 ≤15 秒 → 槽 unit_max_seconds（已声明）；SKILL.md:187 与 camera-system.md:169/:78 常规镜头 ≤30%、侧面 ≤15%、大仰俯各 ≤3 次/集、荷兰角每集 ≤1；:188 站桩说话 ≤3 秒（economy:135/:140/:156 同口径 + :277 对话段 15 秒 ≥6 次开口、:292 每 15 秒 1 处 OS 补位）→ 15 是旧单段上限，与 unit_max_seconds 同源；camera-system.md:38 与 SKILL.md:194 人物特写 25%~40%、镜数 <6/<10 不判（机检 C18n/C18p 口径）；SKILL.md:205/:216-218 与 sheet 的格数下限（文戏 4 格 2×2、打戏 6 格 2×3、玄幻群战 8~9 格）、七态动作相位、plot-deduction-grid.md:81 图PDG 不占投喂素材槽；sheet:332 口型纪律阈值 ≥4 字/秒。这些格数/占比是工艺常数、不随路线变，故意不声明为槽（宁缺毋滥）。悬空引用核对（一律不进 files）：SKILL.md:26/:116 的总控 references/h3-adapter.md 不存在；§八索引里的 references/scene-space-adaptation.md（:272）与 references/segment-linkage.md（:274）两份本门文件不存在（segment-linkage 自称是指针、内容已迁总控 segment-splicing.md，但连指针文件都没落）；:36 与 :272 引用的 style-bible/style-lock-protocol.md 也不在 live 树。scripts/check_p45.py 故意不进 files：可执行脚本非原文注入，由 tests/test_repair_rules.py 与本门 :275 的交付前硬门调用。requires 故意为空：本门挂在 base 包（limits/caps 全空）的 P3 上，数值谓词会让 base 装配抛 PackError；而它真正的前提（段长上限、参考图额度）已经用 slots 表达、由路线包填。"
+}

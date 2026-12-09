@@ -1,0 +1,22 @@
+{
+  "id": "sd-decision-engine",
+  "title": "导演决策层：情境映射、情绪锚点表与构图雷区判定",
+  "stage_affinity": ["P0"],
+  "provides": {
+    "shells": [],
+    "discipline": ["camera_selection", "emotion_anchor", "beat_splitting", "composition_guardrail", "ip"]
+  },
+  "requires": {},
+  "slots": {},
+  "files": {
+    "core": "sd-decision-engine/SKILL.md",
+    "context_mapping": "sd-decision-engine/references/context-mapping.md",
+    "emotion_anchor_table": "sd-decision-engine/references/emotion-anchor-table.md",
+    "forbidden_zone": "sd-decision-engine/references/forbidden-zone-whitelist.md"
+  },
+  "tests": [
+    "tests/test_route_skill.py",
+    "tests/test_skill_templates.py"
+  ],
+  "coverage_notes": "files 四键 = slice_context.py STAGE_FILES[\"P0\"] 里本门的全部路径（:29-32），同时等于 registry.py LOCK_FILES 里的四行（:405-408），两份清单逐字一致，可被 binding.files 全键选中。壳覆盖：无——本门只回答「这场戏该用什么镜头」，SKILL.md:32 明确不产出投喂提示词、:42 不定时长、:99 不写焦段数值细节，三套壳（wan7/seedance7/h3_en4）都不经过这里，故 provides.shells 留空数组（按契约 []= 与出镜壳无关、不参与壳匹配），不塞猜测值。原文级壳归属（修订 3）：四份原文全部保持字符串、不标 shells——context-mapping.md 的情境映射与 80/15/5 权重、emotion-anchor-table.md 的 6 列锚点表、forbidden-zone-whitelist.md 的 A/B 双态雷区都是「选什么镜头」的判据，换任何壳都成立；:15 与 :134 引用的「15 秒完播率公式」是段长口径（该走 unit_max_seconds，但本门不产时长、权威在总控），不足以构成壳专属。写死数字（本门的是创作常数、不随路线变，故 slots 留空；若要槽化得先定 owner）：SKILL.md:21/:58-61 权重 80/15/5 与 :104 核心组合 80% 锁死；:51 与 :103 节拍数 3-5；:61 增强项每段最多 1 镜；:55 情境 ID 基础表 12 个 + 进阶表 3 个（context-mapping.md:42/:61 同步写死）；:117 A 类雷区 7 条 + B 类 7 条；:70 输出表 6 列。模型专属内容混入（本门名义上模型无关，实际有四处泄漏，P4 期改槽位或删除）：SKILL.md:29 把 A 锁的候选项按模型名罗列（Seedance 2.5 / 2.0 / MiniMax H3 三选一）——虽是指针性质，但字面模型名进了一个纪律门；SKILL.md:30 指到 short-drama-director/references/camera-specs-15rules.md 作为规格上位权威，该文件在 live 树不存在（只在 _archive），链是断的；SKILL.md:32 指到 references/h3-adapter.md（同样只存在于 _archive），并把「七段式 / H3 六段式」两套壳名写进正文，h3 与 wan 的差异应由 binding 决定而不是本门复述；:43 把 BGM 归属指到 sd-qc-engine 的两份文件（sound-design-template.md / post-music-sound-design.md，均不存在）。context-mapping.md 里还嵌了两条别处的口径：:15 与 :134 引用「15 秒完播率黄金公式」并按 15 秒结构分配情境——这个 15 是旧 2.0 档的单段上限，属 unit_max_seconds 该管的数；:135 把「常规镜头 ≤30%」当既有铁律引用（权威实为 sd-storyboard-engine/references/short-drama-camera-system.md:169）。requires 故意为空：本门挂载在 base 包（config/route_packs.json 里 limits/caps 全空）的 P0 上，任何 requires 谓词都会让 base 装配抛 PackError、破坏与 slice_context 的等价性验证。"
+}
