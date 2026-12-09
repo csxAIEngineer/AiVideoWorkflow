@@ -1,16 +1,27 @@
 """Images and narrations attached when a project is first started."""
 
 import json
+import logging
 import re
 from pathlib import Path
 
-from end.board_shots import PLACEHOLDER_PROMPT, shots_are_placeholder
-from end.workflow_from_spec import _clamp_duration, _is_upload_id, _reference_ids
+from end.board_shots import (
+    PLACEHOLDER_PROMPT,
+    record_packing_failures,
+    shots_are_placeholder,
+    warn_packing_failures,
+)
+from end.packing_gate import OWNER_BOARD
+from end.workflow_from_spec import MIN_SECONDS, _clamp_duration, _is_upload_id, _reference_ids
+
+_LOG = logging.getLogger(__name__)
 
 UNREAD = "尚未读图"
 
 MAX_MATERIALS = 8
 INTAKE_NAME = "intake.json"
+# 挂进看板产物 ``packing_failures`` 时的分账名：与看板自己那段互不覆盖。
+INTAKE_SOURCE = "intake"
 
 
 def material_title(filename, index):
@@ -658,7 +669,13 @@ def _retarget_names(names, upload_ids, owners):
     return result[:8]
 
 
-def _place_narration(shots, records, owners):
+def _place_narration(shots, records, owners, locks=None, report=None):
+    """把每张上传图的旁白挂到用它的那一镜；没有镜头承接时按占位补一镜。
+
+    ``report`` 传 list → 占位那一镜的时长**不钳位**：旁白量换算出的秒数原样落，越窗只往
+    ``report`` 里落一条 ``Failure``（``owner=storyboard``、``code=EXT-PACK-01``）。不传 = 旧的
+    静默钳位，留给还没接住失败的调用方（见 ``_clamp_duration`` 上面那张 TODO 表）。
+    """
     used = set()
     for shot in shots:
         if not isinstance(shot, dict):
@@ -692,7 +709,8 @@ def _place_narration(shots, records, owners):
             used.add(upload_id)
             break
     for item, _dropped in records:
-        asset_id = owners.get(str(item["id"]))
+        upload_id = str(item["id"])
+        asset_id = owners.get(upload_id)
         if not asset_id:
             continue
         referenced = False
@@ -703,10 +721,19 @@ def _place_narration(shots, records, owners):
         if referenced or not shots_are_placeholder(shots):
             continue
         narration = item.get("narration") or ""
+        if isinstance(report, list):
+            # P2/A4：旁白换算出的秒数越窗时**原样落**，只登记一条失败。这一层钳掉等于在还没有
+            # 分镜的时候替封装稿决定时长——没人看得见少了几秒。空旁白仍是 4s 占位（那由
+            # ``_clamp_duration`` 的尾部分支给，两条路径同一个数）。
+            seconds = _clamp_duration(None, narration, locks=locks, report=report,
+                                      scope="素材 %s 旁白占位" % upload_id, owner=OWNER_BOARD,
+                                      min_seconds=MIN_SECONDS)
+        else:
+            seconds = _clamp_duration(None, narration)
         shots.append(
             {
                 "id": _shot_id(shots),
-                "duration": _clamp_duration(None, narration),
+                "duration": seconds,
                 "prompt": narration or PLACEHOLDER_PROMPT,
                 "images": [asset_id],
                 "dialogue": "",
@@ -752,18 +779,29 @@ def _drop_standin(kept, shots, standin, replacement_id):
             shot["end_image"] = replacement_id
 
 
-def bind_upload_references(spec, items=None, extra_ids=None):
-    """Uploads stay out of the asset list. A generated still references each one."""
+def bind_upload_references(spec, items=None, extra_ids=None, report=None):
+    """Uploads stay out of the asset list. A generated still references each one.
+
+    P2/A4：绑定上传素材时算出的那条时长**不再被静默压小**。越窗只出结构化失败——
+    调用方给了 ``report``（list）就并进那条通道（封装/机检那侧的出口），同时始终落在
+    返回值的 ``packing_failures`` 字段上并打一条 WARNING，见 ``_place_narration``。
+    路线身份同看板：只从 ``spec["locks"]`` 取，读不到按默认包的窗报数——数已经不压了，
+    差的只是文案引用哪条上限；下游那侧把本字段接进返修/paused 的还欠一次接线。
+    """
     spec = spec if isinstance(spec, dict) else {}
     raw_assets = spec.get("assets")
     assets = [item for item in (raw_assets or []) if isinstance(item, dict)] if isinstance(raw_assets, list) else []
     shots = spec.get("shots")
     if not isinstance(shots, list):
         shots = []
+    collected = report if isinstance(report, list) else []
+    mark = len(collected)
+    locks = spec.get("locks") if isinstance(spec.get("locks"), dict) else None
     upload_ids = _collect_upload_ids(assets, shots, items, extra_ids)
     if not upload_ids:
         spec["assets"] = assets
         spec["shots"] = shots
+        record_packing_failures(spec, [], INTAKE_SOURCE)
         return spec
 
     dropped = {}
@@ -846,12 +884,20 @@ def bind_upload_references(spec, items=None, extra_ids=None):
                 shot["end_image"] = target
             else:
                 shot.pop("end_image", None)
-    _place_narration(shots, _upload_records(upload_ids, items, dropped), owners)
+    _place_narration(shots, _upload_records(upload_ids, items, dropped), owners,
+                     locks=locks, report=collected)
     spec["assets"] = kept
     spec["shots"] = shots
+    mine = collected[mark:]
+    # 空账也走这条：本层上一轮留下的条目要跟着这次的真实数撤掉，别留旧账。
+    record_packing_failures(spec, mine, INTAKE_SOURCE)
+    # 立项这一层还没有能接住失败的环（封装/机检在下游，见回报），至少把数留着、把话说出来。
+    warn_packing_failures(
+        mine, "上传素材旁白换算出的时长越本路线时长窗（intake 不压数，原值交下游）", log=_LOG
+    )
     return spec
 
 
-def merge_intake(spec, items):
+def merge_intake(spec, items, report=None):
     """Point every upload at a generated asset, and keep its narration on that shot."""
-    return bind_upload_references(spec, items)
+    return bind_upload_references(spec, items, report=report)

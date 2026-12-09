@@ -2,11 +2,15 @@
 
 import ast
 import json
+import logging
 import re
 import time
 
+from end.packing_gate import OWNER_BOARD
 from end.prompt_gate import delivery_units
-from end.workflow_from_spec import MAX_SHOT_REFERENCES, _clamp_duration
+from end.workflow_from_spec import MAX_SHOT_REFERENCES, MIN_SECONDS, _clamp_duration
+
+_LOG = logging.getLogger(__name__)
 
 PLACEHOLDER_PROMPT = "按这张资产图演这一镜"
 _NAME_STOP = {
@@ -654,8 +658,71 @@ def bind_feed_document(feed, assets):
     return body, groups
 
 
-def shots_from_storyboard(value, assets=None):
-    """One canvas shot per storyboard row. Empty when the body is not a shot list."""
+# ---------------------------------------------------------------- P2/A4：越窗时长的可见出口
+# 看板是**投影**，不是裁决处：行上的秒数照原样落，越窗只登记一条 ``Failure``。
+# 把 50 压成 45（或把 3 抬成 4）等于程序替模型改稿，而且下游没人看得出少了 5 秒。
+# 字段名沿用 ``skeleton["packing_failures"]`` 的先例；``source`` 分账——看板与 intake 各自刷新
+# 自己那一段，谁也不会把别人的失败抹掉，也不会让同一层留下上一次的陈旧条目。
+PACKING_FAILURES_KEY = "packing_failures"
+BOARD_SOURCE = "board"
+
+
+def _failure_entry(failure, source):
+    """``Failure`` → JSON-safe 条目：看板产物随 ``spec.json`` 直写，dataclass 对象进不去。"""
+    return {
+        "source": source,
+        "owner": str(getattr(failure, "owner", "") or ""),
+        "code": str(getattr(failure, "code", "") or ""),
+        "message": str(getattr(failure, "message", "") or ""),
+        "scope": str(getattr(failure, "scope", "") or ""),
+        "fix_hint": str(getattr(failure, "fix_hint", "") or ""),
+    }
+
+
+def packing_failures(spec):
+    """看板产物上已登记的结构化失败（只读视图）。"""
+    listed = (spec or {}).get(PACKING_FAILURES_KEY)
+    return [entry for entry in listed if isinstance(entry, dict)] if isinstance(listed, list) else []
+
+
+def record_packing_failures(target, failures, source):
+    """把本层这次收集的失败刷进 ``target[packing_failures]``（就地改，返回同一个 dict）。
+
+    空账且本层没留过条目 → 整个键撤掉：健康项目不该凭空多一个字段。
+    """
+    if not isinstance(target, dict):
+        return target
+    listed = target.get(PACKING_FAILURES_KEY)
+    others = [
+        entry
+        for entry in (listed if isinstance(listed, list) else [])
+        if not (isinstance(entry, dict) and entry.get("source") == source)
+    ]
+    fresh = [_failure_entry(failure, source) for failure in (failures or [])]
+    if others or fresh:
+        target[PACKING_FAILURES_KEY] = others + fresh
+    else:
+        target.pop(PACKING_FAILURES_KEY, None)
+    return target
+
+
+def warn_packing_failures(failures, label, log=None):
+    """兜底必须可观测（同 ``storyboard_skeleton`` 那条 WARNING）：命中就打印，绝不静默。"""
+    lines = [str(getattr(failure, "line", lambda: failure)()) for failure in (failures or [])]
+    if lines:
+        (log if log is not None else _LOG).warning("%s：%s", label, "；".join(lines))
+    return lines
+
+
+def shots_from_storyboard(value, assets=None, locks=None, report=None):
+    """One canvas shot per storyboard row. Empty when the body is not a shot list.
+
+    ``report`` 传 list → **不再钳位**：越窗的秒数原样落在行上，同时往 ``report`` 里落一条
+    ``Failure``（``owner=storyboard`` = L4 escalate 的路由键，``code=EXT-PACK-01`` = G1 时长窗）。
+    ``locks`` 只用来问本路线的时长窗——旧代码连路线都不问，45 秒路线的镜头会被**默认包**压掉。
+    不传 ``report`` = 旧的静默钳位，原样保留给还没接住失败的调用方（见 ``_clamp_duration`` 的 TODO）。
+    """
+    strict = isinstance(report, list)
     shots = []
     for index, row in enumerate(storyboard_rows(value)):
         prompt = _prompt(row)
@@ -663,6 +730,7 @@ def shots_from_storyboard(value, assets=None):
             continue
         dialogue = _dialogue(row)
         duration_raw = _duration_value(row)
+        shot_id = _shot_id(row, index)
         blob = "\n".join(
             str(row.get(key) or "")
             for key in (
@@ -676,10 +744,16 @@ def shots_from_storyboard(value, assets=None):
                 "scene_ref",
             )
         )
+        if strict:
+            duration = _clamp_duration(duration_raw, dialogue, locks=locks, report=report,
+                                       scope="镜头 %s" % shot_id, owner=OWNER_BOARD,
+                                       min_seconds=MIN_SECONDS)
+        else:
+            duration = _clamp_duration(duration_raw, dialogue)
         shots.append(
             {
-                "id": _shot_id(row, index),
-                "duration": _clamp_duration(duration_raw, dialogue),
+                "id": shot_id,
+                "duration": duration,
                 "prompt": prompt,
                 "images": _images(row, assets, blob),
                 "dialogue": dialogue,
@@ -702,25 +776,45 @@ def _shots_for_units(current, units):
     return made
 
 
-def apply_storyboard_shots(spec):
-    """Fill shots from the storyboard when the canvas list is empty or a stand-in."""
+def apply_storyboard_shots(spec, report=None):
+    """Fill shots from the storyboard when the canvas list is empty or a stand-in.
+
+    P2/A4：这条重写路径不再静默钳时长。行照原样落，越窗只出失败——``report``（调用方给的
+    list，机检/封装那侧的通道）+ 看板产物自己的 ``packing_failures`` 字段 + 一条 WARNING。
+    既不丢行，也不把秒数改小。画布已是用户真实行时这条路径根本没跑，本层旧账随之撤掉。
+
+    路线身份只从 ``spec["locks"]`` 取（``read_locks(folder)`` 在调用方手里，本层没有 folder）：
+    读不到就按默认包的窗报数——**数已经不压了**，差的只是那句文案引用哪条上限。
+    """
     spec = spec if isinstance(spec, dict) else {}
     current = spec.get("shots") if isinstance(spec.get("shots"), list) else []
-    derived = shots_from_storyboard(spec.get("storyboard"), spec.get("assets"))
     placeholder = shots_are_placeholder(current)
-    wrote = bool(derived) and placeholder
-    if not wrote:
-        if placeholder and not derived:
+    collected = report if isinstance(report, list) else []
+    mark = len(collected)
+    mine = []
+    updated = None
+    if placeholder:
+        locks = spec.get("locks") if isinstance(spec.get("locks"), dict) else None
+        derived = shots_from_storyboard(spec.get("storyboard"), spec.get("assets"),
+                                        locks=locks, report=collected)
+        mine = collected[mark:]
+        if derived:
+            updated = dict(spec)
+            updated["shots"] = derived
+        else:
             from end.prompt_gate import delivery_units
 
             units = delivery_units(spec.get("feed"))
             if units:
                 updated = dict(spec)
                 updated["shots"] = _shots_for_units(current, units)
-                return updated
-        return spec
-    updated = dict(spec)
-    updated["shots"] = derived
+    if updated is None:
+        # 这一轮没写行（画布已是真实行，或分镜没有可用行）：本层旧账跟着撤掉，别挂着上一次的红灯。
+        if PACKING_FAILURES_KEY not in spec:
+            return spec
+        updated = dict(spec)
+    record_packing_failures(updated, mine, BOARD_SOURCE)
+    warn_packing_failures(mine, "分镜行的时长越本路线时长窗（看板只投影：不丢行、不把秒数改小）")
     return updated
 
 
