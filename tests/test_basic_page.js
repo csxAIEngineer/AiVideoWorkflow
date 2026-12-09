@@ -255,7 +255,11 @@ const routeSource = [
 // 内部字段，验证它们**上不了选项文字**。
 function packRow(id, label, badge, price, unitMax, presets) {
   return {
-    id: id, label: label, badge: badge, desc: label + " 说明", price_hint: price,
+    // short = 下拉里显示的那一行（名字 + 秒数）。真实数据来自 config/route_packs.json 的
+    // label.short；badge/单段/价格走 hover title，不在选项里拼（拼过，出现过
+    // 「HappyWan · 单段 ≤45 秒 · 高速 · 单段 ≤45s」这种同一数字两遍）。
+    id: id, short: label + " " + unitMax + "秒", label: label, badge: badge,
+    desc: label + " 说明", price_hint: price,
     unit_seconds: [2, unitMax], smart_duration: true, total_presets: presets,
     ref_slots: { image: 9, video: 1, audio: 1 }, resolutions: [720], ratios: ["16:9"],
     render_allowed: true, tier: "t", platform: "minimax", host: "http://127.0.0.1:9999",
@@ -325,6 +329,7 @@ function routeHarness() {
     send: send, briefEl: briefEl, modelEl: modelEl, templateEl: templateEl,
     calls: calls, durationCalls: durationCalls, alerts: alerts, box: box,
     optionTexts() { return select.children.map((item) => item.textContent); },
+    optionTitles() { return select.children.map((item) => item.title || ""); },
     createCalls() { return calls.filter((row) => row[0] === "projects.create"); },
     lastDuration() { return durationCalls[durationCalls.length - 1]; },
     hintShown() { return !hint.classList.contains("hidden") && !!hint.textContent; },
@@ -378,7 +383,13 @@ async function testRouteGate() {
   assert.strictEqual(many.context.selectedRoutePackId(), "");
   assert.strictEqual(many.send.disabled, true, "未选路线 → 发送按钮 disabled");
   assert.strictEqual(many.optionTexts()[0], "选出镜路线");
-  assert.strictEqual(many.optionTexts()[1], "云端标清 · 标清 · 单段 ≤30s · 1 元/条");
+  assert.strictEqual(many.optionTexts()[1], "云端标清 30秒", "选项文字只留短名");
+  assert.ok(!many.optionTexts()[1].includes("·"), "短名里不该再有分隔符（说明拼接回来了）");
+  // 信息不许丢：badge / 单段窗 / 价格 / 参考位 都要在 hover title 里
+  const title = many.optionTitles()[1];
+  assert.ok(title.includes("单段 2–30 秒"), title);
+  assert.ok(title.includes("参考位 图9"), title);
+  assert.ok(title.includes("云端标清 说明"), title);
   const blob = many.optionTexts().join("|") + "|" + many.label.title;
   assert.ok(!blob.includes("minimax") && !blob.includes("127.0.0.1"), "选项不许出现 platform/host 等内部字段");
   assert.strictEqual(many.hint.textContent, "先选出镜路线，再发第一句");

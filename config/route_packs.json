@@ -418,6 +418,7 @@
       "status": "active",
       "inherits": "base",
       "label": {
+        "short": "HappyWan 45秒",
         "zh": "HappyWan · 单段 ≤45 秒",
         "desc": "单段最长 45 秒：45 秒内的片子一次出，更长自动分段（60 秒 2 段、5 分钟 7 段）。24fps，出片 480P。"
       },
@@ -603,6 +604,7 @@
       "status": "active",
       "inherits": "base",
       "label": {
+        "short": "Wan 3.0 30秒",
         "zh": "万相 3.0 · 30 秒",
         "desc": "单段最长 30 秒：30 秒内一次出，更长自动分段。与改造前的 h3 锁语义等价（出片走 Wan 3.0，壳用 wan7）。"
       },
@@ -773,6 +775,7 @@
       "status": "deprecated",
       "inherits": "base",
       "label": {
+        "short": "MiniMax H3 15秒",
         "zh": "MiniMax H3 · 15 秒（已弃用）",
         "desc": "OmniRef 本地档；unit 4–15，壳 h3_en4，无协议级续写。"
       },
@@ -921,6 +924,7 @@
       "status": "active",
       "inherits": "base",
       "label": {
+        "short": "Seedance 提示词",
         "zh": "即梦 Seedance · 只交付提示词",
         "desc": "render_allowed=false：不出片，交付投喂稿与机检报告。"
       },

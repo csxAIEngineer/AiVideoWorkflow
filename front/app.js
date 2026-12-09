@@ -6164,15 +6164,13 @@ function appendRouteOption(el, value, text, title) {
   return option;
 }
 
-// 选项文字：label + badge + 单段上限 + 价格口径，四个字段全来自投影；缺哪个就少一段，
-// 页面不补自己想的数字（platform / host / 包内部字段一概不上来）。
+// 选项文字 = 包里的 `short`（名字 + 秒数），一行的事。badge/单段/价格/参考位这些
+// 全部走 hover 的 title（见 routeTitleFor），不在选项里拼——拼出来是这样两行：
+//   HappyWan · 单段 ≤45 秒 · 高速 · 单段 ≤45s · 480P 0.45元/秒
+// label 里已经带"单段 ≤45 秒"，拼接又加一遍，同一个数字出现两次。
+// 短名进包数据（config/route_packs.json 的 label.short），页面不自己截断、不自己拼数字。
 function routeOptionText(row) {
-  const parts = [row.label || row.id];
-  if (row.badge) parts.push(row.badge);
-  const unit = Number(Array.isArray(row.unit_seconds) ? row.unit_seconds[1] : NaN);
-  if (Number.isFinite(unit) && unit > 0) parts.push("单段 ≤" + unit + "s");
-  if (row.price_hint) parts.push(row.price_hint);
-  return parts.filter(Boolean).join(" · ");
+  return String(row.short || row.label || row.id || "");
 }
 
 function fillRouteOptions(state) {
@@ -6209,7 +6207,7 @@ function fillRouteOptions(state) {
     return;
   }
   appendRouteOption(el, "", ROUTE_PLACEHOLDER_TEXT, "出镜路线：必选，选了才发得出第一句。");
-  routePacks.forEach((row) => appendRouteOption(el, row.id, routeOptionText(row), row.desc || ""));
+  routePacks.forEach((row) => appendRouteOption(el, row.id, routeOptionText(row), routeTitleFor(row)));
   // 只有一个可见包 → 自动选中；多个 → 停在空占位，必须人来点。判据只看条数，不认包名。
   const auto = routePacks.length === 1 ? routePacks[0].id : "";
   el.value = keep || auto;

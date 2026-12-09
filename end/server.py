@@ -3195,6 +3195,9 @@ def _pack_row(pack_resolver_module, index, pack_id):
                if isinstance(v, (int, float)) and not isinstance(v, bool)]
     return {
         "id": str(pack.id or pack_id),
+        # short = 下拉里的选项文字（名字 + 秒数）。完整信息在 desc/badge/price_hint/unit_seconds，
+        # 前端把它们放进 hover title，不在选项行里堆——堆出来会出现「单段 ≤45 秒 · 单段 ≤45s」这种重复。
+        "short": str(((index.get(pack_id) or {}).get("label") or {}).get("short") or "") or label_zh,
         "label": label_zh,
         "desc": label_desc,
         "badge": str(ui.get("badge") or ""),
