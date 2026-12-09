@@ -782,6 +782,8 @@ class ProjectApiTest(unittest.TestCase):
                 {
                     "brief": "雨夜车站",
                     "debug_llm": False,
+                    # 立项必带路线（P3-D）：本文件测素材/声轨，路线取本端可见的默认那条。
+                    "route_pack": "wan3-30",
                     "materials": [
                         {
                             "filename": "车站.png",
@@ -823,6 +825,7 @@ class ProjectApiTest(unittest.TestCase):
                 "projects.create",
                 {
                     "brief": "基于这些素材做广告",
+                    "route_pack": "wan3-30",
                     "materials": [
                         {
                             "filename": "海边.png",
@@ -864,6 +867,7 @@ class ProjectApiTest(unittest.TestCase):
                 "projects.create",
                 {
                     "brief": "猫咪【菜花.jpg】测试，",
+                    "route_pack": "wan3-30",
                     "materials": [
                         {
                             "filename": "菜花.jpg",
@@ -897,6 +901,7 @@ class ProjectApiTest(unittest.TestCase):
                 "projects.create",
                 {
                     "brief": "雨夜车站",
+                    "route_pack": "wan3-30",
                     "materials": [
                         {
                             "filename": "车站.png",
@@ -948,7 +953,7 @@ class ProjectApiTest(unittest.TestCase):
             with patch("end.server.start_drill", side_effect=keep):
                 payload = self.rpc(
                     "projects.create",
-                    {"brief": "雨夜的车", "debug_llm": False, "soundtrack": mode},
+                    {"brief": "雨夜的车", "debug_llm": False, "soundtrack": mode, "route_pack": "wan3-30"},
                 )["result"]
             self.assertEqual(payload["progress"]["soundtrack"], stored)
             project = read_project(payload["id"])
@@ -964,7 +969,7 @@ class ProjectApiTest(unittest.TestCase):
         with patch("end.server.start_drill", side_effect=keep):
             payload = self.rpc(
                 "projects.create",
-                {"brief": "只有音乐", "soundtrack": "music"},
+                {"brief": "只有音乐", "soundtrack": "music", "route_pack": "wan3-30"},
             )["result"]
         self.assertEqual(payload["progress"]["soundtrack"], "off")
         noted = read_project(payload["id"])

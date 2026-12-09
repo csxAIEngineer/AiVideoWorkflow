@@ -3240,7 +3240,12 @@ def route_pack_rows(client):
 
 
 def route_pack_default_id(client):
-    """本端默认选中的路线 = 空锁值翻译出来的那一条（数据侧 alias_of 的 "" 键，不在这写死包名）。"""
+    """本端默认选中的路线 = 空锁值翻译出来的那一条（数据侧 alias_of 的 "" 键，不在这写死包名）。
+
+    **只读口径**：它是 ``video.packs.list`` 的 ``default``、以及老项目「没选路线时按哪条跑」的出处。
+    立项不从这里取默认值（``route_pack_for_create`` 才是写入口径）——把这里的兼容当放行，
+    就等于让前端漏传路线静默落到另一条路线上。
+    """
     rows = route_pack_rows(client)
     try:
         fallback = str(pack_resolver.pack_for_locks({"model": ""}) or "")
@@ -3252,13 +3257,67 @@ def route_pack_default_id(client):
     return rows[0]["id"] if rows else ""
 
 
-def route_pack_for_write(pack_id, client):
-    """校验用户选的包在本端可见，返回投影行；不可见/读不到 → RpcError（前端不许猜包名）。"""
+def route_pack_for_write(pack_id, client, rows=None):
+    """校验用户**显式选的**包在本端可见，返回投影行；不可见/读不到 → RpcError（前端不许猜包名）。
+
+    这是「已经拿定一条包来写」的口径：空串 = 没拿定，落不进任何一行 → 400。
+    立项要的是另一套（缺路线时自动选唯一包 / 否则报必选），见 ``route_pack_for_create``。
+    ``rows`` 只是给同一请求复用一份投影（免得读两遍包表），不改变判据。
+    """
     wanted = str(pack_id or "").strip()
-    for row in route_pack_rows(client):
+    for row in (route_pack_rows(client) if rows is None else rows):
         if row["id"] == wanted:
             return row
     raise RpcError(400, "这条路线现在不能选：%s" % (wanted or "(空)"))
+
+
+# 立项缺路线的稳定机器可读标记：**同时**写进 error.data.code 与 error.message 前缀。
+# 为什么要两遍：RPC 通道 ``_rpc_body`` 确实带 data（结构化、前端按字段判），但小程序/web 的
+# rpc() 只把 error.message 抛给界面（历史如此，且 503/400 的既有文案判据都落在 message 上）。
+# 只给 data 会让「只读 message 的客户端」继续靠猜中文文案；只给前缀就又回到文案即协议。
+# 字符串本身是契约（见 miniprogram/docs/CONTRACT.md §2.1 与 §2.6），改它 = 破坏前端。
+ROUTE_REQUIRED_MARK = "ROUTE_PACK_REQUIRED"
+
+
+def route_required_error(client):
+    """缺路线且本端不止一条可见包 → 400 带稳定标记。
+
+    错误体里**只有标记与端名**：没有可用包列表，也没有任何「不然就用这条」的兜底路线。
+    包列表的唯一出处仍是 ``video.packs.list`` 的投影——把列表塞进报错等于开出第二个真源。
+    """
+    return RpcError(
+        400,
+        "%s: 先选一条路线再立项（本端 %s）" % (ROUTE_REQUIRED_MARK, client),
+        {"code": ROUTE_REQUIRED_MARK, "field": "route_pack", "client": client},
+    )
+
+
+def route_pack_for_create(pack_id, client):
+    """**立项**口径：新项目必须落在本端一条可见路线上，不再回落默认包。
+
+    与读取口径（``route_pack_default_id`` / ``project_route_pack_id`` / ``default_model_lock_value``）
+    刻意分开：老项目没 ``locks.route`` 也没 ``progress.route_pack`` 时，读侧照旧按「空锁值翻出来的
+    那条默认包」解释，好让 194 份历史 locks 照常跑；**这套兼容绝不构成写入侧的放行**——立项时
+    缺路线不能理解成「那就是默认包」，否则前端漏传一次就把用户静默落到另一条路线上。
+
+    规则（全部从投影推导，一个包名都不写死）：
+      * 包表读不到 → 503（先于任何放行，绝不「没选就用默认包」）；未知端 → 400；
+      * 该端一条可见包都没有 → 503（数据问题，不是用户没选，报必选只会把人引进死路）；
+      * 没传路线且可见投影**恰好一条** → 自动取那一条（mini 今天只有默认包，不该被"必选"卡死；
+        哪天表里给它加第二条，这条规则自动翻转成必选，无需改代码）；
+      * 没传路线且可见投影 ≥2 条 → 400 + ``ROUTE_PACK_REQUIRED``；
+      * 传了包 → 走 ``route_pack_for_write`` 的可见性判据（不在投影里 → 400「这条路线现在不能选」）。
+    """
+    rows = route_pack_rows(client)          # 表坏 → 503；未知 client → 400，都在放行之前
+    wanted = str(pack_id or "").strip()
+    if not wanted:
+        if not rows:
+            raise RpcError(503, "这个端现在没有可选路线（%s）" % client)
+        if len(rows) == 1:
+            wanted = rows[0]["id"]
+        else:
+            raise route_required_error(client)
+    return route_pack_for_write(wanted, client, rows)
 
 
 def route_lock_value(pack_id):
@@ -3657,13 +3716,17 @@ def rpc_create_project(params):
     hook = params.get("hook_required")
     if isinstance(hook, str):
         hook = hook.strip().lower() in ("1", "true", "yes", "on")
-    # 路线包（P3-C）：立项页下拉选的那条路线。校验放在写盘之前——不可见的包（new /
-    # deprecated / 别的端专属）在这里就 400，不会留下一个「界面显示 A 路线、后端按默认
-    # 路线跑」的项目。client 由前端声明（basic / pro / mini），缺省按 Basic 口径。
+    # 路线包（P3-C）：立项页下拉选的那条路线。校验放在写盘之前——不可见的包（deprecated /
+    # 别的端专属）在这里就 400，不会留下一个「界面显示 A 路线、后端按默认路线跑」的项目。
+    # client 由前端声明（basic / pro / mini），缺省按 Basic 口径。
+    # P3-D 硬约束：立项**必须**带路线（``route_pack_for_create``）。缺 route_pack 时不再回落
+    # 默认包——该端可见投影恰好一条才自动选定（mini 今天只有默认包，不该被"必选"卡死），
+    # 多条则 400 + ``ROUTE_PACK_REQUIRED``。老项目的读取兼容走另一条路（见
+    # ``project_route_pack_id`` / ``default_model_lock_value``），它不构成这里的放行。
     route_client = str(params.get("client") or PACK_LIST_DEFAULT_CLIENT).strip().lower()
     requested_route = str(params.get("route_pack") or "").strip()
-    route_pack_id = route_pack_for_write(requested_route, route_client)["id"] if requested_route else ""
-    route_lock = route_lock_value(route_pack_id) if route_pack_id else ""
+    route_pack_id = route_pack_for_create(requested_route, route_client)["id"]
+    route_lock = route_lock_value(route_pack_id)
     if hook or route_pack_id:
         from locks import read_locks, write_locks
 
@@ -3713,7 +3776,8 @@ def rpc_create_project(params):
             "lock_machine": True,
             # 立项选定的路线（pack id）。progress 是既有持久通道（progress_json 整块入库，
             # store_rows.COLUMNS 不认的顶层键不会落，所以路线记在这里而不是 project 顶层）。
-            # 空 = 用户没选，后端按默认路线（alias_of 的 "" 键）走，与改造前逐位一致。
+            # 新项目恒非空（P3-D 硬约束：单包端由服务端自动选定）；读到的空值只可能来自
+            # 历史项目，那时按默认包解释（``default_model_lock_value``），不追溯改写。
             "route_pack": route_pack_id,
         },
         "cloud_log": "",

@@ -629,7 +629,8 @@ class ModeAndServerTest(unittest.TestCase):
 
         with patch.object(server, "start_drill", side_effect=fake_start), \
                 patch.object(server, "submit_agent_task", return_value=True):
-            view = server.rpc_create_project({"brief": "拍一支片子。", "mode": "fast"})
+            view = server.rpc_create_project({"brief": "拍一支片子。", "mode": "fast",
+                                                "route_pack": "wan3-30"})
         self.assertEqual(view["mode"], "fast")
         pid = view["id"]
         self.assertEqual(g.read_mode(db.project_dir(pid)), "fast")
@@ -916,7 +917,8 @@ class AspectChoiceTest(unittest.TestCase):
         from locks import read_locks
 
         with patch.object(server, "start_drill", lambda p, **kw: db.write_project(p)):
-            view = server.rpc_create_project({"brief": "一个短片", "mode": "fast", "aspect": "21:9"})
+            view = server.rpc_create_project({"brief": "一个短片", "mode": "fast", "aspect": "21:9",
+                                                "route_pack": "wan3-30"})
         pid = view["id"]
         self.assertEqual(read_locks(db.project_dir(pid)).get("aspect"), "21:9")
         self.assertEqual(view.get("mode"), "fast")

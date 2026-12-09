@@ -150,6 +150,13 @@
                 <input type="checkbox" id="hook" aria-label="前10秒钩子">
                 <span>前10秒钩子</span>
               </label>
+              <!-- 出镜路线：从「设置」条里搬进发送区，**立项前必选**（app.js routeGateState）。
+                   选项文字全部来自后端 video.packs.list 的投影（真源 config/route_packs.json）：
+                   label + badge + 单段上限 + price_hint；页面不写包名、不写秒数、不显示 platform/host。 -->
+              <label id="minimax-video-label" class="model-picker" title="出镜路线由后端 video.packs.list 投影（真源 config/route_packs.json）：可选哪几条、单段多久、几个参考位都来自包表，页面不写数字。">
+                <select id="minimax-video" aria-label="出镜路线"></select>
+              </label>
+              <span id="route-hint" class="debug-note hidden" role="status" aria-live="polite" style="margin:0;white-space:nowrap"></span>
               <button id="settings-toggle" class="settings-toggle" type="button" aria-expanded="false" aria-controls="composer-settings">设置</button>
               <button id="send" type="submit" aria-label="发送">↑</button>
             </div>
@@ -167,9 +174,6 @@
                   <option value="test">千问：测试</option>
                   <option value="prod">千问：生产</option>
                 </select>
-              </label>
-              <label id="minimax-video-label" class="model-picker" title="出镜路线由后端 video.packs.list 投影（真源 config/route_packs.json）：可选哪几条、单段多久、几个参考位都来自包表，页面不写数字。">
-                <select id="minimax-video" aria-label="出镜路线"></select>
               </label>
               <label class="soundtrack-picker" title="拼接之后按每镜旁白合成声音">
                 <select id="soundtrack" aria-label="声轨">
@@ -225,6 +229,6 @@
   <script src="/rpc.js?v=2"></script>
   <script src="/script-edit.js?v=3"></script>
   <script src="/shot-contract-view.js?v=2"></script>
-  <script src="/app.js?v=98"></script>
+  <script src="/app.js?v=99"></script>
 </body>
 </html>

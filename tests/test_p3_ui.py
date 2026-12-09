@@ -192,11 +192,34 @@ class RouteSelectionTest(unittest.TestCase):
         self.assertEqual("h3", locks.get("model"))
         self.assertIn(str(locks.get("route") or ""), ("", "wan3-30"))   # locks.py 落盘由并行 agent 收尾
 
-    def test_b_default_when_nothing_selected(self):
-        view = self._create({"client": "basic"})
-        self.assertEqual("", view["progress"]["route_pack"])
-        # 没选路线 → 不写 model（空锁值由 prepare_locks 落默认包那一格），与改造前逐位相同
-        self.assertIn(self._locks(view["id"]).get("model"), ("", "h3"))
+    def test_b_no_route_is_rejected_when_several_are_visible(self):
+        """basic 有多条可见包时，**不带路线的立项必须被拒**。
+
+        P3-D 的决策（旧行为曾是「回落默认包」：不传 ``route_pack`` → ``progress.route_pack``
+        留空、后端按 ``alias_of[""]`` 那条跑）。回落等于把「前端漏传一次」洗成「用户选了默认」，
+        界面显示 A 路线、后端跑 B 路线就是这么来的。现在写侧必选，读侧兼容另算
+        （老项目没 route 格仍按默认包解释，见 ``test_b_single_pack_client_needs_no_route``
+        与 ``tests/test_route_required.py``）。
+        错误体带稳定标记：前端按 ``data.code`` 显示「先选路线」，不匹配中文文案。
+        """
+        with self.assertRaises(RpcError) as caught:
+            self._create({"client": "basic"})
+        self.assertEqual(400, caught.exception.code)
+        self.assertEqual("ROUTE_PACK_REQUIRED", (caught.exception.data or {}).get("code"))
+        self.assertEqual("route_pack", (caught.exception.data or {}).get("field"))
+        self.assertEqual("basic", (caught.exception.data or {}).get("client"))
+        self.assertFalse(caught.exception.data.get("packs"), "报错里不许夹一份兜底路线列表")
+
+    def test_b_single_pack_client_needs_no_route(self):
+        """边界另一半：本端**只有一条**可见路线时不传也准建（mini 不该被"必选"卡死）。
+
+        自动选定走的是投影计数，不是包名白名单——表里给它加第二条，上一条规则立刻对它生效。
+        """
+        visible = [row["id"] for row in server.route_pack_rows("mini")]
+        self.assertEqual(1, len(visible), "前提：mini 现在只有一条可见路线")
+        view = self._create({"client": "mini"})
+        self.assertEqual(visible[0], view["progress"]["route_pack"])
+        self.assertEqual(visible[0], self._locks(view["id"]).get("route"))
 
     def test_b_invisible_pack_is_rejected(self):
         for pid, client in (("minih3-15", "pro"), ("seedance-prompts", "basic"), ("happywan-45", "mini")):

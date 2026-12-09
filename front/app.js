@@ -15,6 +15,7 @@ const modelEl = document.querySelector("#model");
 const qwenEnvEl = document.querySelector("#qwen-env");
 const minimaxVideoEl = document.querySelector("#minimax-video");
 const minimaxVideoLabel = document.querySelector("#minimax-video-label");
+const routeHintEl = document.querySelector("#route-hint");
 const templateEl = document.querySelector("#template");
 const modelFoot = document.querySelector("#model-foot");
 
@@ -77,7 +78,19 @@ let seamKept = new Set();
 const MAX_MATERIALS = 8;
 const RPC_CLIENT = "basic";     // 本前端在后端路线表里的端名（pro/mini 各自声明自己的）
 let routePacks = [];            // video.packs.list 的用户可见投影（真源 config/route_packs.json）
-let routePackDefault = "";      // 后端给的默认路线，不在这挑包名
+// 后端给的默认路线。**只是参考**：自必选门禁起，它不再被任何地方当「没选就用它」的回落值
+// （唯一的例外是 materialImageCap 收紧素材位——那条只影响上限，见其注释）。
+let routePackDefault = "";
+// 路线控件的文案常量与两个状态。**声明在文件顶**：首屏 syncComposer() 可能早于「路线包选择器」
+// 那一节被求值，常量放下面会踩 const 的暂时性死区（section 里只留规则说明）。
+const ROUTE_PLACEHOLDER_TEXT = "选出镜路线";   // 空值占位：select.value === "" 就是「还没选」
+const ROUTE_UNAVAILABLE_TEXT = "路线列表读不到";
+const ROUTE_UNRECORDED_TEXT = "立项时未记路线";
+const ROUTE_HINT_TEXT = "先选出镜路线，再发第一句";
+const ROUTE_REQUIRED_CODE = "ROUTE_PACK_REQUIRED";   // 后端 projects.create 的标记，只认 code 不认文案
+let routeProjectionError = "";   // 只在提示文案里露一次，不参与任何判定
+let routeProjectionTried = false; // video.packs.list 回过话没有（回话前是「读取中」，不是「读不到」）
+let routeOptionsKey = "";        // 上一次画 option 的指纹；不变就不重画，免得点选途中被冲掉
 
 const JOB_STEPS = ["立项锁定", "赛道分流", "剧本", "资产锁定", "分镜", "提示词封装", "投喂机检", "分镜衔接"];
 const CREW_FALLBACK = [
@@ -1722,6 +1735,7 @@ function syncComposer() {
   const busy = current && !["drilling", "done", "error"].includes(current.status);
   if (modelEl) modelEl.disabled = sending || thinking || busy;
   if (templateEl) templateEl.disabled = sending || !!current;
+  const route = syncRouteControl(current);           // 画路线控件（选项/只读/禁用）并拿门禁状态
   const options = current ? latestOptions(current) : [];
   const replyClosed = !!(current && freeReplyClosed(current));
   if (replyClosed) otherOpen = false;
@@ -1732,7 +1746,10 @@ function syncComposer() {
   briefEl.classList.toggle("hidden", !showInput);
   send.classList.toggle("hidden", !showInput);
   setBriefDisabled(!showInput || sending);
-  send.disabled = !showInput || sending;
+  // 立项门禁：新项目还没选出镜路线（或投影压根读不到）→ 发送按钮保持 disabled，
+  // 旁边一条可见提示说清拦在哪一步。已立项那一路（projects.send_message）不受影响。
+  send.disabled = !showInput || sending || route.blocked;
+  syncRouteNote(route, showInput);
   form.classList.toggle("bare", !showInput);
   const materials = document.querySelector("#materials");
   if (materials) materials.classList.toggle("hidden", !showBrief);
@@ -3668,6 +3685,12 @@ async function startBrief(text) {
   const brief = String(text != null ? text : snapshot.text || "").trim();
   if (!brief || sending) return;
   const items = snapshot.ids.map((id) => draftMaterials.find((item) => item.id === id)).filter(Boolean);
+  // 立项必选出镜路线：syncComposer 已把发送按钮按住，这里再钉一道——回车、程序化调用、
+  // 或以后有人绕过按钮，都同样过不去。**没有路线就不发 projects.create**，不交空串给后端猜。
+  if (!selectedRoutePackId()) {
+    syncRouteNote(routeGateState(current), true);
+    return;
+  }
   sending = true;
   syncComposer();
   try {
@@ -3686,7 +3709,11 @@ async function startBrief(text) {
       // 所以这里必须显式传 "fast"，不能省略（省略会被服务端落成 refine）。
       mode: "fast",
       // 出镜路线：值与可见性都来自 video.packs.list 的投影（后端按 client 过滤 + 校验）。
-      // 空串 = 投影没到位，让后端按默认路线走，不在前端猜包名。
+      // 到这里它必然非空——上面那道 `if (!selectedRoutePackId()) return;` 就是门禁本体。
+      // 旧行为「空串 = 投影没到位，让后端按默认路线走」**已作废**（lead 2026-12-09 决策：
+      // 立项必选；后端同一条改成「多包端不带 route_pack → 400 + error.data.code
+      // = ROUTE_PACK_REQUIRED」，也不替前端猜默认包）。前后端不许一个硬一个软。
+      // 这一行原文被 tests/test_p3_ui.py 按字面钉接线，改成别的写法要同步那条断言。
       route_pack: selectedRoutePackId(),
       client: RPC_CLIENT,
     };
@@ -3703,6 +3730,15 @@ async function startBrief(text) {
     adoptProject(project, true);
   } catch (error) {
     if (redirectIfAuthError(error)) return;
+    if (isRouteRequiredError(error)) {
+      // 前端门禁放行了、后端却说这条立项没带路线（多半是投影过期 / 包被下架）：
+      // 不猜包名、不原样重试。退回空占位 → 发送按钮重新按住 → 提示把人指回下拉。
+      resetRouteChoice();
+      const blocked = routeGateState(current);
+      syncComposer();
+      syncRouteNote({ blocked: true, note: routeGateNote(blocked) }, true);
+      return;
+    }
     alert(error.message || "没有开始");
   } finally {
     sending = false;
@@ -5980,69 +6016,214 @@ async function loadConfig() {
   syncDebugToggle();
 }
 
-// ---------------------------------------------------------------- 路线包选择器（P3-C）
+// ---------------------------------------------------------------- 路线包选择器（P3-C + 立项必选）
 //
 // 这个下拉的**每一个字**都来自 video.packs.list 的投影（真源 config/route_packs.json）：
-// label / badge / price_hint / total_presets / unit_seconds / ref_slots。页面上不再出现
-// 「出镜：云端/本地」那种只读回显，也不写任何秒数与张数。
-// 投影读不到（后端 503/离线）就保留空列表 + 兜底预设：宁可不显示路线，也不编一条。
+// 选项文字 = label + badge + unit_seconds[1] + price_hint；title = desc + 单段区间 + 参考位。
+// 页面上不出现 platform / host / 包内部字段，也不写死任何包名、秒数与张数。
+//
+// 必选纪律（lead 2026-12-09）。后端 `projects.create` 那条已改成「多包端不带 route_pack →
+// 400 + `error.data.code === "ROUTE_PACK_REQUIRED"`，并且不替前端猜默认包」，
+// 前端必须同样硬，所以「空串照发」这个旧行为整体作废：
+//   · 默认值是空占位「选出镜路线」，**不是**后端 default（routePackDefault 退化成参考值，见文件顶注释）；
+//   · 投影读不到（RPC 失败 / 503）或读到了**空数组**（表在、没有 active 包）＝「无可选路线」：
+//     发送区写「路线列表读不到」并按住发送按钮，不猜包名、不因「RPC 没报错」就放行；
+//   · 只有一个可见包时自动选中（不逼人多点一次），多个可见包必须显式选——
+//     判据是**投影条数 === 1**，不是包名白名单，所以 mini 只出 wan3-30 那类端自动成立，
+//     将来加包/换包都不用回来改这里（与后端「单包端自动落那条唯一包、不报错」同一条规则）；
+//   · 万一还是撞回 400 ROUTE_PACK_REQUIRED（投影过期 / 包被下架），`isRouteRequiredError` 认出
+//     那个 code（**只看 code，文案会变**），退回空占位 + 重新按住 + 指回下拉；
+//   · 已立项 → 只读回显立项时那条路线。中途换路线要重算单元划分、段缝与预算，
+//     属后续独立决策，这里不留一个会咬人的入口。
+//
+// 门禁判定复用页面既有的两个状态，不另造一套「是否已立项」：
+//   `current`（点新对话 / 删掉当前项目时被置 null）+ `current.can_reply`（后端说这条还能接着聊）。
+// form submit 的分界就是 `current && current.can_reply ? sendText() : startBrief()`，
+// 于是「还要立项」=== `!(project && project.can_reply)`，同一条式子两处用。
+
+// 控件文案常量与两个模块级状态（ROUTE_* / routeProjectionError / routeOptionsKey）声明在文件顶
+// `routePacks` 旁边：首屏 `syncComposer()` 可能早于本节被求值，放这儿会踩 const 的暂时性死区。
 
 async function loadRoutePacks() {
   try {
     const result = await rpc("video.packs.list", { client: RPC_CLIENT });
+    routeProjectionError = "";
     applyRoutePacks((result && result.packs) || [], (result && result.default) || "");
   } catch (error) {
-    routePacks = [];
-    routePackDefault = "";
-    clearDurationRoute();
-    fillRouteOptions();
-    if (minimaxVideoLabel) {
-      minimaxVideoLabel.title = "路线表读不到（" + ((error && error.message) || "未知错误") + "），页面按默认口径走。";
-    }
+    // 投影失败：**不回落默认路线**（与后端 503 无回落是同一条纪律）。空列表与读不到同一画法。
+    routeProjectionError = String((error && error.message) || "未知错误");
+    applyRoutePacks([], "");
   }
 }
 
 function applyRoutePacks(packs, fallbackDefault) {
+  routeProjectionTried = true;
   routePacks = Array.isArray(packs) ? packs.filter((row) => row && row.id) : [];
   routePackDefault = String(fallbackDefault || "");
   if (routePacks.length && !routePacks.some((row) => row.id === routePackDefault)) {
-    routePackDefault = routePacks[0].id;      // 默认值只从投影里取，不写死包名
+    routePackDefault = routePacks[0].id;      // 参考值只从投影里取，不写死包名
   }
-  fillRouteOptions();
+  syncRouteControl(typeof current === "undefined" ? null : current);
+  syncDurationRoute();                        // 时长预设 + 「单段最多 N 秒会切成几段」跟着选定路线走
+  if (typeof syncComposer === "function") syncComposer();   // 投影常晚于首屏，回来重刷一次门禁
+}
+
+// 已立项那条项目选的是哪条包：读序与后端 `end/server.py:project_route_pack_id` 对齐——
+// `locks.route`（真源形态，可能是字符串或 {pack:…}）优先，其次 `progress.route_pack`（暂存格），
+// 都没有就是「没选定」，返回空串由画法则写成「立项时未记路线」，不猜默认包。
+function projectRoutePackId(project) {
+  const locks = (project || {}).locks || {};
+  const route = locks.route;
+  const fromLocks = route && typeof route === "object" ? String(route.pack || "") : String(route || "");
+  if (fromLocks) return fromLocks;
+  const progress = (project || {}).progress || {};
+  return String(progress.route_pack || "");
+}
+
+function routeGateState(project) {
+  const creating = !(project && project.can_reply);
+  const packsReady = routePacks.length > 0;
+  const chosen = creating ? selectedRoutePackId() : projectRoutePackId(project);
+  const state = {
+    creating: creating,
+    packsReady: packsReady,
+    chosen: chosen || "",
+    // 「有得选却没选」与「压根读不到」是两回事，提示要分开写。
+    notChosen: creating && packsReady && !chosen,
+    unavailable: creating && !packsReady,
+  };
+  state.blocked = state.notChosen || state.unavailable;
+  state.note = state.blocked ? routeGateNote(state) : "";
+  return state;
+}
+
+// 「拿不到包」有三种状态，各有各的话，但行为完全一样：不猜包名、不回落默认、按住发送按钮。
+//   读取中 = RPC 还没回话（首屏那一瞬）；读不到 = RPC 抛错 / 后端 503；空 = 回了但本端没有 active 包。
+function routeUnavailableLabel() {
+  if (!routeProjectionTried) return "出镜路线读取中";
+  if (routeProjectionError) return ROUTE_UNAVAILABLE_TEXT;
+  return "本端没有可选路线";
+}
+
+function routeGateNote(state) {
+  if (state.unavailable) {
+    return routeUnavailableLabel() + (routeProjectionError ? "（" + routeProjectionError + "）" : "") + "，发送先停住";
+  }
+  return ROUTE_HINT_TEXT;
+}
+
+// 后端「这条立项没带出镜路线」的标记：判定**只看 error.data.code**（lead 2026-12-09 契约——
+// message 是会改的文案，前端匹配它等于给自己埋雷）。命中就把下拉退回空占位，交回门禁重选。
+function isRouteRequiredError(error) {
+  const data = error && typeof error.data === "object" ? error.data : null;
+  return !!data && String(data.code || "") === ROUTE_REQUIRED_CODE;
+}
+
+// 退回「还没选」那一格：清值 + 强制重画 option + 指向下拉。
+// 只在读得到投影时有意义（读不到时 fillRouteOptions 自己会画成「路线列表读不到」并锁住）。
+function resetRouteChoice() {
+  routeOptionsKey = "";
+  if (minimaxVideoEl) {
+    minimaxVideoEl.value = "";
+    minimaxVideoEl.disabled = false;
+    if (typeof minimaxVideoEl.focus === "function") minimaxVideoEl.focus();
+  }
   syncDurationRoute();
 }
 
-function fillRouteOptions() {
-  if (!minimaxVideoEl) return;
-  minimaxVideoEl.replaceChildren();
-  routePacks.forEach((row) => {
-    const option = document.createElement("option");
-    option.value = row.id;
-    const parts = [row.label || row.id];
-    if (row.badge) parts.push(row.badge);
-    if (row.price_hint) parts.push(row.price_hint);
-    option.textContent = parts.join(" · ");
-    option.title = row.desc || "";
-    minimaxVideoEl.append(option);
-  });
-  if (!routePacks.length) {
-    const option = document.createElement("option");
-    option.value = "";
-    option.textContent = "路线：默认";
-    minimaxVideoEl.append(option);
-    minimaxVideoEl.disabled = true;
+// 画控件（选项 + 只读/禁用态），并把门禁状态原样交回调用方（syncComposer 用它决定 send.disabled）。
+function syncRouteControl(project) {
+  const state = routeGateState(project);
+  const key = routePacks.map((row) => row.id).join(",") + "|" + (state.creating ? "new" : "live:" + state.chosen)
+    + "|" + (state.packsReady ? "ready" : routeUnavailableLabel());   // 读取中→读不到要重画，别把「读取中」钉死在页上
+  if (minimaxVideoEl) {
+    if (key !== routeOptionsKey) {
+      routeOptionsKey = key;
+      fillRouteOptions(state);
+    } else {
+      // 指纹相同也要重钉禁用态：投影读不到 / 已立项 / 正在发 create → 只读，立项后不许换路线。
+      minimaxVideoEl.disabled = !state.packsReady || !state.creating || !!sending;
+    }
+  }
+  return state;
+}
+
+function syncRouteNote(state, visible) {
+  if (!routeHintEl) return;
+  const text = state && state.blocked && visible ? state.note : "";
+  routeHintEl.textContent = text;
+  if (routeHintEl.classList) routeHintEl.classList.toggle("hidden", !text);
+}
+
+function appendRouteOption(el, value, text, title) {
+  const option = document.createElement("option");
+  option.value = value;
+  option.textContent = text;
+  if (title) option.title = title;
+  el.append(option);
+  return option;
+}
+
+// 选项文字：label + badge + 单段上限 + 价格口径，四个字段全来自投影；缺哪个就少一段，
+// 页面不补自己想的数字（platform / host / 包内部字段一概不上来）。
+function routeOptionText(row) {
+  const parts = [row.label || row.id];
+  if (row.badge) parts.push(row.badge);
+  const unit = Number(Array.isArray(row.unit_seconds) ? row.unit_seconds[1] : NaN);
+  if (Number.isFinite(unit) && unit > 0) parts.push("单段 ≤" + unit + "s");
+  if (row.price_hint) parts.push(row.price_hint);
+  return parts.filter(Boolean).join(" · ");
+}
+
+function fillRouteOptions(state) {
+  const el = minimaxVideoEl;
+  if (!el) return;
+  // 重画前记住用户**显式选过**的那条：只认投影里真有的 id，空串不算选过（不算，也就不算回落）。
+  const keep = routePacks.some((row) => row.id === String(el.value || "")) ? String(el.value) : "";
+  el.replaceChildren();
+  if (!state.packsReady) {
+    const label = routeUnavailableLabel();
+    appendRouteOption(el, "", label,
+      label + "（" + (routeProjectionError || "无 active 包") + "）。页面不猜包名、不回落默认路线，立项先停住。");
+    el.value = "";
+    el.disabled = true;
+    if (minimaxVideoLabel) {
+      minimaxVideoLabel.title = label + "：" + (routeProjectionError || "投影里没有本端可选的 active 包")
+        + "。发送已停住，等包表可用再说。";
+    }
     return;
   }
-  minimaxVideoEl.disabled = false;
-  minimaxVideoEl.value = routePackDefault || routePacks[0].id;
-  if (minimaxVideoEl && !minimaxVideoEl.dataset.routeBound) {
-    minimaxVideoEl.dataset.routeBound = "1";
-    minimaxVideoEl.addEventListener("change", () => {
-      syncDurationRoute();
+  if (!state.creating) {
+    // 已立项：只读回显。投影里找不到立项那条（老项目 / 包已下架）就写「未记路线」，
+    // 不拿默认包冒充——同一纪律：宁可说不知道，也不猜。
+    const row = routePacks.find((item) => item.id === state.chosen) || null;
+    appendRouteOption(el, row ? row.id : "", row ? routeOptionText(row) : ROUTE_UNRECORDED_TEXT,
+      row ? routeTitleFor(row) : "这个项目立项时没记路线（后端按默认口径）。新立项必须先选一条。");
+    el.value = row ? row.id : "";
+    el.disabled = true;
+    if (minimaxVideoLabel) {
+      minimaxVideoLabel.title = row
+        ? "已按这条路线立项，中途不换；换路线要重算单元划分/段缝/预算。" + routeTitleFor(row)
+        : "立项时未记路线（后端按默认口径）；新立项必须先选。";
+    }
+    return;
+  }
+  appendRouteOption(el, "", ROUTE_PLACEHOLDER_TEXT, "出镜路线：必选，选了才发得出第一句。");
+  routePacks.forEach((row) => appendRouteOption(el, row.id, routeOptionText(row), row.desc || ""));
+  // 只有一个可见包 → 自动选中；多个 → 停在空占位，必须人来点。判据只看条数，不认包名。
+  const auto = routePacks.length === 1 ? routePacks[0].id : "";
+  el.value = keep || auto;
+  // 新项目态：可读得到投影就可点；只有正在发 create 的那一小会儿锁住（免得请求在路上时改路线）。
+  el.disabled = !!sending;
+  if (minimaxVideoLabel) minimaxVideoLabel.title = routeTitleFor(currentRoutePack());
+  if (el.dataset && !el.dataset.routeBound) {
+    el.dataset.routeBound = "1";
+    el.addEventListener("change", () => {
+      syncDurationRoute();                                        // 换路线 → 时长口径与超限提示跟着换
       if (minimaxVideoLabel) minimaxVideoLabel.title = routeTitleFor(currentRoutePack());
+      if (typeof syncComposer === "function") syncComposer();      // 刷发送按钮与提示条
     });
   }
-  if (minimaxVideoLabel) minimaxVideoLabel.title = routeTitleFor(currentRoutePack());
 }
 
 function routeTitleFor(row) {
@@ -6064,9 +6245,10 @@ function currentRoutePack() {
 }
 
 function selectedRoutePackId() {
-  if (!routePacks.length) return "";
+  // 没选就是没选：**不再回落到 routePackDefault**。旧行为「空串交给后端按默认路线走」已作废
+  // （lead 2026-12-09 决策：立项必选，前后端同一条纪律），空串在 startBrief 里就被拦下。
   const value = minimaxVideoEl ? String(minimaxVideoEl.value || "") : "";
-  return routePacks.some((row) => row.id === value) ? value : routePackDefault;
+  return routePacks.some((row) => row.id === value) ? value : "";
 }
 
 // 所选路线一变，时长口径跟着变（预设 + 单段上限）。

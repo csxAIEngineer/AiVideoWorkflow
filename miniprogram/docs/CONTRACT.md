@@ -200,7 +200,7 @@ aivideo_user=<token>; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800
 | `mode` | string | 可选，`'fast'`（快出）/`'refine'`（精修，**服务端默认**）。小程序默认传 `fast`。存 `project["mode"]`，tick/get/list 视图回带；见仓库 `docs/gate-policy.md §1` |
 | `aspect` | string | 可选，客户端画幅提示（`16:9/9:16/21:9`），供服务端 intake 自动答画幅用；服务端未消费时按策略表默认答（集成注意，见 §5） |
 | `hook_required` | bool | 可选，前 10 秒钩子，默认 false；广告/短剧建议 true |
-| `route_pack` | string | 可选，**出镜路线**（`video.packs.list` 投影里的包 id，见 §2.13）。不传/空串 = 服务端默认路线（现网 = `wan3-30`，与改造前一致）。服务端按 `client` 校验可见性：不在投影里的包（`status=deprecated` 的 `minih3-15`、别的端专属包、尚未上架的包）→ `400「这条路线现在不能选：X」`。**客户端不得自己写包名列表** |
+| `route_pack` | string | **新项目必选**（P3 决策，见 §2.14）。取值只能是 `video.packs.list` 投影里的包 id，**客户端不得自己写包名列表**。两种拒绝：① 该端可见包 ≥2 而不传/空串 → `400` + `data.code="ROUTE_PACK_REQUIRED"`；② 传了本端不可见的包（`deprecated` 的 `minih3-15`、别的端专属包、未上架的包）→ `400「这条路线现在不能选：X」`。**唯一例外**：该端只有 1 条可见包时（如 `mini` 只有 `wan3-30`）可以省略，服务端自动落那条唯一包——"必选"的规则是「多包才强制点」，不是「每个端都要多点一下」 |
 | `client` | string | 可选，本端标识，小程序固定传 `'mini'`；服务端用它过滤路线（缺省按 `basic`） |
 | `materials` | array | 可选，≤8 张图（**现网交付上限**，与路线包的 `limits.ref.image` 厂商天花板、投影 `ref_slots.image` 是三个口径，见 §2.13），每项 `{filename, narration, data_base64}`；单张 ≤8MB（413「图片太大」），支持 `data:` 前缀 |
 | `debug_llm`/`debug_stop` | - | 调试用，小程序未暴露时不传 |
@@ -424,6 +424,34 @@ template(默认模板id), templates:[{id,label}], minimax_video, …
   演练关键词：brief 含「模拟生图失败」（首次子任务失败，reset 后成功到 has_video）、
   「模拟生图必败」（每次尝试都失败 → 2 次 reset 后 error directive）。真实表由服务端解释。
 
+### 2.14 `route_pack` 必选（P3 决策）与稳定错误标记
+
+立项必须显式选一条出镜路线。**理由**：段数（`ceil(总时长 / unit_max)`）、画幅、参考配额、字数预算、
+出片与否全都由路线决定——不选就发出去，等于让服务端替你决定这些数字，而"没选就落默认包"正是
+本仓库一路在消灭的静默推断（同 `pending_question` 的 no inferred default、画幅不默认竖屏）。
+
+服务端返回的稳定标记（**客户端只认 `data.code`，不匹配文案**）：
+
+```json
+{"code": 400,
+ "message": "先选出镜路线：…（文案会变，别依赖）",
+ "data": {"code": "ROUTE_PACK_REQUIRED", "field": "route_pack", "client": "basic"}}
+```
+
+| `data.code` | 含义 | 客户端应做 |
+| --- | --- | --- |
+| `ROUTE_PACK_REQUIRED` | 该端有多条可见包但没选 | 聚焦路线下拉 + 提示"先选出镜路线"，保持发送禁用 |
+| （无 `data.code`，message 含「这条路线现在不能选」） | 传了本端不可见的包 | 重新拉 `video.packs.list`，不要重试同一个包 |
+
+三条边界：
+
+1. **单包端可省略**：`packs.length === 1` 时服务端自动落那条唯一包，不报错。前端同样按投影长度判定，
+   不写死包名。
+2. **只约束新立项**：历史项目（194 份 `locks.json` 只有 `""` 与 `h3`）读取时仍按默认包解释，
+   不追溯、不报错。**读取兼容 ≠ 写入放行**，这是两条分开的代码路径。
+3. **立项后不改**：路线写进 `locks.route.pack` 后只读。换路线意味着重算单元划分/段缝/预算，
+   不在本契约里提供入口。
+
 ### 2.13 video.packs.list（路线投影，P3-C 新增；audience:'any'，无需登录）
 
 - 参数：`{client}`。小程序固定传 `'mini'`（未知端 → `400「没有「X」这个端的路线表」`）。
@@ -454,7 +482,8 @@ template(默认模板id), templates:[{id,label}], minimax_video, …
   一次挂几十张参考的路线）、`deprecated`（已弃用，如 `minih3-15`，任何端都不出）、
   `removed` 全部过滤。`default` 是「空锁值翻出来的那条包」，由数据侧 `alias_of[""]` 决定，客户端不写死。
 - **读不到包表 → `503`「路线表读不到，暂时不能选路线（…）」**。这是红线：服务端**不会**回落一份
-  硬编码路线列表，客户端也**不要**自己兜一份——拿到 503 就显示当前路线为空/按默认立项。
+  硬编码路线列表，客户端也**不要**自己兜一份，更**不许**"按默认立项"——`projects.create` 此时同样不会
+  替你猜包，会一并失败。正确表现是发送区禁用 + 提示"路线列表读不到"，等表可读再发。
 - 小程序一期要求（移动端上游本就弱，不要求做选择器）：
   1. 能显示**当前路线**（`default` 那条的 `label` + `badge`，或 `projects.create` 之后
      视图里的 `progress.route_pack` 回指的那条）；

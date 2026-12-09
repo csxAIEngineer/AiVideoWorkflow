@@ -320,7 +320,7 @@ class TemplateProjectTest(unittest.TestCase):
         ), patch("end.server.template_label", return_value="漫剧"), patch(
             "end.server.normalize_model", side_effect=lambda value: value or "deepseek-v4-pro"
         ), patch("end.server.model_label", return_value="DeepSeek"):
-            created = rpc_create_project({"brief": "雨夜站台"})
+            created = rpc_create_project({"brief": "雨夜站台", "route_pack": "wan3-30"})
         self.assertEqual(created["template"], "short-drama-director")
         self.assertEqual(created["template_label"], "漫剧")
 

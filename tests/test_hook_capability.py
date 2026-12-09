@@ -161,6 +161,10 @@ class HookCreateOptionTest(unittest.TestCase):
         from unittest.mock import patch
 
         with patch.object(server, "submit_agent_task", lambda task: True):
+            # 立项必须带路线（P3 决策：多包端不传 → 400 ROUTE_PACK_REQUIRED）。
+            # 本文件钉的是 hook 开关，与路线无关，这里只补前提。
+            params = dict(params or {})
+            params.setdefault("route_pack", "wan3-30")
             return server.rpc_create_project(params)
 
     def test_default_create_hook_off(self):

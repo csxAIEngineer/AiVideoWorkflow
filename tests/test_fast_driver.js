@@ -173,11 +173,50 @@ async function testHumanBusyGates() {
   }
 }
 
+// ---------------------------------------------------------------- 立项必选出镜路线 × 驱动通道
+//
+// lead 2026-12-09 决策：`projects.create` 必须带 route_pack（旧行为「空串照发、后端落默认」作废），
+// 前端发送区加了路线门禁。driver 喂的是**已立项**项目的 tick，走 projects.send_message，
+// 那条路没有路线可带 —— 所以门禁一旦判错（把在跑的项目当新项目），driver 每喂一帧就会
+// 把下拉解锁 + 把发送按钮按住。这里钉住三件依赖：
+//   1) 门禁判定复用既有状态 `current` / `current.can_reply`，不另造「是否已立项」标记；
+//   2) 只读回显读 `progress.route_pack`，故 `progress` 与 `can_reply` 都必须留在 TICK_FIELDS 里；
+//   3) driver 自己不立项（从不发 projects.create），必选门禁与它无关，别去那儿加第二条判定。
+
+async function testRouteGateKeepsDriverPath() {
+  const appSource = fs.readFileSync(path.join(__dirname, "..", "front", "app.js"), "utf8");
+
+  // 注意 JS 的 `split(sep, limit)` 是**截断结果数组**（不像 python 的 maxsplit），一律 indexOf + slice。
+  const gateAt = appSource.indexOf("function routeGateState(project) {");
+  assert.ok(gateAt >= 0, "app.js 应有 routeGateState（立项门禁判定）");
+  const gate = appSource.slice(gateAt).split("\n}")[0];
+  assert.ok(gate.indexOf("!(project && project.can_reply)") >= 0,
+    "立项判定必须复用 can_reply（与 form submit 的分界同一条式子），不许另造标记");
+
+  const tickAt = appSource.indexOf("const TICK_FIELDS = [");
+  assert.ok(tickAt >= 0, "app.js 应有 TICK_FIELDS");
+  const tick = appSource.slice(tickAt).split("];")[0];
+  assert.ok(tick.indexOf('"progress"') >= 0, "TICK_FIELDS 要带 progress：只读回显的路线在它里面");
+  assert.ok(tick.indexOf('"can_reply"') >= 0, "TICK_FIELDS 要带 can_reply：门禁判定读它");
+
+  // driver 侧：喂进失败暂停帧，只问 decide / 控制，绝不出现 projects.create。
+  const clock = makeClock();
+  const { driver, calls } = makeDriver(clock, {});
+  driver.start("p1");
+  driver.feed(pausedView({ render_failed: true }));
+  await settle();
+  const methods = calls.map((row) => row[0]);
+  assert.ok(methods.indexOf("projects.create") < 0, "FastDriver 不立项，路线必选不该在那条路上再加一道");
+  assert.ok(methods.indexOf("policy.decide") >= 0, "本用例确实跑到了 driver 的 rpc 通道");
+  driver.stop();
+}
+
 (async () => {
   await testRenderFailImmediateFirstAsk();
   await testNonFailPauseWaitsForIdle();
   await testPausedReaskRespectsMinInterval();
   await testUserPauseNotAutoResumed();
   await testHumanBusyGates();
-  console.log("ok 5 test_fast_driver checks");
+  await testRouteGateKeepsDriverPath();
+  console.log("ok 6 test_fast_driver checks");
 })().catch((error) => { console.error(error); process.exit(1); });

@@ -897,7 +897,8 @@ class EndHandoffTest(unittest.TestCase):
         try:
             with patch("end.server.start_drill", side_effect=db.write_project):
                 created = rpc_create_project(
-                    {"brief": "银色耳机", "debug_stop": "intent", "debug_llm": True}
+                    {"brief": "银色耳机", "debug_stop": "intent", "debug_llm": True,
+                     "route_pack": "wan3-30"}
                 )
         finally:
             if old is None:
@@ -998,7 +999,8 @@ class EndHandoffTest(unittest.TestCase):
         try:
             with patch("end.server.start_drill", side_effect=db.write_project):
                 created = rpc_create_project(
-                    {"brief": "银色耳机", "debug_stop": "prompts", "debug_llm": True}
+                    {"brief": "银色耳机", "debug_stop": "prompts", "debug_llm": True,
+                     "route_pack": "wan3-30"}
                 )
         finally:
             if old is None:

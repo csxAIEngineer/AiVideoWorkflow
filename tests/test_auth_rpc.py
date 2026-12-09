@@ -103,7 +103,9 @@ class AuthRpcTest(unittest.TestCase):
         return "%s=%s" % (name, token)
 
     def _create(self, cookie, brief="测试项目"):
-        payload, _ = self._call("projects.create", {"brief": brief}, cookie=cookie)
+        # 立项必须带路线（P3 决策）；本文件钉的是鉴权与归属，与路线无关
+        payload, _ = self._call("projects.create", {"brief": brief, "route_pack": "wan3-30"},
+                                cookie=cookie)
         self.assertNotIn("error", payload, payload)
         return payload["result"]["id"]
 
