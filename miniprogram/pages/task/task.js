@@ -6,6 +6,40 @@ var autopilotMod = require('../../utils/autopilot.js');
 var Autopilot = autopilotMod.Autopilot || autopilotMod;
 var format = require('../../utils/format.js');
 
+// 路线（P3-C，CONTRACT §2.13）：移动端不做选择器，只做两件事——**显示当前路线**、
+// **时长口径从投影读**。页面上不再出现写死的「30秒 / 15~60 秒」：读不到列表就用
+// 不带数字的通用提示，宁可少说一个数，也不说一个可能已经过期的数。
+var ROUTE_CLIENT = 'mini';
+
+function routeLabelOf(row) {
+  if (!row) return '';
+  var parts = [row.label || row.id || ''];
+  if (row.badge) parts.push(row.badge);
+  if (row.price_hint) parts.push(row.price_hint);
+  return parts.filter(function (s) { return !!s; }).join(' · ');
+}
+
+// 路线副标题：单段上限 + 只交付提示词的提醒（都取自投影字段）。
+function routeHintOf(row) {
+  if (!row) return '';
+  var unit = (row.unit_seconds || [])[1];
+  var parts = [];
+  if (unit) parts.push('单段最多 ' + unit + ' 秒，超出按多段拆');
+  if (row.render_allowed === false || row.deliver_prompts_only === true) parts.push('只交付提示词，不出片');
+  return parts.join(' · ');
+}
+
+// 自由输入的 placeholder：时长那一问按包给例子，其余问题不带数字。
+function answerPlaceholderFor(question, row) {
+  var q = question || {};
+  var numberAsk = !((q.options || []).length) && (q.kind === 'number' || q.id === 'duration');
+  var unit = numberAsk ? ((row && row.unit_seconds || [])[1]) : 0;
+  var preset = numberAsk && row && (row.total_presets || []).length ? row.total_presets[0] : 0;
+  if (unit && preset) return '输入回答，如：' + preset + '秒（本路线单段最多 ' + unit + ' 秒）';
+  if (unit) return '输入回答，如：' + unit + '秒（本路线单段最多 ' + unit + ' 秒）';
+  return '输入回答';
+}
+
 // 流水线步骤（纵向步骤条固定文案）
 var STEPS = [
   '想方向', '锁定设定', '写剧本', '资产提示词', '分镜',
@@ -143,6 +177,10 @@ Page({
     manual: false,
     pendingQuestion: null,
     freeText: '',
+    /* 路线（P3-C）：当前出镜路线的名字与副标题，全部来自 video.packs.list 投影 */
+    routeLabel: '',
+    routeHint: '',
+    answerPlaceholder: '输入回答',
     answering: false,
     hasError: false,
     errorText: '',
@@ -209,6 +247,9 @@ Page({
     conf.onDone = function (d) { self.handleDone(d); };
     conf.onError = function (err) { self.handleError(err); };
 
+    this._routeRow = null;      // 当前路线在投影里的那一行（读不到 = null，页面退化成不带数字）
+    this.loadRoute();
+
     this.autopilot = new Autopilot(conf);
     this.setData({ manual: manual });
     this.autopilot.start();
@@ -270,6 +311,7 @@ Page({
       scrollTarget: events.length ? 'evt-' + (events.length - 1) : '',
       taskSummary: summarizeTasks(state.tasks),
       pendingQuestion: state.pendingQuestion || null,
+      answerPlaceholder: answerPlaceholderFor(state.pendingQuestion, this._routeRow),
       canPause: canPause,
       canResume: canResume,
       pauseText: canResume ? '继续' : '暂停',
@@ -303,6 +345,29 @@ Page({
   rememberAspect: function (id, aspect) {
     if (!id || !/^(16:9|9:16|21:9)$/.test(aspect || '')) return;
     try { wx.setStorageSync('aivideo_aspect_' + id, aspect); } catch (e) { /* 存储失败不阻塞 */ }
+  },
+
+  // 路线列表（CONTRACT §2.13）：只取本端可见的包，默认那条 = 服务端投影给的 default。
+  // 失败不阻塞流程（与 loadMeta 同一口径）：读不到就不显示路线、placeholder 不带数字。
+  loadRoute: function () {
+    var self = this;
+    rpc('video.packs.list', { client: ROUTE_CLIENT }).then(function (result) {
+      if (self._leaving || !result) return;
+      var packs = result.packs || [];
+      var wanted = result.default || '';
+      var row = null;
+      for (var i = 0; i < packs.length; i += 1) {
+        if (packs[i].id === wanted) row = packs[i];
+      }
+      if (!row && packs.length) row = packs[0];
+      self._routeRow = row;
+      var patch = {
+        routeLabel: routeLabelOf(row),
+        routeHint: routeHintOf(row)
+      };
+      patch.answerPlaceholder = answerPlaceholderFor(self.data.pendingQuestion, row);
+      self.setData(patch);
+    }).catch(function () { /* 路线表读不到：页面按无路线口径走，不自编数字 */ });
   },
 
   // 快照没有 title/brief，进页补一次 projects.get（只一次）

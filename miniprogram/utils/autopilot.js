@@ -185,7 +185,10 @@ class Autopilot {
         brief: brief,
         mode: this.mode,
         aspect: this.aspect,
-        materials: this.materials
+        materials: this.materials,
+        // 端标识（CONTRACT §2.13）：服务端按它过滤可选路线。一期小程序不做路线选择器，
+        // 只声明自己是谁 —— 不传 route_pack 就走服务端默认路线（与改造前一致）。
+        client: 'mini'
       });
       if (gen !== this.generation || this.stopped) return;
       this._applyRaw(view);

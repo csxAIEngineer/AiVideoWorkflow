@@ -67,7 +67,17 @@ let draftMaterials = [];
 let draftMaterialSeq = 0;
 let draggingMaterialId = "";
 let seamKept = new Set();
+// 参考素材上传张数：**现网交付上限**（本轮不放开——放开属 S4 素材链路改造）。
+// 它和路线包里的两个数都不是一回事：
+//   · 包 limits.ref.image   = **厂商天花板**（happywan-45 写 50 张，不在本投影里）；
+//   · 投影 ref_slots.image  = 这条路线在 UI 上真给的位（wan3-30 = 9、happywan-45 = 20）；
+//   · 这里的值              = 上传链路今天吃得下的张数（读不到投影时的现值 8）。
+// 现在从包投影读数，但**只用于收紧**：投影读到 9 也仍旧夹到 8（放开是 S4 的事，
+// 届时要连着 end/intake.py 的 MAX_MATERIALS 与素材存储一起改，不是前端一行）。
 const MAX_MATERIALS = 8;
+const RPC_CLIENT = "basic";     // 本前端在后端路线表里的端名（pro/mini 各自声明自己的）
+let routePacks = [];            // video.packs.list 的用户可见投影（真源 config/route_packs.json）
+let routePackDefault = "";      // 后端给的默认路线，不在这挑包名
 
 const JOB_STEPS = ["立项锁定", "赛道分流", "剧本", "资产锁定", "分镜", "提示词封装", "投喂机检", "分镜衔接"];
 const CREW_FALLBACK = [
@@ -1431,14 +1441,50 @@ function styleChoices(message) {
   return list;
 }
 
+// 成片总时长预设。**兜底格**：路线投影没到位（首屏/包表读不到）时才用它。
+// 正常口径是从 video.packs.list 投影里那条包的 `total_presets` 渲染（见 setDurationRoute）——
+// 那是「成片总时长」，不是单段上限，所以 wan3-30 给 [15, 30] 而这条兜底给 10/30/60。
 const DURATION_PRESETS = [
   ["10秒", "10"],
   ["30秒", "30"],
   ["60秒", "60"],
 ];
+// 当前路线的时长口径：{presets: [["15秒","15"], …], unitMax: 30, unitMin: 2}。
+// null = 还没拿到投影 → 一律走上面的兜底格与旧校验（不拦人）。
+let durationRoute = null;
+
+function setDurationRoute(presets, unitSeconds) {
+  const list = [];
+  (Array.isArray(presets) ? presets : []).forEach((value) => {
+    const seconds = Number(value);
+    if (!Number.isFinite(seconds) || seconds <= 0) return;
+    const text = String(Math.round(seconds));
+    list.push([text + "秒", text]);
+  });
+  const pair = Array.isArray(unitSeconds) ? unitSeconds : [];
+  const unitMax = Number(pair[1]);
+  const unitMin = Number(pair[0]);
+  durationRoute = {
+    presets: list.length ? list : null,
+    unitMax: Number.isFinite(unitMax) && unitMax > 0 ? unitMax : 0,
+    unitMin: Number.isFinite(unitMin) && unitMin > 0 ? unitMin : 0,
+  };
+}
+
+function clearDurationRoute() {
+  durationRoute = null;
+}
+
+function durationPresetList() {
+  return (durationRoute && durationRoute.presets) || DURATION_PRESETS;
+}
 
 function durationPresetValue(label) {
   const name = String(label || "");
+  const list = durationPresetList();
+  for (let index = 0; index < list.length; index += 1) {
+    if (list[index][0] === name) return list[index][1];
+  }
   for (let index = 0; index < DURATION_PRESETS.length; index += 1) {
     if (DURATION_PRESETS[index][0] === name) return DURATION_PRESETS[index][1];
   }
@@ -1450,7 +1496,21 @@ function durationAnswerText(raw) {
   if (!/^\d+(?:\.\d+)?$/.test(text)) return "";
   const value = Number(text);
   if (!Number.isFinite(value) || value <= 0) return "";
+  // 不按路线上限拦人：长片本来就要多段，超限只是「会被拆段」而不是「不许写」。
   return text;
+}
+
+// 超出所选路线单段上限时的提示文案（**不是禁止**，是告诉用户会被切成几段）。
+// 数字全部来自投影的 unit_seconds[1]，没投影就返回空串（页面保持原样）。
+function durationRouteNotice(raw) {
+  const value = Number(durationAnswerText(raw));
+  if (!Number.isFinite(value) || value <= 0) return "";
+  if (!durationRoute || !durationRoute.unitMax) return "";
+  const cap = durationRoute.unitMax;
+  if (value <= cap) return "";
+  const units = Math.ceil(value / cap);
+  return "这条路线单段最多 " + cap + " 秒，" + value + " 秒会被分成 ⌈" + value + "/" + cap + "⌉ = "
+    + units + " 段（长片本来就要多段，不是不能写）。";
 }
 
 function isDurationAsk(project) {
@@ -1472,13 +1532,17 @@ function isDurationAsk(project) {
 function durationChoices() {
   const list = document.createElement("div");
   list.className = "choices duration-choices";
-  DURATION_PRESETS.forEach(function (item) {
+  durationPresetList().forEach(function (item) {
     const label = item[0];
     const button = document.createElement("button");
     button.type = "button";
     button.className = "choice";
     button.dataset.durationPreset = item[1];
     button.textContent = label;
+    // 预设本身可能大于单段上限（包 ui.total_presets 里 >unit_seconds[1] 的项就是「必然多段」
+    // 那一档）：把话放在 title 上，不拦点。
+    const presetNote = durationRouteNotice(item[1]);
+    if (presetNote) button.title = presetNote;
     if (sending) button.disabled = true;
     button.addEventListener("click", function () {
       const value = durationPresetValue(label);
@@ -1507,15 +1571,21 @@ function durationChoices() {
   input.step = "any";
   input.inputMode = "decimal";
   input.autocomplete = "off";
-  input.placeholder = "例如 45";
+  // 例子里的那个秒数取自所选路线的单段上限（投影读不到才用现值 45），不再由页面自己定一个数。
+  input.placeholder = "例如 " + ((durationRoute && durationRoute.unitMax) || 45);
   input.setAttribute("aria-label", "成片时长，单位：秒");
   const confirm = document.createElement("button");
   confirm.type = "button";
   confirm.className = "choice duration-send";
   confirm.dataset.durationSend = "1";
   confirm.textContent = "发送";
+  // 超限提示（**只提示不禁止**）：长片就是要拆段，把「会被切成几段」说清楚比拦人有用。
+  const note = document.createElement("p");
+  note.className = "duration-route-note debug-note";   // 复用既有说明条样式（本轮不动 styles.css）
+  note.dataset.durationRouteNote = "1";
   function syncCustom() {
     confirm.disabled = !!sending || !durationAnswerText(input.value);
+    note.textContent = durationRouteNotice(input.value);
   }
   function submitCustom() {
     const value = durationAnswerText(input.value);
@@ -1539,7 +1609,7 @@ function durationChoices() {
   });
   confirm.addEventListener("click", submitCustom);
   syncCustom();
-  custom.append(unit, input, confirm);
+  custom.append(unit, input, confirm, note);
   list.append(other, custom);
   return list;
 }
@@ -2161,7 +2231,10 @@ function paintTranscript(options, full) {
     pinActions.push(retired);
   }
   const durationBox = current.can_reply && isDurationAsk(current) ? durationChoices() : null;
-  if (current.can_reply && choice && !isDurationAsk(current)) pinActions.push(choiceList(choice));
+  if (current.can_reply && choice && !isDurationAsk(current)) {
+    // ① 全能参考 / ② 首尾帧（以及从不问的 model）这两道锁按 auto 处理，不当必填展示。
+    pinActions.push(isAutoLockAsk(current) ? autoLockChoices(choice) : choiceList(choice));
+  }
   const showProgress = current.status === "gate" || (current.progress || {}).phase === "lock_wait" || running;
   // 那道门只放两处：成片交付时刻 + 错误/撞顶卡，不做独立导航项。
   // 置顶：门卡进 #chat-pin 的 .chat-gate（列顶），不再 append 到 thread 末尾——
@@ -3294,9 +3367,28 @@ function draftMaterialRecord(item) {
   };
 }
 
+// 上传张数：见文件顶部 MAX_MATERIALS 的注释——读路线投影的 ref_slots.image（现网交付位），
+// 且**只用于收紧**（夹在既有 8 以内，本轮不放开，放开属 S4 素材链路改造）。
+// 这里刻意写成 typeof 守卫 + 不调用别的函数：tests/test_draft_material_labels.py 只把本文件
+// 「isRichBrief 到 materialStrip」之间那一段切片进 node 跑，顶部的
+// routePacks / routePackDefault / minimaxVideoEl 都不在切片里——守卫不成立就等于「没投影」= 现值。
+function materialImageCap() {
+  if (typeof routePacks === "undefined" || !Array.isArray(routePacks) || !routePacks.length) return MAX_MATERIALS;
+  const selected = typeof minimaxVideoEl !== "undefined" && minimaxVideoEl ? String(minimaxVideoEl.value || "") : "";
+  const fallback = typeof routePackDefault !== "undefined" ? String(routePackDefault || "") : "";
+  let row = null;
+  for (let index = 0; index < routePacks.length; index += 1) {
+    const item = routePacks[index] || {};
+    if (item.id && item.id === (selected || fallback)) row = item;
+  }
+  const declared = row && row.ref_slots ? Number(row.ref_slots.image) : 0;
+  if (!Number.isFinite(declared) || declared <= 0) return MAX_MATERIALS;
+  return Math.min(MAX_MATERIALS, Math.floor(declared));
+}
+
 function acceptDraftFiles(files) {
   const picked = [...(files || [])];
-  const room = MAX_MATERIALS - draftMaterials.length;
+  const room = materialImageCap() - draftMaterials.length;
   const overflow = !room || picked.length > room;
   let skipped = false;
   const accepted = [];
@@ -3517,7 +3609,7 @@ function bindBriefComposer() {
     const files = [...(data.files || [])];
     if (files.length) {
       const result = acceptDraftFiles(files);
-      if (result.overflow) alert("一次最多 8 张图");
+      if (result.overflow) alert("一次最多 " + materialImageCap() + " 张图");
       if (result.skipped) alert("只接受 png、jpeg、webp");
       result.accepted.forEach((item) => insertMaterialLabelAtCaret(item, briefEl));
       return;
@@ -3593,6 +3685,10 @@ async function startBrief(text) {
       // 立项不再问快出/精修：新项目一律默认 Basic（快出）。服务端 projects.create 缺省是 refine，
       // 所以这里必须显式传 "fast"，不能省略（省略会被服务端落成 refine）。
       mode: "fast",
+      // 出镜路线：值与可见性都来自 video.packs.list 的投影（后端按 client 过滤 + 校验）。
+      // 空串 = 投影没到位，让后端按默认路线走，不在前端猜包名。
+      route_pack: selectedRoutePackId(),
+      client: RPC_CLIENT,
     };
     if (items.length) {
       params.materials = [];
@@ -3653,7 +3749,7 @@ if (materialFile) {
   materialFile.addEventListener("change", () => {
     const result = acceptDraftFiles(materialFile.files);
     materialFile.value = "";
-    if (result.overflow) alert("一次最多 8 张图");
+    if (result.overflow) alert("一次最多 " + materialImageCap() + " 张图");
     if (result.skipped) alert("只接受 png、jpeg、webp");
     result.accepted.forEach((item) => insertMaterialLabelAtCaret(item));
   });
@@ -5877,24 +5973,141 @@ async function loadConfig() {
     if (qwenEnvEl && (config.qwen_env === "prod" || config.qwen_env === "test")) {
       qwenEnvEl.value = config.qwen_env;
     }
-    showMinimaxChoice(config);
   } catch (_error) {
     serverDebugDefault = false;
   }
+  await loadRoutePacks();
   syncDebugToggle();
 }
 
-function showMinimaxChoice(config) {
-  if (!config) return;
-  if (minimaxVideoEl && (config.minimax_video === "local" || config.minimax_video === "cloud")) {
-    minimaxVideoEl.value = config.minimax_video;
+// ---------------------------------------------------------------- 路线包选择器（P3-C）
+//
+// 这个下拉的**每一个字**都来自 video.packs.list 的投影（真源 config/route_packs.json）：
+// label / badge / price_hint / total_presets / unit_seconds / ref_slots。页面上不再出现
+// 「出镜：云端/本地」那种只读回显，也不写任何秒数与张数。
+// 投影读不到（后端 503/离线）就保留空列表 + 兜底预设：宁可不显示路线，也不编一条。
+
+async function loadRoutePacks() {
+  try {
+    const result = await rpc("video.packs.list", { client: RPC_CLIENT });
+    applyRoutePacks((result && result.packs) || [], (result && result.default) || "");
+  } catch (error) {
+    routePacks = [];
+    routePackDefault = "";
+    clearDurationRoute();
+    fillRouteOptions();
+    if (minimaxVideoLabel) {
+      minimaxVideoLabel.title = "路线表读不到（" + ((error && error.message) || "未知错误") + "），页面按默认口径走。";
+    }
   }
-  const base = config.minimax_base_url || "http://127.0.0.1:8765";
-  const title =
-    "由 config/video_catalog.json 的 default_video 决定，页面不能改。local 是 OmniRef Ref2VA，地址 " +
-    base +
-    "。当前 preview/generate 路线见同一文件的 routes。";
-  if (minimaxVideoLabel) minimaxVideoLabel.title = title;
+}
+
+function applyRoutePacks(packs, fallbackDefault) {
+  routePacks = Array.isArray(packs) ? packs.filter((row) => row && row.id) : [];
+  routePackDefault = String(fallbackDefault || "");
+  if (routePacks.length && !routePacks.some((row) => row.id === routePackDefault)) {
+    routePackDefault = routePacks[0].id;      // 默认值只从投影里取，不写死包名
+  }
+  fillRouteOptions();
+  syncDurationRoute();
+}
+
+function fillRouteOptions() {
+  if (!minimaxVideoEl) return;
+  minimaxVideoEl.replaceChildren();
+  routePacks.forEach((row) => {
+    const option = document.createElement("option");
+    option.value = row.id;
+    const parts = [row.label || row.id];
+    if (row.badge) parts.push(row.badge);
+    if (row.price_hint) parts.push(row.price_hint);
+    option.textContent = parts.join(" · ");
+    option.title = row.desc || "";
+    minimaxVideoEl.append(option);
+  });
+  if (!routePacks.length) {
+    const option = document.createElement("option");
+    option.value = "";
+    option.textContent = "路线：默认";
+    minimaxVideoEl.append(option);
+    minimaxVideoEl.disabled = true;
+    return;
+  }
+  minimaxVideoEl.disabled = false;
+  minimaxVideoEl.value = routePackDefault || routePacks[0].id;
+  if (minimaxVideoEl && !minimaxVideoEl.dataset.routeBound) {
+    minimaxVideoEl.dataset.routeBound = "1";
+    minimaxVideoEl.addEventListener("change", () => {
+      syncDurationRoute();
+      if (minimaxVideoLabel) minimaxVideoLabel.title = routeTitleFor(currentRoutePack());
+    });
+  }
+  if (minimaxVideoLabel) minimaxVideoLabel.title = routeTitleFor(currentRoutePack());
+}
+
+function routeTitleFor(row) {
+  if (!row) return "出镜路线由后端 video.packs.list 投影（真源 config/route_packs.json）。";
+  const bits = [row.desc || ""].filter(Boolean);
+  if (Array.isArray(row.unit_seconds) && row.unit_seconds.length === 2) {
+    bits.push("单段 " + row.unit_seconds[0] + "–" + row.unit_seconds[1] + " 秒");
+  }
+  if (row.render_allowed === false) bits.push("只交付提示词，不出片");
+  bits.push("参考位 图" + (row.ref_slots && row.ref_slots.image) + " / 视频"
+    + (row.ref_slots && row.ref_slots.video) + " / 音频" + (row.ref_slots && row.ref_slots.audio));
+  return bits.filter(Boolean).join("；");
+}
+
+function currentRoutePack() {
+  const id = selectedRoutePackId();
+  if (!id) return null;
+  return routePacks.find((row) => row.id === id) || null;
+}
+
+function selectedRoutePackId() {
+  if (!routePacks.length) return "";
+  const value = minimaxVideoEl ? String(minimaxVideoEl.value || "") : "";
+  return routePacks.some((row) => row.id === value) ? value : routePackDefault;
+}
+
+// 所选路线一变，时长口径跟着变（预设 + 单段上限）。
+function syncDurationRoute() {
+  const row = currentRoutePack();
+  if (!row) {
+    clearDurationRoute();
+    return;
+  }
+  setDurationRoute(row.total_presets, row.unit_seconds);
+}
+
+// ① 全能参考 / ② 首尾帧 与 model 这两道锁：后端一律按 auto 落值
+// （end/server.py 的 answer_lock 兼容分支），页面从不问模型。所以它们**不是必填**，
+// 只给一句说明 + 一个「按默认继续」，别让用户以为自己在选路线。
+const AUTO_LOCK_QUESTIONS = ["reference_mode", "model"];
+
+function isAutoLockAsk(project) {
+  const progress = (project || {}).progress || {};
+  const question = progress.question || (project || {}).question || null;
+  return AUTO_LOCK_QUESTIONS.indexOf(String((question || {}).id || "")) >= 0;
+}
+
+function autoLockChoices(choice) {
+  const list = document.createElement("div");
+  list.className = "choices auto-lock-choices";
+  const note = document.createElement("p");
+  note.className = "auto-lock-note debug-note";
+  note.textContent = "参考模式按默认走（auto：首尾帧与参考素材互斥，由每次生成决定），不必选。";
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "choice choice-rec";
+  button.textContent = "按默认继续";
+  if (sending) button.disabled = true;
+  button.addEventListener("click", function () {
+    const options = (choice && choice.options) || [];
+    if (sending || !options.length) return;
+    sendText(String(options[0] || ""));   // 走既有通道：服务端只认选项原文
+  });
+  list.append(note, button);
+  return list;
 }
 
 function applyTheme(theme) {

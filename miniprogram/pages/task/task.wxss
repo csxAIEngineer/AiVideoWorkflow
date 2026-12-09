@@ -185,6 +185,25 @@ page {
   word-break: break-all;
 }
 
+/* 当前出镜路线（P3-C）：文字来自 video.packs.list 投影，这里只管排版 */
+.route-row {
+  margin-top: 14rpx;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+}
+
+.route-name {
+  font-size: 24rpx;
+  color: #3D5AFE;
+  margin-right: 12rpx;
+}
+
+.route-hint {
+  font-size: 22rpx;
+  color: #9CA3AF;
+}
+
 .task-summary {
   margin-top: 14rpx;
   font-size: 24rpx;

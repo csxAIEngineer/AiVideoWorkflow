@@ -259,5 +259,11 @@ const RPC_METHODS = {
     "audience": "user",
     "owner_param": "id",
     "track": true
+  },
+  "video.packs.list": {
+    "admin_only": false,
+    "audience": "any",
+    "owner_param": null,
+    "track": false
   }
 };

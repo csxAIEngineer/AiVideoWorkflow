@@ -168,11 +168,8 @@
                   <option value="prod">千问：生产</option>
                 </select>
               </label>
-              <label id="minimax-video-label" class="model-picker" title="由 config/video_catalog.json 的 default_video 决定。cloud 用 qwen，local 用 OmniRef。当前 preview/generate 路线是 token-plan。页面不能改。">
-                <select id="minimax-video" aria-label="出镜" disabled>
-                  <option value="cloud">出镜：云端 MiniMax</option>
-                  <option value="local">出镜：本地 MiniMax-H3</option>
-                </select>
+              <label id="minimax-video-label" class="model-picker" title="出镜路线由后端 video.packs.list 投影（真源 config/route_packs.json）：可选哪几条、单段多久、几个参考位都来自包表，页面不写数字。">
+                <select id="minimax-video" aria-label="出镜路线"></select>
               </label>
               <label class="soundtrack-picker" title="拼接之后按每镜旁白合成声音">
                 <select id="soundtrack" aria-label="声轨">

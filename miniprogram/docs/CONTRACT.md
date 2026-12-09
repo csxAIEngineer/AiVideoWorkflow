@@ -200,7 +200,9 @@ aivideo_user=<token>; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800
 | `mode` | string | 可选，`'fast'`（快出）/`'refine'`（精修，**服务端默认**）。小程序默认传 `fast`。存 `project["mode"]`，tick/get/list 视图回带；见仓库 `docs/gate-policy.md §1` |
 | `aspect` | string | 可选，客户端画幅提示（`16:9/9:16/21:9`），供服务端 intake 自动答画幅用；服务端未消费时按策略表默认答（集成注意，见 §5） |
 | `hook_required` | bool | 可选，前 10 秒钩子，默认 false；广告/短剧建议 true |
-| `materials` | array | 可选，≤8 张图，每项 `{filename, narration, data_base64}`；单张 ≤8MB（413「图片太大」），支持 `data:` 前缀 |
+| `route_pack` | string | 可选，**出镜路线**（`video.packs.list` 投影里的包 id，见 §2.13）。不传/空串 = 服务端默认路线（现网 = `wan3-30`，与改造前一致）。服务端按 `client` 校验可见性：不在投影里的包（`status=new` 的 `happywan-45`、`status=deprecated` 的 `minih3-15`、别的端专属包）→ `400「这条路线现在不能选：X」`。**客户端不得自己写包名列表** |
+| `client` | string | 可选，本端标识，小程序固定传 `'mini'`；服务端用它过滤路线（缺省按 `basic`） |
+| `materials` | array | 可选，≤8 张图（**现网交付上限**，与路线包的 `limits.ref.image` 厂商天花板、投影 `ref_slots.image` 是三个口径，见 §2.13），每项 `{filename, narration, data_base64}`；单张 ≤8MB（413「图片太大」），支持 `data:` 前缀 |
 | `debug_llm`/`debug_stop` | - | 调试用，小程序未暴露时不传 |
 
 - 返回：**完整 public_view**（见 2.4）。初始 `status:'drilling'`、`progress.phase:'drill_think'`、`stage:'正在想方向'`。
@@ -299,7 +301,10 @@ nodes, debug_files, debug_trace, traces, deliverables, content_revision, …
 - 允许条件（三选一）：`prompts_ready`；`status==='drilling' && phase==='aspect_wait'`；`render_recovery==='projects.render'`。
   否则 `409「提示词还没就绪」`。
 - 内部 `_start_explicit_render`（L2102-2179）还可能：
-  - 模型锁非 h3 → 返回「Seedance 只交付提示词。不出图。」视图（不出片）；
+  - **路线不出片** → 返回「Seedance 只交付提示词。不出图。」视图（不出片）。判据是路线包能力位，
+    **不是模型锁值**：`caps.render_allowed === false` 或 `caps.deliver_prompts_only === true`
+    （= `video.packs.list` 投影里同名的两个布尔位，见 §2.13）。旧口径「模型锁非 h3 → 只交付提示词」
+    已作废（P3-C 起 `locks.model` 只是翻译给闸门用的兼容格）；
   - 画幅未锁 → 转 `aspect_wait`（返回 public_view，**不是错误**）；
   - 技术校验不过 → `409`，`data:{reason:'technical_block', owner, render:false, technical:true,
     generation_hold?:'technical', recovery?:'projects.render'}`，并把项目置为 `gate/gate_machine`（L2129-2135）。
@@ -419,6 +424,45 @@ template(默认模板id), templates:[{id,label}], minimax_video, …
   演练关键词：brief 含「模拟生图失败」（首次子任务失败，reset 后成功到 has_video）、
   「模拟生图必败」（每次尝试都失败 → 2 次 reset 后 error directive）。真实表由服务端解释。
 
+### 2.13 video.packs.list（路线投影，P3-C 新增；audience:'any'，无需登录）
+
+- 参数：`{client}`。小程序固定传 `'mini'`（未知端 → `400「没有「X」这个端的路线表」`）。
+- 返回：`{client, default, packs:[row]}`，`row` 的**每个字段都来自 `config/route_packs.json`**
+  （解析器 = 仓库根 `pack_resolver.py`，服务端只做投影），客户端一律照着渲染，**不许自带数字**：
+
+```json
+{"client": "mini", "default": "wan3-30", "packs": [
+  {"id": "wan3-30", "label": "万相 3.0 · 30 秒",
+   "desc": "= 今天的 h3 锁语义（出片走 Wan 3.0，壳用 wan7）。",
+   "badge": "默认", "price_hint": "480P 现网档",
+   "unit_seconds": [2, 30], "smart_duration": true,
+   "total_presets": [15, 30],
+   "ref_slots": {"image": 9, "video": 5, "audio": 5},
+   "resolutions": ["480P", "720P", "1080P"], "ratios": ["16:9", "9:16", "1:1", "adaptive"],
+   "render_allowed": true, "deliver_prompts_only": false, "tier": "paid"}
+]}
+```
+
+- 字段口径（三件事必须分清，别再混成一套）：
+  | 字段 | 含义 | 不是 |
+  | --- | --- | --- |
+  | `unit_seconds` | **单段**上限窗 `[min,max]`（`smart_duration=true` 表示厂商允许让模型自择） | 成片总时长 |
+  | `total_presets` | **成片总时长**预设（前端按钮就渲染这个数组）。可以大于 `unit_seconds[1]`——那意味着必然多段 | 单段上限 |
+  | `ref_slots` | 这条路线**在 UI 上给的参考位**（现网交付能力） | 厂商天花板 `limits.ref.image`（不在本投影里） |
+- **过滤规则（status 语义）**：只有 `status === "active"` 且 `clients` 含本端的包才出现。
+  `base`（内部底座）、`new`（已上架未开放，如 `happywan-45`——素材链路 S4 改造前不能让用户选到
+  一次挂几十张参考的路线）、`deprecated`（已弃用，如 `minih3-15`，任何端都不出）、
+  `removed` 全部过滤。`default` 是「空锁值翻出来的那条包」，由数据侧 `alias_of[""]` 决定，客户端不写死。
+- **读不到包表 → `503`「路线表读不到，暂时不能选路线（…）」**。这是红线：服务端**不会**回落一份
+  硬编码路线列表，客户端也**不要**自己兜一份——拿到 503 就显示当前路线为空/按默认立项。
+- 小程序一期要求（移动端上游本就弱，不要求做选择器）：
+  1. 能显示**当前路线**（`default` 那条的 `label` + `badge`，或 `projects.create` 之后
+     视图里的 `progress.route_pack` 回指的那条）；
+  2. **不写死秒数**：时长输入的建议值/预设取 `total_presets` 与 `unit_seconds`；
+  3. `render_allowed === false` 的包 → 文案说「只交付提示词」，不要说「模型不支持」。
+- mock（`dev/mock-server.js`）已实现该方法（自包含联调）：返回与上同形的投影，
+  `duration` 一问的建议值也从这张表算。真实表由服务端投影。
+
 ---
 
 ## 3. 状态机
@@ -510,9 +554,9 @@ can_reply(p)         = (status=='drilling' and phase in {drill_wait, aspect_wait
 - 交付语义门已废止（semantic_scope='delivery' 的 gate）：**所有选项 effect=reject**，`option_effects['*'].effect='reject'`，
   `render_recovery='projects.render'` → 只能调 projects.render（server L1266-1277）。
 
-### 3.5 lock_wait 问题序列（locks.py L368-436，按序逐个问）
+### 3.5 lock_wait 问题序列（`locks.py` 的 `pending_question`，按序逐个问）
 
-`track → narration_kind(仅track③) → source → reference_mode(仅model2.5,默认不会问) → aspect → duration → seam(仅需段缝) → style → combat → source_landed(仅热点)`
+`track → narration_kind(仅track③) → source → reference_mode(仅旧锁值 2.5 档才会问，见下) → aspect → duration → seam(仅需段缝) → style → combat → source_landed(仅热点)`
 
 | question.id | kind | options 字面值 | 自动回答建议 |
 | --- | --- | --- | --- |
@@ -520,14 +564,28 @@ can_reply(p)         = (status=='drilling' and phase in {drill_wait, aspect_wait
 | `narration_kind` | single | `历史人物志 / 历史事件战役 / 科普知识解说` | 第一项 |
 | `source` | single | `① 原创 / ② 改编 / ③ 对标爆款 / ④ 热点速成` | 默认 `① 原创`（第一项） |
 | `aspect` | single | `16:9 / 9:16 / 21:9` | **用户选定画幅** |
-| `duration` | number | `[]`（无选项） | 数字+秒，如 `30秒`（brief 写了时长就用 brief 的） |
+| `duration` | number | `[]`（无选项） | 数字+秒。**建议值取自路线投影**（§2.13）：默认答 `total_presets` 里那一档，brief 写了时长就用 brief 的；**不要在客户端写死「15~60 秒」这类区间**——单段上限是 `unit_seconds[1]`，超它只是「会被拆成 ⌈总时长/上限⌉ 段」，不是不许写 |
 | `seam` | multi | `① 末帧定格承接 / ② 换机位硬切 / ③ 空镜过渡 / ④ 技巧型转场` | 选 `① 末帧定格承接`（①② UI 互斥，单选①最稳） |
 | `style` | cards | 首项 `按你的推荐走` + 各导演卡 title | **`按你的推荐走`** |
 | `combat` | single | `R1 写实克制 / R2 商业高燃 / R3 玄幻大招` | `R1 写实克制`（第一项） |
 | `source_landed` | single | `① 原创 / ③ 对标爆款` | 第一项 |
 
-**铁律**：answer_lock 只接受选项原文（空白归一后精确相等），自造文案会被原样重问（locks.py L489-490「这一问要选给出的选项。」）。
-model 锁默认自动落 `h3`（prepare_locks，locks.py L326-327），不会问模型。
+**铁律**：answer_lock 只接受选项原文（空白归一后精确相等），自造文案会被原样重问
+（`locks.py` 的 `apply_selection`「这一问要选给出的选项。」）。
+
+**`model` / `reference_mode` 这两道锁客户端不用管**（P3-C 口径）：
+- 页面从不问模型。`projects.create` 传 `route_pack` 就是选路线；锁机侧那格由服务端按
+  路线包翻译（`end/server.py` 的 `answer_lock` 兼容分支 + `pack_for_locks`），
+  `locks.model` 从此只是**翻译格**，不再是用户可选项，也不是闸门判据（闸门读包 caps）。
+- `reference_mode`（① 全能参考 / ② 首尾帧）**不是模型档位，是每次生成的取舍**：首尾帧与
+  参考素材在所有路线上都是**客户端全局互斥**（`AI/qwen_api/video.py` 拼 media 时同请求直接报错，
+  与厂商无关；`end/seam_ledger.py` 的 `_first_frame()` 也把 images 写死为空）。
+  默认 **auto**（空串 = 由段缝账与素材决定），所以这道锁**不该当必填展示**：
+  web 端把它渲染成「按默认继续」一问（`front/app.js` 的 `AUTO_LOCK_QUESTIONS`），
+  小程序端一期只会在旧锁值 2.5 档碰到它——照实显示、答第一项即可。
+  ⚠ 后端还差一处：`locks.py` 的 `pending_question`/`locks_ready` 仍把 reference_mode 挂在
+  `model=="2.5"` 上当必填锁；摘掉之前，服务端 answer_lock 只能把非默认路线回落到默认锁值
+  （否则会原地重问、项目卡死）。收尾前客户端别按「这道锁一定不问」写死流程。
 
 ---
 

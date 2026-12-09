@@ -49,6 +49,15 @@
  *   aspect（客户端画幅提示）；tick/get/list 视图带 mode 字段。
  * - policy.decide（需会话）按状态返回 fast directive，形态严格对照 §2；
  *   小程序 autopilot 是瘦执行器，决策全部走此方法（mock 自包含，真实表在 config/gate_policy.json）。
+ *
+ * 路线包（CONTRACT §2.13，P3-C）：
+ * - video.packs.list（public，无需登录）返回本端可见路线的用户可见投影；过滤规则与真实后端
+ *   一致——只出 status==='active' 且 clients 含本端的包（happywan-45=new、minih3-15=deprecated
+ *   在 mock 里同样**不出现**，用来验过滤而不是靠删数据）。
+ * - projects.create 接收 route_pack + client：不可见的包 → 400「这条路线现在不能选：X」；
+ *   选定的包 id 落在视图的 progress.route_pack（与 end/server.py 同一格）。
+ * - duration 一问的建议值由 ROUTE_PACK_TABLE 算出（单段上限 / 总时长预设），不再写死秒数区间；
+ *   真实表在 config/route_packs.json（读端 pack_resolver，投影在 end/server.py）。
  */
 'use strict';
 
@@ -155,12 +164,105 @@ const STEP_BUILDING = 10;
 const STEP_RENDER_START = 11;
 const STEP_FINAL = SCRIPT.length - 1;
 
-/* lock_wait 问题序列（CONTRACT §3.5 顺序的子集：track→source→aspect→duration→seam→style→combat） */
+/* ---------------------------------------------------------------------------
+ * 路线投影（P3-C，`video.packs.list` 的 mock 等价物）。
+ *
+ * 真源是 config/route_packs.json（读端 pack_resolver，服务端 end/server.py 投影）。
+ * 这份 fixture **只是 mock 的自包含副本**（harness 不起 python），字段名与过滤规则
+ * 与 CONTRACT §2.13 逐条对齐：
+ *   - 只出 status==='active' 且 clients 含本端的包（new/deprecated/removed/base 全滤掉，
+ *     所以 happywan-45 与 minih3-15 在 mock 里也看不见）；
+ *   - status 非 active 的包留在表里但**不出现在列表**，用来验「过滤」而不是靠删数据；
+ *   - unit_seconds=单段、total_presets=成片总时长、ref_slots=现网交付位（厂商天花板不在投影里）。
+ * 改动真表时请同步这里，或在 harness 里改成打真实后端（`--base-url`）。
+ * ------------------------------------------------------------------------- */
+const ROUTE_PACK_TABLE = [
+  { id: 'wan3-30', status: 'active', clients: ['basic', 'pro', 'mini'], tier: 'paid',
+    label: '万相 3.0 · 30 秒', desc: '出片走 Wan 3.0，壳用 wan7（= 今天的默认路线）。',
+    badge: '默认', price_hint: '480P 现网档',
+    unit_seconds: [2, 30], smart_duration: true, total_presets: [15, 30],
+    ref_slots: { image: 9, video: 5, audio: 5 },
+    resolutions: ['480P', '720P', '1080P'], ratios: ['16:9', '9:16', '1:1', 'adaptive'],
+    render_allowed: true, deliver_prompts_only: false },
+  { id: 'seedance-prompts', status: 'active', clients: ['pro'], tier: 'paid',
+    label: '即梦 Seedance · 只交付提示词', desc: 'render_allowed=false：不出片，交付投喂稿与机检报告。',
+    badge: '仅提示词', price_hint: '不计费（无渲染）',
+    unit_seconds: [2, 30], smart_duration: false, total_presets: [15, 30, 60],
+    ref_slots: { image: 9, video: 0, audio: 0 },
+    resolutions: ['720P', '1080P'], ratios: [],
+    render_allowed: false, deliver_prompts_only: true },
+  /* 已上架但未对终端开放（素材链路 S4 改造前不许让用户选到 50 张参考的路线）→ 列表里不出现 */
+  { id: 'happywan-45', status: 'new', clients: ['basic', 'pro'], tier: 'paid',
+    label: '一次成片 · 45 秒', desc: '整片一条出，最多 70 个参考素材位。',
+    badge: '高速', price_hint: '720P 0.9元/秒',
+    unit_seconds: [2, 45], smart_duration: true, total_presets: [30, 45, 60],
+    ref_slots: { image: 20, video: 3, audio: 2 },
+    resolutions: ['480P', '720P', '1080P'], ratios: ['21:9', '16:9', '9:16', '1:1', 'adaptive'],
+    render_allowed: true, deliver_prompts_only: false },
+  /* 已弃用：任何端都不给新立项（pro 的历史项目仍按旧锁值跑，翻译不走这张列表） */
+  { id: 'minih3-15', status: 'deprecated', clients: ['pro'], tier: 'paid',
+    label: 'MiniMax H3 · 15 秒（已弃用）', desc: 'OmniRef 本地档。',
+    badge: '即将下线', price_hint: '本地档',
+    unit_seconds: [4, 15], smart_duration: false, total_presets: [10, 15],
+    ref_slots: { image: 9, video: 1, audio: 1 },
+    resolutions: ['768P'], ratios: [],
+    render_allowed: true, deliver_prompts_only: false }
+];
+const ROUTE_PACK_DEFAULT = 'wan3-30';   /* = 后端 pack_for_locks({})：数据侧 alias_of 的 "" 键 */
+const ROUTE_PACK_CLIENTS = ['basic', 'pro', 'mini'];
+
+function packVisible(row, client) {
+  return row.status === 'active' && (row.clients || []).indexOf(client) >= 0;
+}
+
+function packProjection(row) {
+  return {
+    id: row.id, label: row.label, desc: row.desc, badge: row.badge, price_hint: row.price_hint,
+    unit_seconds: row.unit_seconds.slice(), smart_duration: !!row.smart_duration,
+    total_presets: row.total_presets.slice(),
+    ref_slots: { image: row.ref_slots.image, video: row.ref_slots.video, audio: row.ref_slots.audio },
+    resolutions: row.resolutions.slice(), ratios: row.ratios.slice(),
+    render_allowed: !!row.render_allowed, deliver_prompts_only: !!row.deliver_prompts_only,
+    tier: row.tier
+  };
+}
+
+function routePacksFor(client) {
+  const rows = [];
+  ROUTE_PACK_TABLE.forEach(function (row) {
+    if (packVisible(row, client)) rows.push(packProjection(row));
+  });
+  rows.sort(function (a, b) { return a.id < b.id ? -1 : a.id > b.id ? 1 : 0; });
+  return rows;
+}
+
+function routePackRow(id) {
+  const list = ROUTE_PACK_TABLE;
+  for (let i = 0; i < list.length; i += 1) {
+    if (list[i].id === String(id || '')) return list[i];
+  }
+  return null;
+}
+
+function defaultPackRow() {
+  return routePackRow(ROUTE_PACK_DEFAULT) || ROUTE_PACK_TABLE[0];
+}
+
+/* 时长一问的建议值：全部由路线投影算，客户端不再写死「15~60 秒」这种区间。 */
+function durationAskReply(row) {
+  const unit = row.unit_seconds[1];
+  const presets = (row.total_presets || []).join(' / ');
+  return '成片时长要多少秒？（本路线 ' + row.label + ' 单段最多 ' + unit +
+    ' 秒；预设 ' + presets + ' 秒。写超过 ' + unit + ' 秒就是多段片，会按 ⌈总时长/' + unit + '⌉ 拆）';
+}
+
+/* lock_wait 问题序列（CONTRACT §3.5 顺序的子集：track→source→aspect→duration→seam→style→combat）
+   duration 的建议值取自路线投影（默认包），不是这里的常量。 */
 const LOCK_QUESTIONS = [
   { id: 'track',    kind: 'single', reply: '先定赛道：这条片子属于哪一类？', options: ['① 国内剧', '② 海外剧', '③ 解说叙事', '④ 其他'] },
   { id: 'source',   kind: 'single', reply: '素材来源怎么定？', options: ['① 原创', '② 改编', '③ 对标爆款', '④ 热点速成'] },
   { id: 'aspect',   kind: 'single', reply: '成片画幅选哪个？只锁成片，不要默认竖屏。', options: ['16:9', '9:16', '21:9'] },
-  { id: 'duration', kind: 'number', reply: '成片时长要多少秒？（建议 15~60 秒）', options: [] },
+  { id: 'duration', kind: 'number', reply: durationAskReply(defaultPackRow()), options: [] },
   { id: 'seam',     kind: 'multi',  reply: '段与段之间怎么衔接？可多选，用「、」连接。', options: ['① 末帧定格承接', '② 换机位硬切', '③ 空镜过渡', '④ 技巧型转场'] },
   { id: 'style',    kind: 'cards',  reply: '画风按你的推荐走，还是指定一种？', options: ['按你的推荐走', '写实纪录片风', '商业广告风'], cards: [] },
   { id: 'combat',   kind: 'single', reply: '打斗强度按哪档读？R1 写实克制，R2 商业高燃，R3 玄幻大招。', options: ['R1 写实克制', 'R2 商业高燃', 'R3 玄幻大招'] }
@@ -325,6 +427,16 @@ function createProject(params) {
   const mode = params.mode == null ? 'refine' : String(params.mode);
   if (mode !== 'fast' && mode !== 'refine') throw new RpcError(400, 'mode 只能是 fast 或 refine');
   const clientAspect = /^(16:9|9:16|21:9)$/.test(String(params.aspect || '')) ? String(params.aspect) : '';
+  /* 路线（P3-C，CONTRACT §2.13）：只接受本端**可见**的包 id；不可见 → 400，与真实后端同形。
+     空/不传 = 默认路线（后端由 pack_for_locks({}) 翻，这里是 ROUTE_PACK_DEFAULT）。 */
+  const routeClient = ROUTE_PACK_CLIENTS.indexOf(String(params.client || '').toLowerCase()) >= 0
+    ? String(params.client).toLowerCase() : 'basic';
+  const routeWanted = norm(params.route_pack);
+  const routeRow = routeWanted ? routePackRow(routeWanted) : null;
+  if (routeWanted && (!routeRow || !packVisible(routeRow, routeClient))) {
+    throw new RpcError(400, '这条路线现在不能选：' + routeWanted);
+  }
+  const routePack = routeRow ? routeRow.id : (defaultPackRow() ? defaultPackRow().id : '');
   const id = newId();
   const ts = nowIso();
   const p = {
@@ -353,6 +465,8 @@ function createProject(params) {
     contentVersion: 1,
     mode: mode,
     clientAspect: clientAspect,
+    routePack: routePack,
+    routeClient: routeClient,
     materials: mats,
     policy: { counts: {}, last_sig: '', last_rule: '', last_directive: null },
     simulateError: brief.indexOf('模拟失败') !== -1,
@@ -373,6 +487,8 @@ function createProject(params) {
     renderRecovery: '',
     progress: {
       percent: 0, phase: '', message: '', current: '', total: 6,
+      /* 立项选定的路线（真实后端同一格：end/server.py 写 progress.route_pack） */
+      route_pack: routePack,
       pipeline: { current: '', passed: false, action: 'wait', report: '' },
       question: null,
       soundtrack: params.soundtrack === 'narration' ? 'narration' : 'off',
@@ -978,7 +1094,7 @@ function policyDecide(p) {
 
 /* ----------------------------- RPC 方法表 ----------------------------- */
 
-const PUBLIC_METHODS = { 'auth.me': 1, 'auth.login': 1, 'auth.wx_login': 1, 'auth.logout': 1, 'config.get': 1 };
+const PUBLIC_METHODS = { 'auth.me': 1, 'auth.login': 1, 'auth.wx_login': 1, 'auth.logout': 1, 'config.get': 1, 'video.packs.list': 1 };
 
 function cookieToken(req) {
   const raw = req.headers.cookie || '';
@@ -1061,6 +1177,21 @@ const METHODS = {
       templates: [{ id: 'default', label: '默认模板' }],
       minimax_video: false
     };
+  },
+
+  /* 路线投影（CONTRACT §2.13）：与真实后端 video.packs.list 同形——
+     只出 status==='active' 且 clients 含本端的包；未知端 → 400。 */
+  'video.packs.list': function (params) {
+    const client = String((params || {}).client || 'basic').toLowerCase();
+    if (ROUTE_PACK_CLIENTS.indexOf(client) < 0) {
+      throw new RpcError(400, '没有「' + client + '」这个端的路线表（可用：' + ROUTE_PACK_CLIENTS.join(' / ') + '）');
+    }
+    const packs = routePacksFor(client);
+    let fallback = '';
+    for (let i = 0; i < packs.length; i += 1) {
+      if (packs[i].id === ROUTE_PACK_DEFAULT) fallback = packs[i].id;
+    }
+    return { client: client, default: fallback || (packs.length ? packs[0].id : ''), packs: packs };
   },
 
   'brief.optimize': function (params) {

@@ -141,6 +141,10 @@ from end.task_queue import Task, TaskQueue
 from end import gate_policy
 from end.gates import prompts_only_locks, render_allowed
 from end.gate_policy import normalize_mode
+# 路线包真源（config/route_packs.json）。根级零依赖模块，直接 import 的先例：
+# end/gates.py:21、end/prompt_gate.py:14（tests/import_edges.py 把根级中性模块算作目标方向，
+# 不算新增跨层边）。这里只用公开 API：pack_index / resolve_pack / pack_for_locks / alias_map。
+import pack_resolver                    # noqa: E402
 
 STATIC = ROOT / "front"
 HOST = os.environ.get("HOST", "127.0.0.1")
@@ -403,7 +407,7 @@ def remember(project, status, stage, progress=None):
                 project["progress"]["question"] = stored.get("question") or None
             elif prev.get("question"):
                 project["progress"]["question"] = prev.get("question")
-            for key in ("prompt_diff", "retouching", "retouch_error", "video_submit_mode"):
+            for key in ("prompt_diff", "retouching", "retouch_error", "video_submit_mode", "route_pack"):
                 if key in stored:
                     if stored.get(key):
                         project["progress"][key] = stored.get(key)
@@ -981,8 +985,22 @@ def answer_lock(project, text):
             # 真源已是 config/route_packs.json（pack_resolver.pack_for_locks）——
             # P2 后续才把 locks.route.pack 落盘（本轮不动 locks 的结构），届时这一行随
             # 判据一起退场。所有闸门判据现在都读包 caps，不再比较这个名字。
-            updated["model"] = "h3"
-            updated["reference_mode"] = ""
+            # P3-C：这里不再无条件写死默认锁值，改成「立项选定那条包的旧锁值」；没选定才落
+            # 默认包翻出来的那一格（现网 = h3，与改造前逐位相同）。
+            pack_value = _project_route_lock_value(project, locks)
+            picked = _reference_mode_pick(question, text) if (question or {}).get("id") == "reference_mode" else ""
+            if pack_value == "2.5" and not picked:
+                # 2.5 档的参考模式在 locks.py 里仍是必填锁（pending_question 的 model=="2.5" 分支），
+                # 而这一格默认要落 auto（空串）。两者凑一起会让这道锁原地重问、项目卡死，
+                # 所以没拿到合法选项时整格回默认路线。**后端收尾项**：把参考模式从必填锁里摘掉
+                # （它不是模型档位，是每次生成的取舍——AI/qwen_api/video.py:347-348 全局互斥），
+                # 摘掉后这条 if 连同下一行的回落一起删。
+                pack_value = ""
+            updated["model"] = pack_value or default_model_lock_value()
+            # 参考模式：默认 auto（空串 = 由段缝账与素材决定），用户真在这道锁上选了才落值。
+            # 页面侧同步不再把它当必填展示（front/app.js 的 AUTO_LOCK_QUESTIONS）；
+            # 契约见 miniprogram/docs/CONTRACT.md §3.5。
+            updated["reference_mode"] = picked if pack_value == "2.5" else ""
             error = ""
         else:
             updated, error = apply_selection(
@@ -2116,11 +2134,12 @@ def _start_explicit_render(project, keep_done=None, video_submit_mode="generate"
     from end.render_loop import normalize_video_submit_mode
 
     project_id = project["id"]
-    mode = normalize_video_submit_mode(video_submit_mode)
     spec = load_spec(project_id)
     if not isinstance(spec, dict):
         raise RpcError(409, "还没有提示词")
     locks = read_locks(project_dir(project_id))
+    # 档名要等 locks 读到才定得出来（路线包 protocol.profiles 决定发哪个参数档）
+    mode = normalize_video_submit_mode(video_submit_mode, locks)
     # 不出片总开关：真源是路线包 caps.render_allowed / caps.deliver_prompts_only
     # （旧写法 `locks.get("model") not in ("", "h3")`；空锁值放行、认不出的锁值拦下，
     # 这两条兼容分支由 end.gates.render_allowed 逐位承接）。
@@ -3116,6 +3135,232 @@ def _request_project(params):
     return project
 
 
+# --------------------------------------------------------------------- 路线包投影
+#
+# 「这条路线单段能多久 / 有几个参考位 / 出不出片」的唯一真源是 config/route_packs.json
+# （读端 pack_resolver，先例 end/gates.py:21）。本段只做**投影与过滤**，一个路线常量都不写：
+# 前端一旦自己写死数字，包表改了前端不会跟着改（正是本轮要拆掉的那套第三口径）。
+#
+# **红线**：包表读不到 = 明确报错，绝不回落到「前端能凑合用」的硬编码列表。回落的结果是
+# 用户选到一条包表里根本没有的路线、后端按另一条路线跑，比页面直接坏掉更难查。
+
+# status 语义（枚举真源 pack_resolver.PACK_STATUSES）——**只有 active 进列表**：
+#   base        内部底座，只参与 inherits（clients 也为空），永不出现；
+#   new         已上架但**未对终端开放**：happywan-45 就是。素材链路（S4）改造前不能让用户
+#               选到「一次挂 50 张参考」的路线（已定案），所以 new 一律不出——它的用途是
+#               让 P3 上线时把状态改成 active 即可放行，前端零改动；
+#   active      可选，进列表（现网 = wan3-30 / seedance-prompts）；
+#   deprecated  已弃用：**任何端都不出现**（含 minih3-15，它虽写 clients=["pro"]）。理由是新立项
+#               不该再添一条正在收缩的路线；pro 侧历史项目仍能跑，因为「锁值 → 包」的翻译走
+#               pack_resolver.pack_for_locks，与本列表无关（下线一条路线不等于读不到旧锁值）；
+#   removed     已下线，同上不出现。
+PACK_VISIBLE_STATUSES = ("active",)
+PACK_LIST_DEFAULT_CLIENT = "basic"          # Basic 前端不传 client 时的口径
+PACK_REF_SLOT_KEYS = ("image", "video", "audio")
+
+
+def _pack_projection_error(exc):
+    """把「包表读不到」翻成一条 RPC 错误（不抛裸异常、不静默给假列表）。"""
+    return RpcError(503, "路线表读不到，暂时不能选路线（%s）" % (str(exc) or exc.__class__.__name__))
+
+
+def _pack_label(index, pack_id):
+    declared = index.get(pack_id) or {}
+    label = declared.get("label") if isinstance(declared.get("label"), dict) else {}
+    zh = str(label.get("zh") or "").strip()
+    desc = str(label.get("desc") or "").strip()
+    return (zh or str(pack_id)), desc
+
+
+def _pack_row(pack_resolver_module, index, pack_id):
+    """单条包 → 用户可见投影。字段全部取自包，缺字段就缺（前端按缺省回落，不在此补数）。"""
+    pack = pack_resolver_module.resolve_pack(pack_id)
+    limits = dict(pack.limits or {})
+    caps = dict(pack.caps or {})
+    ui = dict(pack.ui or {})
+    label_zh, label_desc = _pack_label(index, pack_id)
+    seconds = limits.get("unit_seconds")
+    seconds = [int(v) for v in seconds if isinstance(v, (int, float)) and not isinstance(v, bool)] \
+        if isinstance(seconds, (list, tuple)) else []
+    vendor = limits.get("ref") if isinstance(limits.get("ref"), dict) else {}
+    declared_slots = ui.get("ref_slots") if isinstance(ui.get("ref_slots"), dict) else {}
+    ref_slots = {}
+    for key in PACK_REF_SLOT_KEYS:
+        # ui.ref_slots = 现网交付能力（本端真能挂上几个位），limits.ref = 厂商天花板。
+        # 两者不是一回事：happywan-45 厂商 50 张、UI 只给 20 个位。ui 没写的键才落厂商值。
+        value = declared_slots.get(key, vendor.get(key))
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            ref_slots[key] = int(value)
+    presets = [int(v) for v in (ui.get("total_presets") or [])
+               if isinstance(v, (int, float)) and not isinstance(v, bool)]
+    return {
+        "id": str(pack.id or pack_id),
+        "label": label_zh,
+        "desc": label_desc,
+        "badge": str(ui.get("badge") or ""),
+        "price_hint": str(ui.get("price_hint") or ""),
+        "unit_seconds": seconds[:2],
+        "smart_duration": bool(limits.get("smart_duration")),
+        "total_presets": presets,
+        "ref_slots": ref_slots,
+        "resolutions": [str(v) for v in (limits.get("resolutions") or [])],
+        "ratios": [str(v) for v in (limits.get("ratios") or [])],
+        "render_allowed": bool(caps.get("render_allowed", True)),
+        "deliver_prompts_only": bool(caps.get("deliver_prompts_only", False)),
+        "tier": str(pack.tier or ""),
+    }
+
+
+def route_pack_rows(client):
+    """本端**用户可见**的路线投影（按 id 稳定排序）。包表坏 → RpcError。"""
+    try:
+        index = pack_resolver.pack_index()
+        visible_clients = tuple(str(c) for c in pack_resolver.CLIENTS)
+    except pack_resolver.PackError as error:
+        raise _pack_projection_error(error)
+    except (OSError, ValueError) as error:
+        raise _pack_projection_error(error)
+    if client not in visible_clients:
+        raise RpcError(400, "没有「%s」这个端的路线表（可用：%s）" % (client, " / ".join(visible_clients)))
+    rows = []
+    for pack_id in sorted(index):
+        declared = index.get(pack_id) or {}
+        # 过滤先看声明态（status/clients 每条包都自己写，不依赖继承），可见的那几条才解析；
+        # 不可见的坏包（比如已登记的 base 边写错）不该把整个列表拖崩。
+        if str(declared.get("status") or "") not in PACK_VISIBLE_STATUSES:
+            continue
+        if client not in [str(c) for c in (declared.get("clients") or [])]:
+            continue
+        try:
+            rows.append(_pack_row(pack_resolver, index, pack_id))
+        except pack_resolver.PackError as error:
+            # **本应可见**的包解析不出来 = 表坏，不能悄悄少给一条路线（用户会以为产品只有别的几条）。
+            raise _pack_projection_error("%s 解析失败：%s" % (pack_id, error))
+    return rows
+
+
+def route_pack_default_id(client):
+    """本端默认选中的路线 = 空锁值翻译出来的那一条（数据侧 alias_of 的 "" 键，不在这写死包名）。"""
+    rows = route_pack_rows(client)
+    try:
+        fallback = str(pack_resolver.pack_for_locks({"model": ""}) or "")
+    except pack_resolver.PackError:
+        fallback = ""
+    for row in rows:
+        if row["id"] == fallback:
+            return row["id"]
+    return rows[0]["id"] if rows else ""
+
+
+def route_pack_for_write(pack_id, client):
+    """校验用户选的包在本端可见，返回投影行；不可见/读不到 → RpcError（前端不许猜包名）。"""
+    wanted = str(pack_id or "").strip()
+    for row in route_pack_rows(client):
+        if row["id"] == wanted:
+            return row
+    raise RpcError(400, "这条路线现在不能选：%s" % (wanted or "(空)"))
+
+
+def route_lock_value(pack_id):
+    """pack id → 可写进 locks.model 的旧锁值（该包 alias_of 里的一条）。
+
+    ``locks.py`` 的判据（segment_limit / seam_needed / clip_limit）认的是**旧锁值**，
+    直接把 pack id 写进 model 会被判成「未登记锁值」而落默认档——所以立项时必须翻译。
+    挑哪条 alias 要确定性，且只用包里的数据：
+      1. 空串候选不要（写进锁等于没写，``prepare_locks`` 自己会补默认值）；
+      2. 有数字档就取**最高**数字（seedance-prompts → ``2.5`` 而不是 ``2.0``，
+         对齐现状 ``--model`` 默认 2.5 与该包 ``caps.continuity.first_frame`` 取的那一档）；
+      3. 没有数字档按字典序取最小（wan3-30 → ``h3``，而不是 ``wan`` / ``wan3``：
+         ``h3`` 是现网锁机真在用的那格，见 ``_MODEL_VALUE`` 与既有测试）。
+    包没有 alias_of（happywan-45 / minih3-15）→ 返回 ``""``：这条路线今天还不能靠锁值表达，
+    调用方据此只写 ``locks.route``，不硬造一个假锁值。
+    """
+    try:
+        aliases = pack_resolver.alias_map()
+    except pack_resolver.PackError:
+        return ""
+    wanted = str(pack_id or "")
+    candidates = [str(old) for old, target in aliases.items()
+                  if str(target or "") == wanted and str(old) != ""]
+    numeric = [c for c in candidates if re.match(r"^\d+(?:\.\d+)?$", c)]
+    picked = sorted(numeric, key=float)[-1] if numeric else (sorted(candidates)[0] if candidates else "")
+    if not picked:
+        return ""
+    try:
+        # 回读一次：翻出来的锁值必须还能翻回同一条包。alias_of 写歪（两条包抢同一个锁值）时
+        # 宁可退回「不写 model」，也不要把项目静默落到别的路线上。
+        if str(pack_resolver.pack_for_locks({"model": picked}) or "") != wanted:
+            return ""
+    except pack_resolver.PackError:
+        return ""
+    return picked
+
+
+def project_route_pack_id(project, locks=None):
+    """这个项目选定的是哪条包：``locks.route`` → ``progress.route_pack`` → 空（没选定）。
+
+    ``locks.route`` 排第一是因为它是真源形态（``pack_resolver._lock_value`` 认 route / route.pack /
+    pack / model）；等并行那路把 ``route`` 加进 ``locks.py`` 的 ``_LOCK_KEYS`` 后，
+    ``progress.route_pack`` 这一格就只是「locks 还没落盘时的暂存」，可以退场。
+    """
+    route = (locks or {}).get("route") if isinstance(locks, dict) else None
+    if isinstance(route, dict):
+        pack_id = str(route.get("pack") or "").strip()
+    else:
+        pack_id = str(route or "").strip()
+    if not pack_id:
+        pack_id = str(((project or {}).get("progress") or {}).get("route_pack") or "").strip()
+    return pack_id
+
+
+def default_model_lock_value():
+    """默认路线对应写进 locks.model 的旧锁值——完全由数据算，这里不留任何字面锁值。
+
+    默认路线 = 空锁值翻译出来的那条包（现网 = ``wan3-30``，它的 ``alias_of`` 里有空串那一格），
+    翻出来的锁值就是现网默认那一格，所以没选路线的项目与改造前逐位相同。
+    包表读不到 / 该包没有 alias_of → 返回**空串**：``answer_lock`` 紧接着调 ``prepare_locks``，
+    空锁值由它落默认锁。本函数不自己留字面兜底——留了一条就是 ratchet 上的
+    「模型名当判据」命中（``tests/test_p1_wiring.py`` D 组），而数据侧本来就给得出这个值。
+    """
+    try:
+        pack_id = str(pack_resolver.pack_for_locks({}) or "")
+    except pack_resolver.PackError:
+        return ""
+    return route_lock_value(pack_id)
+
+
+def _project_route_lock_value(project, locks=None):
+    """选定路线 → 旧锁值；没选定 / 该包没有 alias_of / 回读不一致 → ``""``（调用方决定回落）。"""
+    pack_id = project_route_pack_id(project, locks)
+    return route_lock_value(pack_id) if pack_id else ""
+
+
+def _reference_mode_pick(question, text):
+    """参考模式锁的合法答案原文（不合法 → ``""``）。
+
+    这道锁的锁值就是选项原文（``locks.py`` 的 ``REFERENCE_OPTIONS``），所以「照实落」不需要
+    翻译表。本轮把它当**每次生成的取舍**而不是模型档位：默认 auto（空串），用户真选了才落值。
+    """
+    body = "".join(str(text or "").split())
+    if not body:
+        return ""
+    for option in (question or {}).get("options") or []:
+        if "".join(str(option or "").split()) == body:
+            return str(option)
+    return ""
+
+
+def rpc_video_packs(params):
+    """`video.packs.list` — 本端可选路线的用户可见投影。
+
+    参数：``{client: "basic"|"pro"|"mini"}``（缺省 basic）。返回 ``{client, default, packs:[…]}``。
+    读不到包表 → 503 明确错误（无硬编码回落）；未知 client → 400。
+    """
+    client = str((params or {}).get("client") or PACK_LIST_DEFAULT_CLIENT).strip().lower()
+    rows = route_pack_rows(client)
+    return {"client": client, "default": route_pack_default_id(client), "packs": rows}
+
+
 def rpc_config(_params):
     from end.minimax_video import local_base_url, read_minimax_video
     from end.qwen_env import read_qwen_env
@@ -3412,11 +3657,28 @@ def rpc_create_project(params):
     hook = params.get("hook_required")
     if isinstance(hook, str):
         hook = hook.strip().lower() in ("1", "true", "yes", "on")
-    if hook:
+    # 路线包（P3-C）：立项页下拉选的那条路线。校验放在写盘之前——不可见的包（new /
+    # deprecated / 别的端专属）在这里就 400，不会留下一个「界面显示 A 路线、后端按默认
+    # 路线跑」的项目。client 由前端声明（basic / pro / mini），缺省按 Basic 口径。
+    route_client = str(params.get("client") or PACK_LIST_DEFAULT_CLIENT).strip().lower()
+    requested_route = str(params.get("route_pack") or "").strip()
+    route_pack_id = route_pack_for_write(requested_route, route_client)["id"] if requested_route else ""
+    route_lock = route_lock_value(route_pack_id) if route_pack_id else ""
+    if hook or route_pack_id:
         from locks import read_locks, write_locks
 
         lk = read_locks(project_dir(project_id))
-        lk["hook_required"] = True
+        if hook:
+            lk["hook_required"] = True
+        if route_pack_id:
+            # 双写，两条都是既有通道，不新增文件也不新增表列：
+            #   locks.route = pack id（真源形态，pack_resolver._lock_value 认 route / route.pack /
+            #     pack / model；locks.py 的 _LOCK_KEYS 今天还会把它洗掉——那是并行那路 agent 的收尾）；
+            #   locks.model = 该包 alias_of 里的旧锁值，让**今天**的 segment_limit / seam_needed /
+            #     clip_limit 立刻按这条路线算（写 pack id 反而会被判成「未登记锁值」落默认档）。
+            lk["route"] = route_pack_id
+            if route_lock:
+                lk["model"] = route_lock
         write_locks(project_dir(project_id), lk)
     try:
         materials = store_materials(project_id, files) if files else []
@@ -3449,6 +3711,10 @@ def rpc_create_project(params):
             "debug_stop": stop,
             "soundtrack": soundtrack,
             "lock_machine": True,
+            # 立项选定的路线（pack id）。progress 是既有持久通道（progress_json 整块入库，
+            # store_rows.COLUMNS 不认的顶层键不会落，所以路线记在这里而不是 project 顶层）。
+            # 空 = 用户没选，后端按默认路线（alias_of 的 "" 键）走，与改造前逐位一致。
+            "route_pack": route_pack_id,
         },
         "cloud_log": "",
         "prompt_id": "",
@@ -4240,6 +4506,9 @@ def _build_request_ctx(handler):
 # semantics even for unknown family names.
 METHODS = {
     "config.get": {"handler": lambda p: rpc_config(p), "audience": "any", "owner_param": None, "admin_only": False, "track": False},
+    # 路线投影（P3-C）：立项页的路线下拉。无项目 id、无内部地址（后端主机仍只在 config.get 的
+    # admin 分支里出，见 rpc_config 的抹除），所以与 config.get 同格 audience=any。
+    "video.packs.list": {"handler": lambda p: rpc_video_packs(p), "audience": "any", "owner_param": None, "admin_only": False, "track": False},
     "brief.optimize": {"handler": lambda p: rpc_optimize_brief(p), "audience": "any", "owner_param": None, "admin_only": False, "track": False},
     "projects.list": {"handler": lambda p: rpc_list_projects(p), "audience": "user", "owner_param": None, "admin_only": False, "track": True},
     "projects.get": {"handler": lambda p: rpc_get_project(p), "audience": "user", "owner_param": "id", "admin_only": False, "track": True},

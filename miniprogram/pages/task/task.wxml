@@ -37,6 +37,11 @@
       <view class="stage-dot"></view>
       <text class="stage">{{stage}}</text>
     </view>
+    <!-- 当前出镜路线（P3-C）：文案全部来自 video.packs.list 投影，页面不写死数字 -->
+    <view class="route-row" wx:if="{{routeLabel}}">
+      <text class="route-name">出镜路线：{{routeLabel}}</text>
+      <text class="route-hint" wx:if="{{routeHint}}">{{routeHint}}</text>
+    </view>
     <view class="message" wx:if="{{message}}">{{message}}</view>
     <view class="task-summary" wx:if="{{taskSummary}}">{{taskSummary}}</view>
   </view>
@@ -116,7 +121,7 @@
     <view class="free-answer" wx:else>
       <input
         class="free-input"
-        placeholder="输入回答，如：30秒"
+        placeholder="{{answerPlaceholder}}"
         value="{{freeText}}"
         bindinput="onFreeInput"
         confirm-type="send"
