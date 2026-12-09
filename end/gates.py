@@ -9,6 +9,260 @@ from end.product_names import UNIT_TOKEN
 
 ROOT = Path(__file__).resolve().parents[1]
 SUITE = ROOT / "AI" / "skills" / "manju-laoli-skill"
+
+# ---------------------------------------------------------------- 路线包事实（P2 判据迁移）
+#
+# 「把模型名当逻辑开关」的判据搬到 config/route_packs.json：本模块是 end/ 里读包数据的口子，
+# stage_gates / Agents.checks / server / rerun / prompt_gate 都经这里的 helper 取事实。
+# pack_resolver 是仓库根级零依赖模块（Wave 0 落位），`end/*` 直接 import 根级模块的先例是
+# end/locks.py 的 `import locks`。
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+import pack_resolver                       # noqa: E402  只用公开 API（tests/test_p2_equivalence.py 面 11）
+
+
+def route_pack(model):
+    """旧模型锁值（h3 / 2.5 / 2.0 / wan3 / wan / 空串）→ 路线包 id。认不出来返回 ``""``，不抛。
+
+    旧的空锁值兜底由数据承接：空串本身就是 wan3-30 的 alias_of 键，不传锁值与传默认标签
+    落同一个包。未知锁值（老数据里的大小写变体 / 厂商别名）保持「原样交给老 CLI」的旧行为——
+    在这里不抛异常，由调用方的 legacy 兜底分支决定，免得把「闸门报错」变成「闸门崩掉」。
+    """
+    key = "" if model is None else str(model)
+    try:
+        return str(pack_resolver.pack_for_locks({"model": key}) or "")
+    except pack_resolver.PackError:
+        return ""
+    except (OSError, ValueError):          # 包文件读不到 / JSON 坏：沿用旧口径，不炸闸门
+        return ""
+
+
+def route_caps(model):
+    """路线包 ``caps``（布尔开关位）。认不出路线包 → ``{}``，调用方用 ``dict.get(key, legacy)`` 兜旧口径。"""
+    pack = route_pack(model)
+    if not pack:
+        return {}
+    try:
+        return dict(pack_resolver.resolve_pack(pack).caps or {})
+    except pack_resolver.PackError:
+        return {}
+    except (OSError, ValueError):
+        return {}
+
+
+def route_limits(model):
+    """路线包 ``limits``（数值窗 / 配额）。认不出路线包 → ``{}``。"""
+    pack = route_pack(model)
+    if not pack:
+        return {}
+    try:
+        return dict(pack_resolver.resolve_pack(pack).limits or {})
+    except pack_resolver.PackError:
+        return {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _folded_caps(model):
+    """归一化锁值（去空格 + 小写）后查包 caps。
+
+    旧的画风锁 / 镜号骨架那两处判定本来就先把锁值归一化再比，迁移后归一化留在**锁值**上，
+    比较动作没有了——老数据里的大小写与空格变体仍落同一条路线。反过来，非空却全是空格的
+    脏值归一化后是空串：它**不能**被当成「空锁值 = 默认路线」，否则脏数据会凭空多挨两道硬门
+    （旧口径对它是比不上任何标签 = 不附加）。
+    """
+    raw = "" if model is None else str(model)
+    folded = raw.strip().lower()
+    if not folded and raw:
+        return {}
+    return route_caps(folded)
+
+
+def uses_wan_shell(model):
+    """这条路线产的是万相封装壳（真源 ``caps.shell``）。认不出路线包 → False，同旧口径。"""
+    return route_caps(model).get("shell") == "wan7"
+
+
+def style_lock_required(model):
+    """画风锁硬门是否附加（真源 ``caps.style_lock_required``）。
+
+    认不出路线包 / 包里没有这一位 → 不附加。这一条走到时不会变严也不会变松：旧口径对同样的
+    脏锁值（认不出路线包的那些）同样不附加，能认出包的锁值一律以包数据为准。
+    """
+    return bool(_folded_caps(model).get("style_lock_required", False))
+
+
+def skeleton_gate_required(model):
+    """镜号骨架硬门是否附加（真源 ``caps.skeleton_gate_required``）。口径同上。"""
+    return bool(_folded_caps(model).get("skeleton_gate_required", False))
+
+
+def render_allowed(locks):
+    """出片总开关：路线包 ``caps.render_allowed`` / ``caps.deliver_prompts_only``。
+
+    认不出路线包就是**不出片**（fail-closed，与旧判定对脏锁值的结果逐位相同；不比较名字）：
+      * 锁值缺失（None，read_locks 不会出现）→ 不出片；
+      * 空锁值 → wan3-30 → 可出片（旧口径里空锁值也是放行的那一档）；
+      * 大小写变体 / 未登记别名 → 不出片。
+    """
+    if not isinstance(locks, dict):
+        locks = {"model": locks} if locks is not None else {}
+    raw = locks.get("model")
+    if raw is None:
+        return False
+    pack = route_pack(raw)
+    if not pack:
+        return False                     # 认不出路线包：不猜路线，也不出片
+    caps = route_caps(raw)
+    if "render_allowed" not in caps and "deliver_prompts_only" not in caps:
+        return False                     # 包没这两位 → 同样 fail-closed
+    return bool(caps.get("render_allowed", True)) and not bool(caps.get("deliver_prompts_only", False))
+
+
+def prompts_only_locks(locks):
+    """「只交付提示词」文案口径：不可出片的路线，或锁根本没落。
+
+    比出片闸门更保守的一条，本轮逐位保留：空锁值 / 认不出路线包的锁值今天走的也是这句文案
+    （现网 194 份 locks.json 里 138 份 model 是空串——锁机从不问模型题，改这里等于改文案）。
+    """
+    raw = locks.get("model") if isinstance(locks, dict) else locks
+    if raw is None or not str(raw).strip():
+        return True
+    if not route_pack(raw):
+        return True
+    return not render_allowed(raw)
+
+
+# validate_prompt.py 的 --model 是老 CLI 的拼法；真源是路线包的 validator.key。
+# 这张表只做「包里的 validator.key → 老 CLI 认得的那个拼法」，不参与选路线。
+_VALIDATOR_CLI_MODEL = {"wan7": "wan", "h3_en4": "h3"}
+
+
+def validator_cli_model(model):
+    """老 ``validator_model`` 推导（旧 gates.py:272）：从 ``validator.key`` 取 CLI 兼容拼法。
+
+    seedance 侧与认不出路线包的锁值原样回传锁值，空锁值取该路线在 ``alias_of`` 里的
+    首选标签 → 与旧的空值兜底同值。
+    """
+    raw = "" if model is None else str(model)
+    flag = validator_flag(route_pack(raw))
+    if flag:
+        return flag
+    if raw:
+        return raw
+    return legacy_model_flag(raw)
+
+
+def validator_flag(pack_id):
+    """按 pack id 取老 ``--model`` 的拼法（prompt_gate 那处硬编码路线用）。读不到 → 空串。"""
+    pack_id = str(pack_id or "")
+    if not pack_id:
+        return ""
+    try:
+        key = str((pack_resolver.resolve_pack(pack_id).validator or {}).get("key") or "")
+    except pack_resolver.PackError:
+        return ""
+    except (OSError, ValueError):
+        return ""
+    return _VALIDATOR_CLI_MODEL.get(key, "")
+
+
+def legacy_model_flag(model):
+    """gate_check.py / validate_prompt.py 兼容面的 ``--model`` 值（真源是路线包，不是这里）。
+
+    非空锁值原样回传（含认不出的值，同旧行为）；空锁值取该路线 ``alias_of`` 的首选非空标签，
+    于是空串与默认标签同值 —— 替代旧的那句空值兜底，判据从「写死的名字」变成「查包表」。
+    """
+    raw = "" if model is None else str(model)
+    if raw:
+        return raw
+    for label in _alias_labels(route_pack(raw)):
+        if label:
+            return label
+    return raw
+
+
+def _alias_labels(pack_id):
+    """该包 ``alias_of`` 的旧锁值键（表内顺序，首个非空 = 首选标签）。"""
+    if not pack_id:
+        return []
+    try:
+        entry = pack_resolver.pack_index().get(pack_id) or {}
+    except pack_resolver.PackError:
+        return []
+    except (OSError, ValueError):
+        return []
+    alias = entry.get("alias_of")
+    return [str(key) for key in alias] if isinstance(alias, dict) else []
+
+
+def ref_image_max(model):
+    """单组参考图上限（闸门 5 / H5）。真源 ``limits.ref.image``；旧锁值有变体表时按变体收窄。
+
+    ``seedance-prompts`` 是「一包两档」：``ref_image_variants = {"2.5": 30, "2.0": 9}``，
+    不查变体表会把 2.5 的 30 张收紧成 9 张（本轮红线：CLI 不能因为换判据就变严）。
+    认不出路线包 → None（调用方不追加参数，CLI 走自己的老默认表）。
+    """
+    limits = route_limits(model)
+    if not limits:
+        return None
+    raw = "" if model is None else str(model)
+    variants = limits.get("ref_image_variants")
+    if isinstance(variants, dict) and raw in variants:
+        value = _as_int(variants.get(raw))
+        if value is not None:
+            return value
+    ref = limits.get("ref")
+    return _as_int(ref.get("image")) if isinstance(ref, dict) else None
+
+
+def pack_windows(model, total_seconds=None):
+    """``(unit_min, unit_max)``：派生事实 ``derive_pack_facts`` 的单段时长窗。认不出 → ``(None, None)``。"""
+    pack = route_pack(model)
+    if not pack:
+        return None, None
+    try:
+        facts = pack_resolver.derive_pack_facts(pack, total_seconds)
+    except pack_resolver.PackError:
+        return None, None
+    except (OSError, ValueError):
+        return None, None
+    return _as_int(facts.get("unit_min")), _as_int(facts.get("unit_max"))
+
+
+def pack_args(model, total_seconds=None, with_window=True, with_refs=True):
+    """把路线包事实追加成机检 CLI 参数（**追加**，旧的 ``--model`` 继续传）。
+
+    只发调用方确定要读的位：``gate_check.py`` 没有时长窗参数，给它 ``--max-refs`` 就够；
+    ``validate_prompt.py`` 三个都吃。
+    """
+    pack = route_pack(model)
+    if not pack:
+        return []
+    args = ["--pack", pack]
+    if with_window:
+        low, high = pack_windows(model, total_seconds)
+        if low is not None:
+            args.extend(["--min-seconds", str(low)])
+        if high is not None:
+            args.extend(["--max-seconds", str(high)])
+    if with_refs:
+        refs = ref_image_max(model)
+        if refs is not None:
+            args.extend(["--max-refs", str(refs)])
+    return args
+
+
+def _as_int(value):
+    """数值参数：整数就发整数，带小数的窗原样发（别让 4.5 悄悄变成 4 或 None）。"""
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return int(number) if number.is_integer() else number
+
 ASSET_CHECK = SUITE / "short-drama-director" / "scripts" / "check_asset_blocks.py"
 GATE_CHECK = SUITE / "sd-feed-engine" / "scripts" / "gate_check.py"
 VALIDATOR = SUITE / "short-drama-director" / "scripts" / "validate_prompt.py"
@@ -45,9 +299,11 @@ def check_asset_blocks(path):
 
 
 def check_gate(path, model, mode):
+    # --model 是老 CLI 的兼容面（六道闸门那侧还按它取默认档），路线包事实以 --pack/--max-refs 追加。
     return run_script(
         GATE_CHECK,
-        [str(path), "--model", model or "h3", "--mode", mode or "M1"],
+        [str(path), "--model", legacy_model_flag(model), "--mode", mode or "M1"]
+        + pack_args(model, with_window=False),
     )
 
 
@@ -65,14 +321,14 @@ H3_STRUCTURE_MARK = "稿子不是 H3 结构"
 
 
 def feed_uses_h3(text, model):
-    """The model lock chooses this checker. Draft section markers do not.
+    """The route pack chooses this checker. Draft section markers do not.
 
-    H3 always stays on the H3 path, including a prose unit that already has
-    ``## 【封装单元 N/M】`` but no Ref2VA fields. ``text`` is unused so older
-    callers can still pass the draft.
+    判据 = 路线包 ``caps.shell`` 是万相壳（旧写法是比较锁值名字，含义是「这条路线产万相封装壳」）。
+    空锁值同旧口径走默认路线：不传锁值与传默认标签落同一个包。
+    ``text`` is unused so older callers can still pass the draft.
     """
     del text
-    return (model or "h3") == "h3"
+    return uses_wan_shell(model)
 
 
 def _ref2va_heading(text):
@@ -240,7 +496,10 @@ def check_feed(path, model, mode, track):
             # 生产 h3/wan 路径在此提前返回，不经 check_gate，故须在此接入同源
             # 闸门（gate_check.py --model h3 走万相噪声分支）；确定性清理已在
             # board_shots.bind_feed_unit 先行，此闸兜底清理未尽的清晰违规。
-            noise_code, noise_report = run_script(GATE_CHECK, [str(path), "--model", "h3"])
+            noise_code, noise_report = run_script(
+                GATE_CHECK,
+                [str(path), "--model", legacy_model_flag(model)] + pack_args(model, with_window=False),
+            )
             if noise_code != 0:
                 return noise_code, noise_report
             return 0, ""
@@ -253,7 +512,7 @@ def check_feed(path, model, mode, track):
         mismatch = feed_unit_mismatch(text)
         if mismatch:
             return 1, mismatch
-        code, report = check_prompt(path, model or "h3", track or "1")
+        code, report = check_prompt(path, model, track or "1")
         return _drop_hidden_c31(code, report)
     return check_gate(path, model, mode)
 
@@ -264,13 +523,16 @@ def check_prompt(path, model, track):
         text = Path(path).read_text(encoding="utf-8")
     except OSError:
         text = ""
-    if (model or "h3") == "h3" and "subject_definitions" in text:
+    if uses_wan_shell(model) and "subject_definitions" in text:
         text = _prepare_h3_feed(path, text)
     # The stored h3 lock follows the Wan 3.0 video path (cc9f410): H-series
     # structure checks with the Wan 2-30s window. MiniMax's official 4-15s
     # stays on --model h3 in the standalone validator only.
-    validator_model = "wan" if (model or "h3") in ("h3", "wan", "wan3") else (model or "h3")
+    # 两条都换成路线包事实：--model 是老 CLI 的拼法（validator.key 映射），
+    # 时长窗与图上限以 --pack/--min-seconds/--max-seconds/--max-refs 追加。
+    validator_model = validator_cli_model(model)
     args = [str(path), "--model", validator_model, "--track", str(track or "1")]
+    args += pack_args(model)          # --pack / --min-seconds / --max-seconds / --max-refs
     if segment_count(text) >= 2:
         args.append("--by-segment")
     return _drop_hidden_c31(*run_script(VALIDATOR, args))

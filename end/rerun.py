@@ -8,6 +8,7 @@ import json
 import re
 from pathlib import Path
 
+from end.gates import render_allowed
 from end.prompt_gate import align_feed_unit_headers, delivery_units
 from end.repair_units import asset_pieces
 from end.render_loop import invalidate_steps, load_run_state, thread_is_current
@@ -418,7 +419,9 @@ def _require_text(spec, node, target_id):
 def _render_question(site, project, spec):
     folder = site.project_dir(project["id"])
     locks = site.read_locks(folder)
-    if (project.get("progress") or {}).get("lock_machine") and locks.get("model") not in ("", "h3"):
+    # 出片总开关：真源是路线包 caps.render_allowed / caps.deliver_prompts_only（end.gates）。
+    # 锁值认不出路线包时 fail-closed：不出片（同旧判定对脏值的结果），不比较名字。
+    if (project.get("progress") or {}).get("lock_machine") and not render_allowed(locks):
         return site._seedance_only(project)
     aspect = (
         locks.get("aspect")

@@ -10,6 +10,9 @@ import shutil
 import subprocess
 from pathlib import Path
 
+# 路线包判据（参考视频总时长上限）的单源读者是根级 locks.py。
+from end.locks import reference_video_total_limit
+
 SUBTITLE_FONT = "Noto Sans CJK SC"
 SUBTITLE_FONTS_DIR = "/usr/share/fonts/opentype/noto"
 FRAME_WIDTH = 768
@@ -21,9 +24,12 @@ FRAME_SIZES = {
 }
 CAPTION_LIMIT = 12
 _INNER_PUNCT = "，。、；："
-# wan3.0-video 的 reference_video 输入总时长上限（官方文档）。承接上一单元
-# 成片时只截尾部这么多秒，重编码保证产物精确不超限。
-REFERENCE_VIDEO_TAIL_SECONDS = 15
+# 当前路线的**参考视频总时长上限**（秒）：取路线包 ``limits.ref.video_total_s``，包没写这一格
+# 就落出厂 15（wan3-30 未登记，15 秒来自 wan3.0-video 官方文档）；happywan-45 登记的是 45。
+# 旧名 REFERENCE_VIDEO_TAIL_SECONDS 保留：本轮调用侧（end/render_loop.py）不改，它按这个名字
+# import，且 tests/test_tail_clip.py 钉的是「值 15 + 两处同一个对象」。
+REFERENCE_VIDEO_TOTAL_LIMIT_SECONDS = reference_video_total_limit() or 15
+REFERENCE_VIDEO_TAIL_SECONDS = REFERENCE_VIDEO_TOTAL_LIMIT_SECONDS
 
 
 def _ffmpeg_bin():
@@ -55,13 +61,15 @@ def _clip_geometry(ffmpeg, path):
     return {"duration": seconds, "has_audio": "Audio:" in text}
 
 
-def ffmpeg_tail_clip(source, dest, seconds=REFERENCE_VIDEO_TAIL_SECONDS):
+def ffmpeg_tail_clip(source, dest, seconds=REFERENCE_VIDEO_TOTAL_LIMIT_SECONDS):
     """把 ``source`` 尾部 ``seconds`` 秒重编码写到 ``dest``，成功返回 dest。
 
-    reference_video 输入总时长必须 ≤15s（wan3.0-video 官方限制），而承接的
-    上一单元成片可能长达 30s。``-sseof`` 从尾部定位、``-t`` 截断，重编码
-    （而非流拷贝）保证产物精确 ≤seconds 且首帧可解。无 ffmpeg、源缺失或
-    编码失败一律返回 None，不抛——承接尾段拿不到不该阻断提交。
+    ``seconds`` 的缺省就是**当前路线的参考视频总时长上限**：路线包
+    ``limits.ref.video_total_s``，包没登记这一格 → 出厂 15 秒（wan3.0-video 官方限制，
+    见模块顶部 REFERENCE_VIDEO_TOTAL_LIMIT_SECONDS）。承接的上一单元成片可能长达 30s，
+    所以只截尾部这么多秒。``-sseof`` 从尾部定位、``-t`` 截断，重编码（而非流拷贝）保证
+    产物精确 ≤seconds 且首帧可解。无 ffmpeg、源缺失或编码失败一律返回 None，不抛——
+    承接尾段拿不到不该阻断提交。调用方（end/render_loop.py）本轮照旧显式传秒数。
     """
     ffmpeg = _ffmpeg_bin()
     if not ffmpeg:

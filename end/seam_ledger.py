@@ -14,12 +14,16 @@ import logging
 import re
 
 from end.product_names import UNIT_NAME, UNIT_TOKEN
+# 参考图张数的单源在路线包：根级 locks.py 读包、end/render/prompts.py 出那一个函数。
+# 本文件不再自己写死 9、也不再另算一次 min，免得三处各写各的、哪天漂开。
+# H3_MAX_REFERENCE_IMAGES = 厂商天花板（包 limits.ref.image，现值 9）；提交链路的**有效值**
+# 是 8（素材链路 MAX_SHOT_REFERENCES 还压着），走 reference_id_cap() / effective_ref_image_cap()。
+from end.render.prompts import H3_MAX_REFERENCE_IMAGES, effective_ref_image_cap
 
 _LOG = logging.getLogger(__name__)
 
 # Official H3 submit modes. ``text`` and ``first_last_frame`` are not used.
 VIDEO_MODES = ("first_frame", "reference")
-H3_MAX_REFERENCE_IMAGES = 9
 D_LOCKS = ("none", "1", "2", "3", "4")
 FRAME_MODES = ("first_frame",)
 # Retired modes still drop reference stills if an older row carries them.
@@ -292,10 +296,13 @@ def _listed_ids(ids):
 
 
 def reference_id_cap():
-    """Official still cap. Asset refs stop at ``MAX_SHOT_REFERENCES``; H3 itself allows 9."""
-    from end.workflow_from_spec import MAX_SHOT_REFERENCES
+    """Official still cap. Asset refs stop at ``MAX_SHOT_REFERENCES``; the pack's vendor ceiling is 9.
 
-    return min(int(MAX_SHOT_REFERENCES), int(H3_MAX_REFERENCE_IMAGES))
+    WS1 起这一格只有一条算式、一个出处：``prompts.effective_ref_image_cap()``（包
+    ``limits.ref.image`` × 素材链路 ``MAX_SHOT_REFERENCES``）。现网有效值仍是 8，行为不变；
+    P3 素材链路改造后那个 min 由那边一起摘，本文件不用改。
+    """
+    return effective_ref_image_cap()
 
 
 def cap_reference_ids(ids, label=""):

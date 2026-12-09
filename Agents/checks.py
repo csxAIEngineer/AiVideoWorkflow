@@ -152,7 +152,7 @@ def check_feed_draft(text, state=None):
         handle.close()
         code, feed_report = gates.check_feed(
             path,
-            (state.get("locks") or {}).get("model") or "h3",
+            (state.get("locks") or {}).get("model"),
             mode,
             (state.get("locks") or {}).get("track") or "1",
         )
@@ -175,14 +175,17 @@ def check_feed_draft(text, state=None):
             locks=(state.get("locks") or {}),
         )
     )
-    model = str((state.get("locks") or {}).get("model") or "h3").strip().lower()
-    if model == "h3":
+    # 画风锁 / 镜号骨架硬门是否附加：真源是路线包 caps（锁值归一化后查包，不再比名字）。
+    model_lock = (state.get("locks") or {}).get("model")
+    if gates.style_lock_required(model_lock) or gates.skeleton_gate_required(model_lock):
         from Agents.workers.feed import (
             agreed_style,
             shot_skeleton_failures,
             style_lock_failures,
         )
 
-        errors.extend(style_lock_failures(raw, agreed_style(state)))
-        errors.extend(shot_skeleton_failures(raw, state))
+        if gates.style_lock_required(model_lock):
+            errors.extend(style_lock_failures(raw, agreed_style(state)))
+        if gates.skeleton_gate_required(model_lock):
+            errors.extend(shot_skeleton_failures(raw, state))
     return report(errors, warnings)

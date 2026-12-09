@@ -2,6 +2,7 @@
 """
 gate_check.py · 六道闸门校验器（判定口径修正 · 闸门6 扩展素材形态）
 用法：python gate_check.py <投喂稿.md> [--model 2.5|2.0|h3] [--assets N] [--mode M0|M1|M2|auto] [--tol 0.8]
+      [--pack <路线包id>] [--max-refs N]（P2：判据真源在 config/route_packs.json，--model 仍是兼容面）
 设计依据：sd-feed-engine/references/feed-mode-and-gates.md §二（六道闸门）
 定位：人工前置闸门的机器化兜底，与总控 scripts/validate_prompt.py（C1~C26＋增量主码 C27~C30 机检）互补。
 
@@ -45,18 +46,86 @@ PAUSE = [('，', 0.2), ('、', 0.2), ('。', 0.4), ('？', 0.4), ('！', 0.4), (
 #   平台侧多锚点上传 3~4 张资产图可跑通 → 机检暂取保守值 9，避免既压死实测工作流又放过滥用。
 # 权威 = sd-feed-engine/references/feed-mode-and-gates.md 闸门5 与
 #        short-drama-director/references/asset-delivery-modes.md 数量上限段。
+# P2 判据迁移：真源已是 config/route_packs.json（--pack / --max-refs），本表只作
+#   「调用方没给路线包事实」时的兼容兜底——单文件分发、老脚本调用都靠它，值与今天一致。
 IMG_LIMIT_BY_MODEL = {'2.5': 30, '2.0': 9, 'h3': 9, 'jimeng': 9}
 IMG_LIMIT_DEFAULT = 9
 
+# ---------- 路线包事实（P2：判据从模型名搬到 config/route_packs.json）----------
+# 优先级：--img-limit（人工覆盖）> --max-refs（调用方直接给的事实）> --pack 的 limits
+# > 上面那张老模型表。红线：CLI 不能因为调用方没传 --pack 就变严或变松。
+REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), *(['..'] * 5)))
 
-def img_limit(model, override=0):
-    """闸门5 上限解算：显式覆盖优先，否则按 A 锁模型分档。"""
-    return override if override else IMG_LIMIT_BY_MODEL.get(model, IMG_LIMIT_DEFAULT)
+
+def _pack_resolver():
+    """根级 pack_resolver；脱离仓库单文件分发时返回 None（→ 走老表，不炸）。"""
+    try:
+        if REPO_ROOT not in sys.path:
+            sys.path.insert(0, REPO_ROOT)
+        import pack_resolver
+        return pack_resolver
+    except Exception:                      # noqa: BLE001  没有包数据 = 兼容面
+        return None
 
 
-def img_gate_check(nfig, model, override=0):
+def pack_data(pack_id):
+    """``--pack`` → ``(caps, limits)``。没给 / 读不到 / 未知包 → ``({}, {})``。"""
+    pr = _pack_resolver() if pack_id else None
+    if pr is None:
+        return {}, {}
+    try:
+        pack = pr.resolve_pack(str(pack_id))
+    except Exception:                      # noqa: BLE001  坏数据不能让机检崩
+        return {}, {}
+    return dict(pack.caps or {}), dict(pack.limits or {})
+
+
+def pack_shell(pack_id):
+    """该路线的产出壳（wan7 / h3_en4 / seedance7）。读不到 → ''（调用方退回老判据）。"""
+    return str((pack_data(pack_id)[0] or {}).get('shell') or '')
+
+
+def _as_number(value):
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return int(number) if number.is_integer() else number
+
+
+def pack_ref_image_max(pack_id, model=''):
+    """路线包图上限：``limits.ref.image``；seedance 是「一包两档」，旧锁值命中
+    ``limits.ref_image_variants`` 时按变体收窄（不查变体会把 2.5 的 30 张收紧成 9 张）。"""
+    _caps, limits = pack_data(pack_id)
+    if not limits:
+        return None
+    variants = limits.get('ref_image_variants')
+    if isinstance(variants, dict) and str(model) in variants:
+        value = _as_number(variants.get(str(model)))
+        if value is not None:
+            return value
+    ref = limits.get('ref')
+    return _as_number(ref.get('image')) if isinstance(ref, dict) else None
+
+
+def img_limit(model, override=0, max_refs=None, pack=''):
+    """闸门5 上限解算：覆盖 > 事实参数 --max-refs > 路线包 > 老模型分档表。"""
+    if override:
+        return override
+    direct = _as_number(max_refs)
+    if direct is not None:
+        return direct
+    from_pack = pack_ref_image_max(pack, model) if pack else None
+    if from_pack is not None:
+        return from_pack
+    return IMG_LIMIT_BY_MODEL.get(model, IMG_LIMIT_DEFAULT)
+
+
+def img_gate_check(nfig, model, override=0, max_refs=None, pack=''):
     """闸门5 判定：返回 (是否超限, 上限)。★2026-10-17 抽出为纯函数，供 self-test 双向验证。"""
-    lim = img_limit(model, override)
+    lim = img_limit(model, override, max_refs, pack)
     return (nfig > lim, lim)
 
 
@@ -410,6 +479,11 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('path', nargs='?')
     ap.add_argument('--model', default='2.5')
+    ap.add_argument('--pack', default='', help='路线包 id（config/route_packs.json）。给了就以包数据为准，'
+                                              '没给则退回 --model 的老分档表（值不变）。')
+    ap.add_argument('--max-refs', type=int, default=None, dest='max_refs',
+                    help='闸门5 单组图片上限的路线包事实（调用方从 pack limits 解出）。'
+                         '优先级低于 --img-limit，高于 --pack 自查与老分档表。')
     ap.add_argument('--assets', type=int, default=9, help='项目资产库总图数')
     ap.add_argument('--img-limit', type=int, default=0, dest='img_limit',
                     help='闸门5 单组图片上限手动覆盖（0=按 --model 分档：2.5→30 / 2.0→9 / h3→9）。'
@@ -435,7 +509,10 @@ def main():
     # 万相噪声机检只适用于 h3/wan 视频路径。non-h3（2.5/2.0）模型即使正文带
     # 「## 【封装单元】」头，缺七段式单元仍须报 MISSING_UNITS（既有契约），
     # 不能被 wan 头绕过。
-    is_wan_model = a.model in ('h3', 'wan', 'wan3')
+    # 「走万相封装壳」的判据：旧写法比较模型名，真源是路线包 caps.shell。
+    # 没给 --pack（或读不到包数据）时退回老那行，保证单文件调用与今天逐位一致。
+    _shell = pack_shell(a.pack)
+    is_wan_model = (_shell == 'wan7') if _shell else a.model in ('h3', 'wan', 'wan3')
     if not units and not (wan_units and is_wan_model):
         print('未找到封装单元（## 【封装单元 N/M】格式）'); sys.exit(2)
 
@@ -553,7 +630,7 @@ def main():
                 warns.append(f'闸门4 段{ui}：参数「{bad}」疑似留在代码框内')
 
         # 闸门5 单组图片数（★2026-10-17 改为按 A 锁模型分档，原写死 9 会误杀 2.5）
-        over, img_lim = img_gate_check(len(figs), a.model, a.img_limit)
+        over, img_lim = img_gate_check(len(figs), a.model, a.img_limit, a.max_refs, a.pack)
         if over:
             fails.append(f'闸门5 段{ui}：单段引用 {len(figs)} 个图号 > {img_lim}（model={a.model} 上限）')
         elif len(figs) > 9 and a.model == '2.5':

@@ -14,13 +14,48 @@ from pathlib import Path
 
 from end.soundtrack import soundtrack_enabled
 from end.render.ffmpeg import _ffmpeg_bin
+# 路线包判据的单源读者是根级 locks.py（它自己读 pack_resolver）。本文件不再自己猜模型名。
+from end.locks import (
+    ROUTE_FAMILY_MINIMAX,
+    route_continuity,
+    route_model_family,
+    route_pack_hits,
+    route_pack_id,
+    ref_image_limit,
+)
 
 ASPECT_RATIOS = ("16:9", "9:16", "1:1", "4:3", "3:4", "21:9")
 
 FACE_LOCK = "参考图是同一身份的定妆，必须锁定同一张脸和外形，不要换脸。\n"
 
-H3_MAX_REFERENCE_IMAGES = 9
+# 厂商参考图天花板，取自当前路线包的 ``limits.ref.image``（wan3-30 = 9）。这是**厂商上限**，
+# 不是现网有效值：素材链路还压在 8 张，有效值走 effective_ref_image_cap()（下面）。
+# 名字保留是给 end/render_loop.py、end/shot_contract.py 这些旧 import 面的；包表读不到时
+# ref_image_limit() 返回根 locks.py 的显式 fallback 9，与迁移前一字不差。
+H3_MAX_REFERENCE_IMAGES = ref_image_limit() or 9
 
+
+def effective_ref_image_cap(pack_id=None):
+    """当前路线**生效**的参考图张数上限 = ``min(包 limits.ref.image, 素材链路 8)``。
+
+    为什么不直接把包值接到提交链路上：``limits.ref.image`` 是厂商天花板（wan3-30 = 9、
+    minih3-15 = 9、happywan-45 = 50），而现网每镜挂图的真实上限是
+    ``end/workflow_from_spec.MAX_SHOT_REFERENCES`` = 8 —— 素材链路（分镜挂图 → 看板 → 提交）
+    还没按包改过。本轮 WS1 只做「单源化 + 报错化」：包表可读就用包值、可读而该包没写这一格
+    就报错（``ref_image_limit`` 返回 0 时抛），有效值仍是 8，**不许把 50 接进现网**。
+    P3 素材链路改造（每镜挂图上限交给路线包 + 前端配额）之后删掉这里的 ``min``。
+    """
+    ceiling = int(ref_image_limit(pack_id) or 0)
+    if not ceiling:
+        raise ValueError(
+            "路线包 %r 没登记 limits.ref.image：参考图上限没有可信来源，先补包数据"
+            % (pack_id or route_pack_id() or "<默认包>")
+        )
+    from end.workflow_from_spec import MAX_SHOT_REFERENCES      # 素材链路现值 8
+    return min(ceiling, int(MAX_SHOT_REFERENCES))
+
+
+CONTINUITY_KEYS = ("extend", "reference_video", "first_frame")
 
 
 def data_url(path):
@@ -248,6 +283,9 @@ H3_NO_ONSCREEN_CAPTION = (
 _SPOKEN_D_TAG = re.compile(r"(?is)<d\b[^>]*>(.*?)</d>")
 _CHINESE_LANG_TAG = re.compile(r"\[Chinese\][ \t]*")
 _MINIMAX_MODEL_NAMES = frozenset(("minimax-h3", "MiniMax/MiniMax-H3"))
+# WS1：这条 frozenset 只剩**协议层**用途（提交体里的厂商模型名字面集合、旧 import 门面）。
+# 路由判定一律走路线包：continuity_caps / _clearly_minimax_h3_only 现在读的是包的
+# protocol.model 与 caps.shell，不再拿名字猜路线（tests/test_p1_wiring.py 的判据普查计数已降）。
 
 
 def image_size(path):
@@ -391,42 +429,77 @@ def choose_continuity(duration, prev_exists, temporal, consistency, caps):
     return {"strategy": "images-only", "tail_seconds": 0}
 
 
-def continuity_caps(mode=None):
-    """从 video_catalog 路由推导衔接能力 caps。
+def _submit_route(mode=None):
+    """提交档 ``mode`` 在 video_catalog 里的路由 → ``(platform, token, model_id)``。
 
-    wan3.0-video → extend/reference_video/first_frame 全 true；
-    MiniMax-H3 / OmniRef → extend false，reference_video/first_frame true。
-    目录不可读时按出厂 wan3 路线处理（全 true），与 ``_clearly_minimax_h3_only``
-    的「读不到当作 Wan」一致。``mode`` 为提交参数档（preview/generate），缺省 generate。
+    只用来**认路线包**（认完就用包的 protocol/caps，不再按模型名猜）。目录读不到返回 None；
+    ``resolve_model_id`` 读不到时按旧行为把 token 当 id（token 已经参与匹配，不改变结果）。
     """
-    caps = {"extend": True, "reference_video": True, "first_frame": True}
     try:
-        from AI.qwen_api.video_catalog import describe_profile, resolve_model_id
+        from AI.qwen_api.video_catalog import describe_profile
     except Exception:
-        return caps
+        return None
     try:
         _name, _params, route = describe_profile(mode)
     except Exception:
-        return caps
-    token = str((route or {}).get("model") or "").strip()
-    platform = str((route or {}).get("platform") or "").strip().lower()
+        return None
+    route = route if isinstance(route, dict) else {}
+    platform = str(route.get("platform") or "").strip()
+    token = str(route.get("model") or "").strip()
     try:
+        from AI.qwen_api.video_catalog import resolve_model_id
         model_id = str(resolve_model_id(token) or "").strip()
     except Exception:
         model_id = token
-    blob = ("%s %s" % (token, model_id)).lower()
-    # OmniRef 是本地 MiniMax 平台：无论模型 token 写什么，该平台不支持 extend。
-    if platform == "omniref":
-        return {"extend": False, "reference_video": True, "first_frame": True}
-    if "wan3" in blob:
-        return caps
-    if (
-        token in _MINIMAX_MODEL_NAMES
-        or model_id in _MINIMAX_MODEL_NAMES
-        or "minimax" in blob
-    ):
-        return {"extend": False, "reference_video": True, "first_frame": True}
-    return caps
+    return platform, token, model_id
+
+
+def _route_pack_ids(route):
+    """路由命中的路线包（数据对数据：包 ``protocol.platform`` / ``protocol.model``）。"""
+    if not route:
+        return ()
+    platform, token, model_id = route
+    return route_pack_hits(platform, token) or route_pack_hits(platform, model_id)
+
+
+def _continuity_shape(pack_id=None):
+    """路线包 ``caps.continuity`` → 现网那副三键布尔形状。
+
+    ``extend`` 在包里是三态串（``none`` | ``tail_hint`` | ``protocol_extend``），决策树只问
+    「能不能延长」，所以归一成 ``bool(!= "none")``。``first_frame`` 原样取包值。
+
+    ``reference_video`` 这一位**本轮不接包值**：minih3-15 与 seedance-prompts 写 false，而现网
+    所有提交路径一直是 true，同一份 minih3-15 里 ``limits.ref.video`` 又是 1 —— 包数据与现网、
+    包数据自身两头矛盾（已报 lead 裁定）。WS1 是判据迁移不是改语义，所以这里保持现网恒 true；
+    裁定之后把该行换成 ``bool(raw.get("reference_video"))`` 即可（tests/test_continuity_policy.py
+    的 MINIMAX 断言与 tests/fixtures/p2_baseline.json 的 continuity 节同时要跟着改）。
+    """
+    raw = route_continuity(pack_id)
+    extend = str(raw.get("extend") or "none").strip().lower()
+    return {
+        "extend": extend != "none",
+        "reference_video": True,
+        "first_frame": bool(raw.get("first_frame", True)),
+    }
+
+
+def continuity_caps(mode=None, pack_id=None):
+    """衔接能力 caps：真源是路线包 ``caps.continuity``（WS1 判据迁移）。
+
+    * 显式给 ``pack_id`` → 就用那条包。
+    * 缺省按提交参数档 ``mode``（preview/generate）去 video_catalog 拿路由，再用路由的
+      platform / model token 去包的 ``protocol.*`` 里认包（**不再 substring 猜模型名**）。
+      一条路由可能同时命中两条包（platform 指一条、model 指另一条）→ 能力取交集：这就是
+      「OmniRef 是本地 MiniMax 平台，无论模型 token 写什么都不能延长」的数据化版本。
+    * 认不出包 / 目录读不到 → 落 ``pack_for_locks`` 的现行默认包（空锁值那条），与迁移前
+      「目录不可读按出厂 wan3 路线处理（全 true）」一致。
+    """
+    if pack_id:
+        return _continuity_shape(pack_id)
+    shapes = [_continuity_shape(pid) for pid in _route_pack_ids(_submit_route(mode))]
+    if not shapes:
+        return _continuity_shape(None)
+    return {key: all(shape[key] for shape in shapes) for key in CONTINUITY_KEYS}
 
 
 def _with_extend_intent(text, continuity):
@@ -485,7 +558,9 @@ def assemble_shot_media(shot, mode, url_for, tail_url=None):
         return aspect, media
     if mode != "reference":
         raise RuntimeError("未知的 video_mode：%s" % mode)
-    images = images[:H3_MAX_REFERENCE_IMAGES]
+    # 截断按**当前路线包的厂商天花板**（limits.ref.image，wan3-30 = 9）；素材链路的有效值
+    # 是 8，走 effective_ref_image_cap()。包表读不到 → 落 H3_MAX_REFERENCE_IMAGES 常数（同为 9）。
+    images = images[:int(ref_image_limit() or H3_MAX_REFERENCE_IMAGES)]
     media = []
     for asset_id in images:
         url, _path = url_for(asset_id)
@@ -504,41 +579,26 @@ def _h3_shaped(text):
 
 
 def _clearly_minimax_h3_only():
-    """True when preview and generate both name MiniMax-H3 and neither is Wan.
+    """True when every current submit route lands on the MiniMax output shell.
 
     The official Chinese 负向清单 is required on Wan. An H3-shaped body may
     keep only the English reminder when every current submit route is MiniMax.
     A catalog that cannot be read is treated as Wan, which is the shipped route.
+
+    WS1 判据迁移：路线身份来自路线包（路由的 model token → 包 ``protocol.model`` →
+    ``caps.shell`` 族），不再拿模型名子串猜。认不出包 = 不是 MiniMax 路线 → 照旧出中文
+    负向清单，与迁移前 ``all(is_minimax)`` 的保守方向一致。
     """
-    try:
-        from AI.qwen_api.video_catalog import describe_profile, resolve_model_id
-    except Exception:
+    families = []
+    for mode in ("preview", "generate"):
+        route = _submit_route(mode)
+        if route is None:
+            return False                        # 目录读不到：当作出厂 Wan 路线
+        _platform, token, model_id = route
+        families.append(route_model_family(token) or route_model_family(model_id))
+    if not families:
         return False
-    rows = []
-    try:
-        for profile in ("preview", "generate"):
-            _name, _params, route = describe_profile(profile)
-            token = str((route or {}).get("model") or "").strip()
-            try:
-                model_id = str(resolve_model_id(token) or "").strip()
-            except Exception:
-                model_id = token
-            rows.append((token, model_id))
-    except Exception:
-        return False
-    if not rows:
-        return False
-
-    def is_wan(token, model_id):
-        blob = "%s %s" % (token, model_id)
-        return "wan3" in blob.lower()
-
-    def is_minimax(token, model_id):
-        return token in _MINIMAX_MODEL_NAMES or model_id in _MINIMAX_MODEL_NAMES
-
-    if any(is_wan(token, model_id) for token, model_id in rows):
-        return False
-    return all(is_minimax(token, model_id) for token, model_id in rows)
+    return all(family == ROUTE_FAMILY_MINIMAX for family in families)
 
 
 def _unwrap_spoken_d_tags(text):

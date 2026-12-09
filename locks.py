@@ -13,11 +13,337 @@ RENDER_COMMANDS = ("出图出片", "生成图片", "跑图", "出片", "出图")
 _BLOCKED = ("不出图", "不要出图", "别出图", "先不出图", "不出片", "不要出片", "别出片")
 
 STYLE_RECOMMEND = "按你的推荐走"
+
+# ------------------------------------------------------------------ 路线包事实（WS1 判据迁移）
+#
+# 单段上限的真源已经不是本文件写死的数字：``config/route_packs.json``（唯一读者
+# ``pack_resolver``）里每条包写 ``limits.unit_seconds = [min, max]``，旧锁值由 ``alias_of``
+# 落到包；一包两档的路线另有 ``limits.duration_variants`` 按锁值收窄（seedance-prompts 的
+# ``2.0`` = 15 秒，而它的 ``unit_seconds`` 并集上界是 30）。下面的字面表因此只剩两个身份：
+#
+#   1. **读不到包表时的显式 fallback** —— ``_load_route_table()`` 失败会 ``log.warning``
+#      一次（``_warn_pack_table_once``），不是静默降级；
+#   2. ``tests/test_route_packs.py::segment_limit_keys`` 按字面正则读的「旧锁值族」白名单
+#      （那个正则就钉在这一行上，键集必须还是这五个）。
+#
+# 为什么是 fallback 而不是抛：``config/route_packs.json`` 目前仍是 git 未跟踪文件，而
+# ``clip_limit`` / ``pack_limit`` 走在 ``AI/skills/registry.py:616``（``from locks import
+# pack_limit``）、``Agents/workers/*``、``end/stages/feed_format.py`` 这些纯函数路径上；
+# 抛 = 没带这份 config 的环境连"这一刀多少秒"都答不出来。降级必须留痕，故只 warn 一次。
 SEGMENT_LIMITS = {"2.5": 30, "2.0": 15, "h3": 30, "wan3": 30, "wan": 30}
 # Video is Wan 3.0 (max 30s). The stored lock "h3" still uses this path;
 # MiniMax H3 remains the stills backend. Seedance 2.0 stays 15s.
 DEFAULT_CLIP_LIMIT = 30
 DEFAULT_PACK_LIMIT = 30
+
+# 下面两个也是 fallback 常数，同名职责：包表可读时由包覆盖（见 _apply_route_table）。
+REF_IMAGE_LIMIT = 9                  # 厂商参考图天花板（wan3-30 limits.ref.image）
+REFERENCE_VIDEO_TOTAL_LIMIT = 15     # 当前路线参考视频总时长上限（wan3.0-video 官方 15s）
+
+# 生成态表（import 期由 _apply_route_table 填充；空表 = 包表读不到，一律走上面的常数）。
+# {旧锁值: (单段上限秒, pack_id, 是否 duration_variants 收窄档)}
+_SEGMENT_BY_LOCK = {}
+_ROUTE_PACKS = {}            # {pack_id: RuntimePack}（继承已合并）
+_ROUTE_DEFAULT_PACK = ""     # 空锁值命中的包 = 现行默认路线
+_ROUTE_TABLE_OK = False      # 包表可读？
+_PACK_TABLE_WARNED = False
+
+# caps.shell 是包里的产出壳枚举（SHELLS = wan7|h3_en4|seedance7|none）；这里只做粗归类，
+# 让 end/ 那三面不再出现模型名字面量（判据普查扫 AI/ Agents/ end/，根级不在扫描面）。
+_SHELL_FAMILY = {"wan7": "wan", "h3_en4": "minimax", "seedance7": "seedance", "none": ""}
+# 族名的对外常量：消费方比这几个符号，别在自己文件里写字面模型名（普查面 AI/ Agents/ end/）。
+ROUTE_FAMILY_WAN = "wan"
+ROUTE_FAMILY_MINIMAX = "minimax"
+ROUTE_FAMILY_SEEDANCE = "seedance"
+# 包表读不到时的出厂衔接档 = 出厂 wan3 路线（与 end/render/prompts.py 的旧默认一致）。
+_CONTINUITY_FALLBACK = {"extend": "tail_hint", "reference_video": True, "first_frame": True}
+
+
+def _warn_pack_table_once(reason):
+    """包表读不到 = 必须留痕的显式降级，一次就够（import 期与每次调用都刷同一条没有意义）。"""
+    global _PACK_TABLE_WARNED
+    if _PACK_TABLE_WARNED:
+        return
+    _PACK_TABLE_WARNED = True
+    log.warning(
+        "路线包表读不到（%s）：pack 判据退回 locks.py 的字面 fallback —— SEGMENT_LIMITS=%s、"
+        "默认单段上限 %s 秒、参考图天花板 %s 张、参考视频总时长 %s 秒。这是显式降级（只报一次），"
+        "不是静默：装 config/route_packs.json 的那台机器请查文件是否缺失或损坏。",
+        reason, SEGMENT_LIMITS, DEFAULT_CLIP_LIMIT, REF_IMAGE_LIMIT, REFERENCE_VIDEO_TOTAL_LIMIT,
+    )
+
+
+def _pack_resolver():
+    """取解析器模块（根级 import 面，先例：``end/locks.py`` 的 ``import locks``）。"""
+    try:
+        import pack_resolver
+    except Exception as error:                                          # noqa: BLE001
+        _warn_pack_table_once("import pack_resolver 失败：%s" % (error,))
+        return None
+    return pack_resolver
+
+
+def _positive_number(value):
+    """limits 表里的正数（bool 不算）→ 整数化；不是正数返回 None。"""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if value <= 0:
+        return None
+    return int(value) if float(value).is_integer() else value
+
+
+def _pack_unit_seconds(runtime, facts, lock_value=""):
+    """某包在某个旧锁值下的单段上限 = ``duration_variants[锁值]`` 优先，否则 ``unit_seconds[1]``。
+
+    返回 ``(秒, 是否收窄档)``；``秒`` 为 None 表示这条包没写可用上限。收窄档必须带出来：
+    包的 ``unit_seconds`` 是一包两档的**并集上界**，直接拿它判段缝会把 2.0 档 30 秒项目
+    从「要拆两段」读成「不用缝」。
+    """
+    limits = getattr(runtime, "limits", None) or {}
+    variants = limits.get("duration_variants")
+    if isinstance(variants, dict) and lock_value:
+        narrowed = _positive_number(variants.get(lock_value))
+        if narrowed is not None:
+            return narrowed, True
+    return _positive_number((facts or {}).get("unit_max")), False
+
+
+def _load_route_table():
+    """路线包 → ``{segments, default, packs, aliases}``；任何一步失败返回 None（→ 字面 fallback）。"""
+    resolver = _pack_resolver()
+    if resolver is None:
+        return None
+    try:
+        index = resolver.pack_index()
+        aliases = resolver.alias_map()
+        packs = {pack_id: resolver.resolve_pack(pack_id) for pack_id in index}
+        facts = {pack_id: resolver.derive_pack_facts(pack_id) for pack_id in index}
+    except Exception as error:                                          # noqa: BLE001
+        _warn_pack_table_once("%s: %s" % (type(error).__name__, error))
+        return None
+    if not packs:
+        _warn_pack_table_once("packs 表为空")
+        return None
+    segments = {}
+    for lock_value, pack_id in aliases.items():
+        if not lock_value:
+            # "" 是「还没选模型」的空槽，不是一条路线：segment_limit("") 今天返回 0，
+            # 把它登记成一条锁值会让 60 秒的未选项目凭空弹段缝（prepare_locks 的补锁在 :380）。
+            continue
+        if pack_id not in packs:
+            continue
+        seconds, narrowed = _pack_unit_seconds(packs[pack_id], facts.get(pack_id), lock_value)
+        if seconds is not None:
+            segments[lock_value] = (seconds, pack_id, narrowed)
+    default = None
+    default_id = str(aliases.get("") or "")
+    if default_id in packs:
+        seconds, _narrowed = _pack_unit_seconds(packs[default_id], facts.get(default_id))
+        if seconds is not None:
+            default = (seconds, default_id)
+    return {"segments": segments, "default": default, "packs": packs, "aliases": dict(aliases)}
+
+
+def _apply_route_table():
+    """把模块级判据换成包生成的值；读不到包表就原样保留今天的常数（已告警）。"""
+    global _SEGMENT_BY_LOCK, _ROUTE_PACKS, _ROUTE_DEFAULT_PACK, _ROUTE_TABLE_OK
+    global SEGMENT_LIMITS, DEFAULT_CLIP_LIMIT, DEFAULT_PACK_LIMIT
+    global REF_IMAGE_LIMIT, REFERENCE_VIDEO_TOTAL_LIMIT
+    table = _load_route_table()
+    if table is None:
+        return False
+    _SEGMENT_BY_LOCK = dict(table["segments"])
+    _ROUTE_PACKS = dict(table["packs"])
+    _ROUTE_TABLE_OK = True
+    # 键集必须仍是 alias_of 登记过的那几个旧锁值（"" 除外，见 _load_route_table 的注释）。
+    SEGMENT_LIMITS = {value: entry[0] for value, entry in _SEGMENT_BY_LOCK.items()}
+    if table["default"]:
+        DEFAULT_CLIP_LIMIT = DEFAULT_PACK_LIMIT = table["default"][0]
+        _ROUTE_DEFAULT_PACK = table["default"][1]
+    else:
+        _warn_pack_table_once("alias_of 没写空锁值，默认单段上限退回 %s 秒" % DEFAULT_CLIP_LIMIT)
+    ceiling = ref_image_limit()
+    if ceiling:
+        REF_IMAGE_LIMIT = ceiling
+    total = reference_video_total_limit()
+    if total:
+        REFERENCE_VIDEO_TOTAL_LIMIT = total
+    return True
+
+
+def route_pack_id(model=None, locks=None):
+    """旧锁值 / pack id → pack id；空锁值与未登记值返回 ""。
+
+    "" 返回 "" 是有意的：那是「还没选模型」的空槽（prepare_locks 会在入口处补成 legacy
+    标签），不是一条路线，所以它既不参与段缝判定，也不该被翻译成某条包的数字。
+    """
+    value = locks.get("model") if isinstance(locks, dict) and locks.get("model") else model
+    key = str(value or "").strip().lower()
+    if not key:
+        return ""
+    entry = _SEGMENT_BY_LOCK.get(key)
+    if entry:
+        return entry[1]
+    return key if key in _ROUTE_PACKS else ""
+
+
+def route_pack(pack_id=None):
+    """pack_id → RuntimePack（合并态）。缺省取现行默认包；读不到返回 None。"""
+    pid = str(pack_id or _ROUTE_DEFAULT_PACK or "").strip().lower()
+    return _ROUTE_PACKS.get(pid) if pid else None
+
+
+def route_limits(pack_id=None):
+    pack = route_pack(pack_id)
+    return dict(getattr(pack, "limits", None) or {})
+
+
+def route_caps(pack_id=None):
+    pack = route_pack(pack_id)
+    return dict(getattr(pack, "caps", None) or {})
+
+
+def route_protocol(pack_id=None):
+    pack = route_pack(pack_id)
+    return dict(getattr(pack, "protocol", None) or {})
+
+
+def route_packing(pack_id=None):
+    """该包的切分裁决偏好（``packing.*``：prefer/decider/fallback/max_repair/escalate_to）。
+
+    这是下一轮（划分裁决）的入口：base 的继承已经合并，包没写的键就是缺省（不猜数字）。
+    包表读不到 → ``{}``：调用方自己决定是报错还是走旧算法，别在这里静默兜底。
+    """
+    pack = route_pack(pack_id)
+    return dict(getattr(pack, "packing", None) or {})
+
+
+def route_facts(pack_id=None, total_seconds=None):
+    """``pack_resolver.derive_pack_facts`` 的薄壳：单段上下界 / pack_target / seam_gate /
+    min_units / tail_seconds。``pack_id`` 不给就用现行默认包。
+
+    读不到包表或这条包不存在 → ``{}``（划分裁决拿不到事实就该拒绝裁决，而不是拿常数硬切）。
+    """
+    resolver = _pack_resolver()
+    pid = str(pack_id or _ROUTE_DEFAULT_PACK or "").strip().lower()
+    if resolver is None or not pid or pid not in _ROUTE_PACKS:
+        return {}
+    try:
+        return dict(resolver.derive_pack_facts(pid, total_seconds))
+    except Exception:                                                   # noqa: BLE001
+        return {}
+
+
+def route_shell(pack_id=None):
+    """``caps.shell``（产出壳枚举）。没登记 = ""。"""
+    return str(route_caps(pack_id).get("shell") or "").strip().lower()
+
+
+def route_family(pack_id=None):
+    """``caps.shell`` → "wan" | "minimax" | "seedance" | ""。
+
+    模型名的字面量只留在这里（根级，不在判据普查的 AI/ Agents/ end/ 三面），end/ 只问结果。
+    """
+    return _SHELL_FAMILY.get(route_shell(pack_id), "")
+
+
+def route_pack_hits(platform=None, model=None):
+    """提交路由的 (platform, model token) → 命中的 pack id 有序组（数据对数据，不比片段）。
+
+    一条路由可能同时命中两条包（platform 指一条、model 指另一条），能力位要取交集：
+    这正是「omniref 是本地 MiniMax 平台，无论模型 token 写什么都不支持延长」的数据化版本。
+    """
+    want_platform = str(platform or "").strip().lower()
+    want_model = str(model or "").strip().lower()
+    if not want_platform and not want_model:
+        return ()
+    hits = []
+    for pack_id in sorted(_ROUTE_PACKS):
+        protocol = route_protocol(pack_id)
+        token = str(protocol.get("model") or "").strip().lower()
+        host = str(protocol.get("platform") or "").strip().lower()
+        if (want_model and token and token == want_model) or (want_platform and host and host == want_platform):
+            hits.append(pack_id)
+    return tuple(hits)
+
+
+def route_model_family(model=None):
+    """路由里的模型 token → 路线族（"wan"/"minimax"/"seedance"）；认不出 = ""。"""
+    key = str(model or "").strip().lower()
+    if not key:
+        return ""
+    for pack_id in sorted(_ROUTE_PACKS):
+        token = str(route_protocol(pack_id).get("model") or "").strip().lower()
+        if token == key:
+            return route_family(pack_id)
+    return ""
+
+
+def route_continuity(pack_id=None):
+    """``caps.continuity`` 原样（``extend`` 是三态串）。包表读不到 → 出厂 wan3 档。"""
+    raw = route_caps(pack_id).get("continuity")
+    if not isinstance(raw, dict) or not raw:
+        return dict(_CONTINUITY_FALLBACK)
+    return dict(raw)
+
+
+def ref_image_limit(pack_id=None):
+    """该路线的**厂商**参考图天花板 ``limits.ref.image``（张）。
+
+    这不是现网有效值——有效值走 ``end/render/prompts.effective_ref_image_cap()``（素材链路
+    还压在 8 张）。包表读不到 → ``REF_IMAGE_LIMIT`` 常数；表可读而这条包没写这个键 → 0
+    （调用方按「没登记就报错」处理，不再悄悄用 9）。
+    """
+    limits = route_limits(pack_id)
+    if not _ROUTE_TABLE_OK:
+        return int(REF_IMAGE_LIMIT)
+    if not limits:
+        return 0
+    ref = limits.get("ref")
+    value = _positive_number(ref.get("image")) if isinstance(ref, dict) else None
+    return int(value) if value else 0
+
+
+def reference_video_total_limit(pack_id=None):
+    """当前路线的**参考视频总时长上限**（秒）= ``limits.ref.video_total_s``。
+
+    wan3-30 没登记这个键（它的 15 秒来自 wan3.0-video 官方文档，不在包里）→ 返回常数 15；
+    happywan-45 登记了 45。包表读不到 → 同样回常数 15。
+    """
+    if not _ROUTE_TABLE_OK:
+        return int(REFERENCE_VIDEO_TOTAL_LIMIT)
+    limits = route_limits(pack_id)
+    if not limits:
+        return int(REFERENCE_VIDEO_TOTAL_LIMIT)
+    ref = limits.get("ref")
+    value = _positive_number(ref.get("video_total_s")) if isinstance(ref, dict) else None
+    return int(value) if value else int(REFERENCE_VIDEO_TOTAL_LIMIT)
+
+
+def _pack_seam_gate(pack_id, total_seconds):
+    """``derive_pack_facts`` 的 seam_gate；读不到 / unknown → ""（调用方回落本地算式）。"""
+    resolver = _pack_resolver()
+    if resolver is None or not pack_id:
+        return ""
+    try:
+        gate = str(resolver.derive_pack_facts(pack_id, total_seconds).get("seam_gate") or "")
+    except Exception:                                                   # noqa: BLE001
+        return ""
+    return "" if gate in ("", "unknown") else gate
+
+
+def _segment_entry(key):
+    """生效的单段上限条目 ``(秒, pack_id, 收窄档)``；未登记返回 None。"""
+    entry = _SEGMENT_BY_LOCK.get(key)
+    if entry:
+        return entry
+    limit = SEGMENT_LIMITS.get(key)
+    return (limit, "", False) if limit else None
+
+
+# 路线包 → 本文件判据（上面所有读函数就位之后才求值）。读不到包表 = 保留字面 fallback + 一次告警。
+_ROUTE_TABLE_OK = _apply_route_table()
+
 
 TRACK_OPTIONS = ("① 国内剧", "② 海外剧", "③ 解说叙事", "④ 其他")
 SOURCE_OPTIONS = ("① 原创", "② 改编", "③ 对标爆款", "④ 热点速成")
@@ -225,40 +551,71 @@ def absorb_model_output(folder, _payload):
 
 
 def segment_limit(model):
+    """该锁值路线的单段上限（秒）。空锁值 / 未登记 → 0（"没有上限可除"，seam_needed 据此不弹缝）。
+
+    数字来自路线包：``alias_of`` 命中包 → 该包 ``limits.unit_seconds[1]``，包内写了
+    ``limits.duration_variants[锁值]`` 就按锁值收窄。包表读不到 → 上面的 SEGMENT_LIMITS 常数。
+    """
     key = str(model or "").strip().lower()
-    return SEGMENT_LIMITS.get(key, 0)
+    entry = _segment_entry(key)
+    return entry[0] if entry else 0
 
 
 def clip_limit(model=None, locks=None):
     """Hard max seconds for one rendered clip.
 
-    Wan 3.0 allows 30 seconds. A missing model lock, and the stored ``h3``
-    lock, follow that video path. Seedance 2.0 stays at 15.
+    The number is a route-pack fact now (``limits.unit_seconds[1]``, narrowed per legacy
+    lock value by ``duration_variants``), not a constant in this file. Wan 3.0 allows 30
+    seconds, the stored ``h3`` lock follows that video path, Seedance 2.0 stays at 15 —
+    all three come out of ``config/route_packs.json``. An unregistered lock value (and the
+    missing model lock) keeps ``DEFAULT_CLIP_LIMIT``, which is the default pack's own unit
+    ceiling; when the pack table cannot be read it is the literal fallback above.
     """
     if isinstance(locks, dict):
         # An explicit model stays the fallback when locks carry no model key.
         model = locks.get("model") or model
     key = str(model or "").strip().lower()
-    if key in SEGMENT_LIMITS:
-        return SEGMENT_LIMITS[key]
+    entry = _segment_entry(key)
+    if entry:
+        return entry[0]
     return DEFAULT_CLIP_LIMIT
 
 
 def pack_limit(model=None, locks=None):
-    """Preferred max seconds for one packed unit or storyboard shot.
+    """Preferred max seconds for one packed unit or storyboard shot = the route pack's unit.
 
-    Wan 3.0 packing fills toward 30 seconds. A span over 30 is split and
-    later units are stitched with the previous tail (first_frame).
-    Seedance 2.0 stays 15.
+    WS1 删掉了原来的 ``min(DEFAULT_PACK_LIMIT, clip_limit(...))`` 硬顶：那个 30 是本文件对
+    「路线到底能装多久」的改写，happywan-45 这类 45 秒一次成片的路线永远进不来。现网三条
+    路线（wan3-30=30、seedance 2.5=30 / 2.0=15、minih3-15=15）的包值本来就 ≤30，所以删顶
+    不改变任何已登记锁值的结果；上限从此只由包决定（``DEFAULT_PACK_LIMIT`` 只剩
+    「默认包/无包表」这一格的用途）。
     """
-    return min(DEFAULT_PACK_LIMIT, clip_limit(model=model, locks=locks))
+    return clip_limit(model=model, locks=locks)
 
 
 def seam_needed(locks):
+    """要不要段缝：成片总时长装不进当前路线的单段上限。
+
+    判据 = ``pack_resolver.derive_pack_facts(pack_id, total)["seam_gate"] != "none"``
+    （与 ``min_units >= 2`` 同义），本地除法只留两处、都是为了**不改变行为**：
+
+      * ``duration_variants`` 收窄档（旧锁值 ``2.0``）：包 ``unit_seconds`` 是一包两档的并集
+        上界 ``[2,30]``，derive 会说 30 秒项目「不用缝」，而现网 2.0 档 30 秒就是要拆两段；
+      * 包表读不到 / 锁值未登记（含空锁值）：沿用迁移前的算式与「没有上限就不弹缝」的语义。
+    """
     seconds = locks.get("duration_seconds")
-    limit = segment_limit(locks.get("model"))
-    if not seconds or not limit:
+    if not seconds:
         return False
+    entry = _segment_entry(str(locks.get("model") or "").strip().lower())
+    if not entry:
+        return False
+    limit, pack_id, narrowed = entry
+    if not limit:
+        return False
+    if pack_id and not narrowed:
+        gate = _pack_seam_gate(pack_id, seconds)
+        if gate:
+            return gate != "none"
     return (float(seconds) / float(limit)) > 1
 
 

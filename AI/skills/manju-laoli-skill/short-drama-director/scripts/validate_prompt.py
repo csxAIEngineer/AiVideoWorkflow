@@ -615,6 +615,99 @@ H3_WORKFLOW = ["末态继承", "拼接节点", "换机位", "同机位硬接"]
 H3_MIN_DUR, H3_MAX_DUR = 4, 15
 WAN_MIN_DUR, WAN_MAX_DUR = 2, 30
 H3_PIC_MAX = 9
+
+# ---- 路线包事实（P2：判据从「模型名」搬到 config/route_packs.json）----
+# ``--pack <id>`` 给了就以包数据为准；没给 / 读不到包（脱离仓库单文件跑、坏数据）就整套退回
+# 老的 --model 分档。红线：CLI 不能因为调用方没传 --pack 就变严或变松——老命令、老测试、
+# 老 exit code 必须一字不差照旧。
+PACK_H_SHELLS = ("wan7", "h3_en4")          # 走 H 系列判据（H1~H12）的产出壳
+_REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), *(['..'] * 5)))
+
+
+def _pack_resolver():
+    """根级 pack_resolver（零依赖）。拿不到 → None = 走老判据。"""
+    try:
+        if _REPO_ROOT not in sys.path:
+            sys.path.insert(0, _REPO_ROOT)
+        import pack_resolver
+        return pack_resolver
+    except Exception:                        # noqa: BLE001  没有包数据 = 兼容面
+        return None
+
+
+def pack_caps(pack_id):
+    pr = _pack_resolver() if pack_id else None
+    if pr is None:
+        return {}
+    try:
+        return dict(pr.resolve_pack(str(pack_id)).caps or {})
+    except Exception:                        # noqa: BLE001  未知包 / 坏数据：不炸机检
+        return {}
+
+
+def pack_limits(pack_id):
+    pr = _pack_resolver() if pack_id else None
+    if pr is None:
+        return {}
+    try:
+        return dict(pr.resolve_pack(str(pack_id)).limits or {})
+    except Exception:                        # noqa: BLE001
+        return {}
+
+
+def _num(value):
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return int(number) if number.is_integer() else number
+
+
+def h_series_branch(pack_id, model):
+    """这条路线走 H 系列判据（H1~H12），而不是 Seedance 的 C 系列。
+
+    真源是路线包 ``caps.shell``：wan7 与 h3_en4 两种壳都写 H 系列稿。没传 --pack（单文件分发、
+    老命令行）时就没有包事实可读，退回本 CLI 自己的老分档——那条分支被走到时结果与今天逐字节
+    相同，删掉它反而会让只带 --model 的老调用变严（exit code 从 0 变 2）。
+    """
+    shell = str(pack_caps(pack_id).get("shell") or "")
+    return shell in PACK_H_SHELLS if shell else str(model) in ("h3", "wan")
+
+
+def resolve_window(pack_id, model, arg_lo=None, arg_hi=None):
+    """单段时长窗：``--min-seconds/--max-seconds`` > 包 ``limits.unit_seconds`` > 老 --model 分档。
+
+    返回 None = 不覆盖，交给 ``validate_h3`` 自己的 MiniMax 4–15s 默认窗（今天的 ``--model h3``）。
+    Seedance 侧（C1 的 ``LIMITS[model]``）不吃这里——那条仍按旧锁值分档，等一包两档拆包再迁。
+    """
+    lo, hi = _num(arg_lo), _num(arg_hi)
+    if lo is None or hi is None:
+        seconds = pack_limits(pack_id).get("unit_seconds")
+        if isinstance(seconds, (list, tuple)) and len(seconds) == 2:
+            if lo is None:
+                lo = _num(seconds[0])
+            if hi is None:
+                hi = _num(seconds[1])
+    if lo is not None and hi is not None:
+        return lo, hi
+    if str(model) == "wan":                  # 老 CLI 兼容位：没有包事实时按 --model 取万相窗
+        return WAN_MIN_DUR, WAN_MAX_DUR
+    return None
+
+
+def resolve_pic_max(pack_id, arg=None):
+    """H5 参考图上限：``--max-refs`` > 包 ``limits.ref.image`` > ``H3_PIC_MAX``（今天 = 9）。"""
+    direct = _num(arg)
+    if direct is not None:
+        return direct
+    ref = pack_limits(pack_id).get("ref")
+    if isinstance(ref, dict):
+        value = _num(ref.get("image"))
+        if value is not None:
+            return value
+    return H3_PIC_MAX
 H3_VO_EVID = re.compile(r"闭合|闭口|紧闭|lips\s+(?:remain|stay)\s+(?:completely\s+)?closed")
 # H9 画外声官方固定短语（base-en §4.4；2026-10-02 官方复核新增）
 H3_VO_PHRASE = re.compile(r"says\s+in\s+an\s+off[- ]screen\s+voiceover", re.I)
@@ -691,13 +784,15 @@ def _h3_sections(text):
     return {k: "\n".join(v).strip() for k, v in out.items()}
 
 
-def validate_h3(text, mode="new", dur_range=None):
+def validate_h3(text, mode="new", dur_range=None, pic_max=None):
     """MiniMax H3 格式支线检查（H1~H12）。规程见 references/h3-adapter.md。
 
     dur_range 选择时长窗：默认 MiniMax 官方 4–15s；H3 格式稿走万相通道时
     传 (WAN_MIN_DUR, WAN_MAX_DUR)，即 2–30s（--model wan）。
+    pic_max 是 H5 的参考图上限（默认沿用 H3_PIC_MAX；路线包事实从 main 传进来）。
     """
     lo, hi = dur_range or (H3_MIN_DUR, H3_MAX_DUR)
+    pic_max = _num(pic_max) or H3_PIC_MAX
     issues, warns = [], []
     sec = _h3_sections(text)
     order = _h3_order(text)
@@ -785,8 +880,8 @@ def validate_h3(text, mode="new", dur_range=None):
         sum_new = {(k, int(n)) for k, n in H3_LABEL_RE.findall(sec.get("summary", ""))} - defined
         if sum_new:
             issues.append(f"H5 summary 引入了新标签 {sorted(sum_new)}（summary 只用已定义标签）")
-        if len(defined) > H3_PIC_MAX:
-            warns.append(f"H5 subject_definitions 定义 {len(defined)} 项 > H3 Ref2VA 素材上限提示（图 {H3_PIC_MAX} 张）——"
+        if len(defined) > pic_max:
+            warns.append(f"H5 subject_definitions 定义 {len(defined)} 项 > H3 Ref2VA 素材上限提示（图 {pic_max} 张）——"
                          "按 h3-adapter.md §四「9 张取材策略」裁剪或合并")
         # 只查 Subject（可复用内容单元）：Picture/Video/Audio 允许只作为来源引用出现在定义行内
         unused = sorted({(k, n) for (k, n) in defined - used if k == "Subject"})
@@ -5597,7 +5692,8 @@ def main():
     if "--self-test" in argv:
         sys.exit(0 if _self_test() else 1)
     value_flags = {"--model", "--track", "--combat", "--c23", "--style-source",
-                   "--aspect", "--plugin", "--state", "--mode", "--delivery"}
+                   "--aspect", "--plugin", "--state", "--mode", "--delivery",
+                   "--pack", "--min-seconds", "--max-seconds", "--max-refs"}
     files = []
     skip = False
     for index, arg in enumerate(argv):
@@ -5622,6 +5718,15 @@ def main():
     model = opt("--model", "2.5")
     if model not in ("2.5", "2.0", "h3", "wan"):
         print("[-] --model 必须 2.5/2.0/h3/wan"); sys.exit(2)
+    # 路线包事实（P2）：--pack 选判据、--min-seconds/--max-seconds 给时长窗、--max-refs 给图上限。
+    # --model 仍是对外兼容面（上面的白名单与 exit(2) 原样保留），没传 --pack 时逐位照旧。
+    pack = opt("--pack") or ""
+    if pack and not pack_caps(pack):
+        print(f"[!] --pack {pack} 不在 config/route_packs.json 里，本趟退回 --model 的老判据")
+        pack = ""
+    h_shell = h_series_branch(pack, model)
+    dur_range = resolve_window(pack, model, opt("--min-seconds"), opt("--max-seconds"))
+    pic_max = resolve_pic_max(pack, opt("--max-refs"))
     track = opt("--track", "1")
     if track not in ("1", "2", "3", "4"):
         print("[-] --track 必须 1/2/3/4（〇·0 分流锁：1 国内剧 / 2 海外剧 / 3 解说叙事 / 4 其他）"); sys.exit(2)
@@ -5653,8 +5758,8 @@ def main():
     aspect = opt("--aspect")
     if aspect and not re.match(r"^\d+\s*[:：]\s*\d+$", aspect.strip()):
         print("[-] --aspect 形如 16:9 / 9:16 / 21:9（B 锁画幅一致性比对，C6b）"); sys.exit(2)
-    if model in ("h3", "wan"):
-        dur_range = (WAN_MIN_DUR, WAN_MAX_DUR) if model == "wan" else None
+    if h_shell:
+        # dur_range：显式参数 / 路线包 unit_seconds 优先，都没有才按老 --model 分档（None = 4–15 默认窗）
         # ---- 非稿件早退（2026-10-12 新增）：规则库/说明文档不是投喂稿，不跑稿件级判据 ----
         if not _looks_like_feed(text):
             print("[!] 该文件不具备投喂稿件形态——未识别到「时间轴镜行 / 七段式栏位 / H3 六段式字段」。")
@@ -5667,11 +5772,12 @@ def main():
         segs = _split_feed_segments(text) if "--whole" not in argv else []
         if len(segs) >= 2:
             print(f"[i] 分单元校验：识别到 {len(segs)} 个投喂段，逐段独立跑 H3 判据"
-                  f"（整份合并会把各段时间码累加，误判成一段超过 {WAN_MAX_DUR if model == 'wan' else H3_MAX_DUR}s）")
+                  f"（整份合并会把各段时间码累加，误判成一段超过 {(dur_range or (H3_MIN_DUR, H3_MAX_DUR))[1]}s）")
             issues, warns = [], []
             stats = {"duration_s": 0, "shots": 0, "chars": 0, "segments": len(segs)}
             for _label, _body in segs:
-                _si, _sw, _ss = validate_h3(_body, opt("--mode", "new"), dur_range=dur_range)
+                _si, _sw, _ss = validate_h3(_body, opt("--mode", "new"), dur_range=dur_range,
+                                           pic_max=pic_max)
                 print(f"[i] {_label}：时长{_ss['duration_s']}s 镜头{_ss['shots']} 字符{_ss['chars']}"
                       f" | FAIL={len(_si)} WARN={len(_sw)}")
                 issues.extend(f"[{_label}] {item}" for item in _si)
@@ -5679,7 +5785,8 @@ def main():
                 for _key in ("duration_s", "shots", "chars"):
                     stats[_key] += _ss.get(_key) or 0
         else:
-            issues, warns, stats = validate_h3(text, opt("--mode", "new"), dur_range=dur_range)
+            issues, warns, stats = validate_h3(text, opt("--mode", "new"), dur_range=dur_range,
+                                               pic_max=pic_max)
     else:
         if not _looks_like_feed(text):
             print("[!] 该文件不具备投喂稿件形态——未识别到「时间轴镜行 / 七段式栏位 / H3 六段式字段」。")
@@ -5700,7 +5807,7 @@ def main():
                 if not _segment_is_feed(_body):
                     _skipped.append(_label)
                     continue
-                if model not in ("h3", "wan") and _combat_on(_body, combat):
+                if not h_shell and _combat_on(_body, combat):
                     _combat_hit = True
                 _si, _sw, _ss = validate(_body, model, opt("--mode", "new"), track, combat, c23,
                                          style_source, aspect, plugin=plugin, state_data=state_data)
@@ -5733,8 +5840,8 @@ def main():
     if "--json" in argv:
         print(json.dumps({"issues": issues, "warnings": warns, "stats": stats,
                           "track": track, "c14_exempt": track in NARR_TRACKS,
-                          "combat_checked": model not in ("h3", "wan") and _combat_on(text, combat),
-                          "c23_checked": model not in ("h3", "wan") and _c23_on(text, c23, style_source),
+                          "combat_checked": not h_shell and _combat_on(text, combat),
+                          "c23_checked": not h_shell and _c23_on(text, c23, style_source),
                           "style_source": style_source},
                          ensure_ascii=False, indent=2))
     else:
@@ -5744,12 +5851,12 @@ def main():
             print("[i] 赛道③ 解说叙事：C14 篇幅卡口已豁免（VO 即主体），改判 C14n 旁白-画面映射")
         if stats.get("segments") and not stats.get("combat_hit"):
             pass
-        elif model not in ("h3", "wan") and _combat_on(text, combat):
+        elif not h_shell and _combat_on(text, combat):
             print("[i] 打戏稿：已启用 C21 激烈度硬护栏（a 位移 / b 实体接触 / c 贴身时长 / d 构图变化）"
                   " + C22 节奏负载护栏")
             print("[i] C21/C22 均为 WARN 参考·按档放行——R1 枪战/狙击/暗杀/追车/儿童向、R3 大场面/术法对轰、"
                   "群战乱斗按 combat-rhythm-and-load-guardrails.md §七 豁免；先判档再决定是否采纳（理由写进《改动复验报告》）")
-        if model not in ("h3", "wan") and _c23_on(text, c23, style_source):
+        if not h_shell and _c23_on(text, c23, style_source):
             print("[i] 画风锁已启用：C23 段8/9 · 区间越界 · 零人名 · 题材匹配 · 单镜超载"
                   + (f"（来源：{style_source}）" if style_source else "（auto）"))
         for w in warns:

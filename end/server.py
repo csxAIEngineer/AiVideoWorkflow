@@ -139,6 +139,7 @@ from end.workflow_from_spec import _safe_id, task_plan
 from end.task_queue import Task, TaskQueue
 # Declarative gate policy (docs/gate-policy.md): interpreter + project mode.
 from end import gate_policy
+from end.gates import prompts_only_locks, render_allowed
 from end.gate_policy import normalize_mode
 
 STATIC = ROOT / "front"
@@ -976,6 +977,10 @@ def answer_lock(project, text):
         brief = project.get("brief") or ""
         if (question or {}).get("id") in ("model", "reference_mode"):
             updated = copy_locks(locks)
+            # 兼容写入，不是路线判据：锁机页面从不问模型，闸门侧仍按 legacy 锁值查路线包。
+            # 真源已是 config/route_packs.json（pack_resolver.pack_for_locks）——
+            # P2 后续才把 locks.route.pack 落盘（本轮不动 locks 的结构），届时这一行随
+            # 判据一起退场。所有闸门判据现在都读包 caps，不再比较这个名字。
             updated["model"] = "h3"
             updated["reference_mode"] = ""
             error = ""
@@ -1552,7 +1557,7 @@ def _settle_writer_outcome(project, outcome):
     project = read_project(project["id"]) or project
     folder = project_dir(project["id"])
     if outcome.get("terminal") == "ready":
-        if (read_locks(folder).get("model") or "") != "h3":
+        if prompts_only_locks(read_locks(folder)):      # 路线包 caps.render_allowed（空锁值同旧口径）
             note = "提示词已就绪。Seedance 只交付提示词。"
         else:
             note = "提示词已就绪。要出图出片，点按钮或发送「出图」。"
@@ -1612,7 +1617,7 @@ def _recheck_after_rules(folder, locks, pipeline, path, title):
 
         code, report = check_feed(
             path,
-            (locks or {}).get("model") or "h3",
+            (locks or {}).get("model"),
             (locks or {}).get("material_mode") or "M1",
             (locks or {}).get("track") or "1",
         )
@@ -2116,7 +2121,10 @@ def _start_explicit_render(project, keep_done=None, video_submit_mode="generate"
     if not isinstance(spec, dict):
         raise RpcError(409, "还没有提示词")
     locks = read_locks(project_dir(project_id))
-    if (project.get("progress") or {}).get("lock_machine") and locks.get("model") not in ("", "h3"):
+    # 不出片总开关：真源是路线包 caps.render_allowed / caps.deliver_prompts_only
+    # （旧写法 `locks.get("model") not in ("", "h3")`；空锁值放行、认不出的锁值拦下，
+    # 这两条兼容分支由 end.gates.render_allowed 逐位承接）。
+    if (project.get("progress") or {}).get("lock_machine") and not render_allowed(locks):
         return _seedance_only(project)
     aspect = locks.get("aspect") or locked_aspect(project.get("brief") or "") or locked_aspect(str(spec.get("aspect_ratio") or ""))
     if not aspect:

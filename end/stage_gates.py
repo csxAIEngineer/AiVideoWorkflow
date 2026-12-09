@@ -21,6 +21,8 @@ from end.gates import (
     check_asset_blocks,
     dialogue_emotion_claim,
     invented_upload_claim,
+    skeleton_gate_required,
+    style_lock_required,
     uncovered_upload_claim,
     unverified_claim,
 )
@@ -465,18 +467,19 @@ def check_stage(folder, stage, locks, title=""):
         claim = unverified_claim(text, mode)
         if claim:
             return False, "没看见图，却写了%s" % claim
-        code, report = stage_runner.check_feed(path, locks.get("model") or "h3", mode, locks.get("track") or "1")
+        code, report = stage_runner.check_feed(path, locks.get("model"), mode, locks.get("track") or "1")
         spec_now = _load_spec(folder)
         extras = feed_duration_failures(text, stage_runner._read(internal / "分镜.md"), spec_now.get("shots"), locks=locks)
-        if str((locks or {}).get("model") or "h3").strip().lower() == "h3":
-            from Agents.workers.feed import (
-                agreed_style,
-                shot_skeleton_failures,
-                style_lock_failures,
-            )
+        # 画风锁 / 镜号骨架硬门是否附加：真源是路线包 caps（锁值归一化后查包，不再比名字）。
+        model_lock = (locks or {}).get("model")
+        if style_lock_required(model_lock):
+            from Agents.workers.feed import agreed_style, style_lock_failures
 
             script = stage_runner._read(internal / "剧本.md") or str(spec_now.get("script") or "")
             extras.extend(style_lock_failures(text, agreed_style({"script": script, "locks": locks or {}})))
+        if skeleton_gate_required(model_lock):
+            from Agents.workers.feed import shot_skeleton_failures
+
             extras.extend(shot_skeleton_failures(text, {
                 "storyboard": stage_runner._read(internal / "分镜.md"),
                 "shots": spec_now.get("shots") or [],

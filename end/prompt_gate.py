@@ -8,6 +8,13 @@ import tempfile
 import time
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+import pack_resolver                       # noqa: E402  根级零依赖模块（先例：end/locks.py 的 import locks）
+
+from end.gates import validator_flag                   # noqa: E402  包 → 老 --model 拼法
+
 from end.locks import locked_aspect
 from end.product_names import (
     STAGE_NAME,
@@ -17,7 +24,6 @@ from end.product_names import (
     unit_heading,
 )
 
-ROOT = Path(__file__).resolve().parents[1]
 SUITE = ROOT / "AI" / "skills" / "manju-laoli-skill"
 VALIDATOR = SUITE / "short-drama-director" / "scripts" / "validate_prompt.py"
 BOARD = SUITE / "short-drama-director" / "scripts" / "build_board_lite.py"
@@ -178,8 +184,42 @@ def _feed_segments(text):
     return segments
 
 
+# 今天这条路径硬写 --model h3 → validate_prompt 走 H 判据 + MiniMax 原生 4–15s 窗 + 9 图上限。
+# 数据里同形的那条路线是 minih3-15（unit_seconds=[4,15]、ref.image=9、validator.key=h3_en4），
+# 所以窗口与配额都从包取，--model 的老拼法由 validator.key 反查（validate_prompt 的老测试钉着它）。
+# 注意：这一处**不是**项目路线包。改成按 locks 取会把窗口放宽到项目的 2–30s（行为变更，P2 另议）。
+LEGACY_FEED_PACK = "minih3-15"
+
+
+def pack_flags(pack_id):
+    """路线包事实 → 追加给 validate_prompt.py 的参数。包读不到就一个都不加。
+
+    红线：CLI 不能因为换判据就变严或变松——参数值必须与该包今天的判定逐位相等，
+    读不到数据时宁可让 CLI 走它自己的老默认值。
+    """
+    pack_id = str(pack_id or "")
+    if not pack_id:
+        return []
+    try:
+        pack = pack_resolver.resolve_pack(pack_id)
+    except pack_resolver.PackError:
+        return []
+    except (OSError, ValueError):
+        return []
+    args = ["--pack", pack_id]
+    seconds = (pack.limits or {}).get("unit_seconds")
+    if isinstance(seconds, (list, tuple)) and len(seconds) == 2:
+        args.extend(["--min-seconds", str(seconds[0]), "--max-seconds", str(seconds[1])])
+    ref = (pack.limits or {}).get("ref")
+    if isinstance(ref, dict) and ref.get("image") is not None:
+        args.extend(["--max-refs", str(ref["image"])])
+    return args
+
+
 def _run_validator(path, aspect):
-    command = [sys.executable, str(VALIDATOR), str(path), "--model", "h3"]
+    command = [sys.executable, str(VALIDATOR), str(path), "--model",
+               validator_flag(LEGACY_FEED_PACK)]
+    command += pack_flags(LEGACY_FEED_PACK)
     if aspect in ("16:9", "9:16", "21:9"):
         command.extend(["--aspect", aspect])
     try:
