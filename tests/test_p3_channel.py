@@ -51,10 +51,12 @@ TASK_PREFIX = "/api/v1/tasks/"
 QWEN_HOST = "https://maas.qianwenapi.test"
 
 # happywan-45 路线包声明的四个 catalog 键（只读值，不改这两个 json）。
+# 这份快照跟着 `config/route_packs.json` 走：1637dae 把 happywan 的 generate 档
+# 从 generate-720 降到 preview-480（45 秒一发 40 元 → 20 元），改包就要改这里。
 PACK_PROTOCOL = {
     "platform": "bailian",
     "model": "happywan-prime",
-    "profiles": {"preview": "preview-480", "generate": "generate-720"},
+    "profiles": {"preview": "preview-480", "generate": "preview-480"},
 }
 
 
