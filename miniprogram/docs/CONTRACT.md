@@ -200,7 +200,7 @@ aivideo_user=<token>; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800
 | `mode` | string | 可选，`'fast'`（快出）/`'refine'`（精修，**服务端默认**）。小程序默认传 `fast`。存 `project["mode"]`，tick/get/list 视图回带；见仓库 `docs/gate-policy.md §1` |
 | `aspect` | string | 可选，客户端画幅提示（`16:9/9:16/21:9`），供服务端 intake 自动答画幅用；服务端未消费时按策略表默认答（集成注意，见 §5） |
 | `hook_required` | bool | 可选，前 10 秒钩子，默认 false；广告/短剧建议 true |
-| `route_pack` | string | 可选，**出镜路线**（`video.packs.list` 投影里的包 id，见 §2.13）。不传/空串 = 服务端默认路线（现网 = `wan3-30`，与改造前一致）。服务端按 `client` 校验可见性：不在投影里的包（`status=new` 的 `happywan-45`、`status=deprecated` 的 `minih3-15`、别的端专属包）→ `400「这条路线现在不能选：X」`。**客户端不得自己写包名列表** |
+| `route_pack` | string | 可选，**出镜路线**（`video.packs.list` 投影里的包 id，见 §2.13）。不传/空串 = 服务端默认路线（现网 = `wan3-30`，与改造前一致）。服务端按 `client` 校验可见性：不在投影里的包（`status=deprecated` 的 `minih3-15`、别的端专属包、尚未上架的包）→ `400「这条路线现在不能选：X」`。**客户端不得自己写包名列表** |
 | `client` | string | 可选，本端标识，小程序固定传 `'mini'`；服务端用它过滤路线（缺省按 `basic`） |
 | `materials` | array | 可选，≤8 张图（**现网交付上限**，与路线包的 `limits.ref.image` 厂商天花板、投影 `ref_slots.image` 是三个口径，见 §2.13），每项 `{filename, narration, data_base64}`；单张 ≤8MB（413「图片太大」），支持 `data:` 前缀 |
 | `debug_llm`/`debug_stop` | - | 调试用，小程序未暴露时不传 |
@@ -450,7 +450,7 @@ template(默认模板id), templates:[{id,label}], minimax_video, …
   | `total_presets` | **成片总时长**预设（前端按钮就渲染这个数组）。可以大于 `unit_seconds[1]`——那意味着必然多段 | 单段上限 |
   | `ref_slots` | 这条路线**在 UI 上给的参考位**（现网交付能力） | 厂商天花板 `limits.ref.image`（不在本投影里） |
 - **过滤规则（status 语义）**：只有 `status === "active"` 且 `clients` 含本端的包才出现。
-  `base`（内部底座）、`new`（已上架未开放，如 `happywan-45`——素材链路 S4 改造前不能让用户选到
+  `base`（内部底座）、`new`（已上架未开放；`happywan-45` 已于 P3 转 `active`——机检与上传张数都按**交付能力** `min(厂商天花板, 8)` 取值，所以选它不会拿到一个兑现不了的参考位配额
   一次挂几十张参考的路线）、`deprecated`（已弃用，如 `minih3-15`，任何端都不出）、
   `removed` 全部过滤。`default` 是「空锁值翻出来的那条包」，由数据侧 `alias_of[""]` 决定，客户端不写死。
 - **读不到包表 → `503`「路线表读不到，暂时不能选路线（…）」**。这是红线：服务端**不会**回落一份

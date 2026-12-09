@@ -171,7 +171,7 @@
     {
       "id": "happywan-45",
       "version": 1,
-      "status": "new",
+      "status": "active",
       "inherits": "base",
       "label": { "zh": "一次成片 · 45 秒", "desc": "整片一条出，24fps，最多 70 个参考素材位；段缝门不适用。" },
       "_comment": "§9 Day-1 表第 1 行。protocol 的 bailian / happywan-prime 尚未注册进 config/video_catalog.json（P3 补，lint(check_catalog=True) 会点名）。P4 用 replace + prepend overlay，等价现状 h3 分支的「清单收缩 + adapter 置首」。frames_vs_reference_mutex=true 官方文档同样如此规定（首尾帧与参考素材不能同请求），与客户端全局硬拒（见顶部 _comment 第 15 条）同向。",

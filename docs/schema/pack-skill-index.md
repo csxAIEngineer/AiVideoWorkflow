@@ -53,7 +53,7 @@ P0 期只新增不接线：本文件与 resolver 都不被 `slice_context.py` / 
 | pack | status | clients | 壳(caps.shell) | unit_seconds | ref i/v/a | protocol.model | seam_gate(derive) | continuity.extend | packing(prefer/decider) | render | alias_of | bindings | digest |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `base` | base | - | - | - | -/-/- | - | unknown | - | fill_target/model | ✓ | - | 27 | `0b0b2f0635f4` |
-| `happywan-45` | new | basic,pro | wan7 | 2–45 / -1 | 50/10/10 | happywan-prime | unknown | protocol_extend | fewest_units/model | ✓ | - | 29 | `01b3ac600d70` |
+| `happywan-45` | active | basic,pro | wan7 | 2–45 / -1 | 50/10/10 | happywan-prime | unknown | protocol_extend | fewest_units/model | ✓ | - | 29 | `01b3ac600d70` |
 | `minih3-15` | deprecated | pro | h3_en4 | 4–15 | 9/1/1 | minimax-h3 | unknown | none | short_cuts/dp | ✓ | - | 29 | `b93979efa29a` |
 | `seedance-prompts` | active | pro | seedance7 | 2–30 | 9/0/0 | - | unknown | tail_hint | fill_target/model | ✗ | 2.5,2.0 | 28 | `f3e4e411b38a` |
 | `wan3-30` | active | basic,pro,mini | wan7 | 2–30 / -1 | 9/5/5 | wan3.0-video | unknown | tail_hint | fill_target/model | ✓ | h3,'',wan3,wan | 29 | `f0a230ab9dd0` |

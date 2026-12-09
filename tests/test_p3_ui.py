@@ -93,13 +93,24 @@ class ProjectionTest(unittest.TestCase):
                     self.assertIn(pid, ids, "%s 是 active 且给了 %s，却没进列表" % (pid, client))
 
     def test_a_new_and_deprecated_are_invisible(self):
-        # happywan-45 = status:new（素材链路 S4 改造前不许让用户选到几十张参考的路线）
-        # minih3-15  = status:deprecated（连 pro 也不给新立项）
+        """P3 决策：happywan-45 转 `active`，可选。
+
+        原先用 `status:new` 整条藏起来，理由是"素材链路 S4 没做完、50 张参考位兑现不了"。
+        但那个闸门开错了地方：真正兜住交付能力的是两处**有效值**——机检走
+        `effective_ref_image_cap = min(厂商天花板, MAX_SHOT_REFERENCES=8)`，前端的
+        `materialImageCap()` 同样夹到 8。所以选 happywan-45 拿到的参考配额本来就是 8，
+        不会写出兑现不了的编号；藏起来只是挡路，不是在保护。
+        minih3-15 仍按 `deprecated` 不给新立项。
+        """
         for client in ("basic", "pro", "mini"):
             ids = {row["id"] for row in server.rpc_call("video.packs.list", {"client": client})["packs"]}
-            self.assertNotIn("happywan-45", ids, "new 包不该出现在 %s" % client)
             self.assertNotIn("minih3-15", ids, "deprecated 包不该出现在 %s" % client)
             self.assertNotIn("base", ids, "内部底座永远不可选")
+        for client in ("basic", "pro"):
+            ids = {row["id"] for row in server.rpc_call("video.packs.list", {"client": client})["packs"]}
+            self.assertIn("happywan-45", ids, "happywan-45 已转 active，%s 该能选" % client)
+        mini = {row["id"] for row in server.rpc_call("video.packs.list", {"client": "mini"})["packs"]}
+        self.assertNotIn("happywan-45", mini, "mini 不在该包 clients 里，别越端放行")
         self.assertIn("seedance-prompts", {r["id"] for r in server.rpc_call("video.packs.list", {"client": "pro"})["packs"]})
         self.assertNotIn("seedance-prompts", {r["id"] for r in server.rpc_call("video.packs.list", {"client": "basic"})["packs"]})
 
@@ -188,14 +199,14 @@ class RouteSelectionTest(unittest.TestCase):
         self.assertIn(self._locks(view["id"]).get("model"), ("", "h3"))
 
     def test_b_invisible_pack_is_rejected(self):
-        for pid, client in (("happywan-45", "basic"), ("minih3-15", "pro"), ("seedance-prompts", "basic")):
+        for pid, client in (("minih3-15", "pro"), ("seedance-prompts", "basic"), ("happywan-45", "mini")):
             with self.assertRaises(RpcError) as caught:
                 self._create({"route_pack": pid, "client": client})
             self.assertEqual(400, caught.exception.code, pid)
             self.assertIn("这条路线现在不能选", caught.exception.message)
 
     def test_b_pack_without_alias_does_not_fabricate_a_lock_value(self):
-        # happywan-45 没有 alias_of → 今天无法用锁值表达；列表也不出它（status=new）。
+        # happywan-45 没有 alias_of → 不能用旧锁值表达，只写 locks.route.pack；列表里它是可见的。
         self.assertEqual("", server.route_lock_value("happywan-45"))
         self.assertEqual("h3", server.route_lock_value("wan3-30"))
         self.assertEqual("2.5", server.route_lock_value("seedance-prompts"))
