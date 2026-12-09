@@ -2945,14 +2945,26 @@ def _has_saved_draft(folder, stage):
 
 
 def _unfinished_write(stage, pipeline, error):
-    """A failed first write has no draft to keep. Stay on this gate and allow another write."""
+    """A failed first write has no draft to keep. Stay on this gate and allow another write.
+
+    账号级失败（欠费 / 密钥被拒）是例外：再写一次必然还是同一个 400，所以文案换成
+    「哪把 key、哪个域名、该做什么」，并把 `retry_write` 关掉。分类在
+    `AI/qwen_api/client.py`；`account_fatal_reason` 只认 `QwenError.category`，
+    认不出的异常返回空串 → 完全走原措辞，不做任何猜测。
+    """
+    # **不 import AI.qwen_api.client**：end 与 AI 是不同进程，跨层 import 会撞
+    # `tests/test_import_contract.py` 的冻结边表（我上一版就是这么红的）。
+    # 分类住在 AI 侧，但结果挂在异常对象上（`QwenError.fatal` 属性），
+    # 所以这里鸭子类型读属性即可——认不出属性的异常一律当普通失败。
+    fatal_reason = str(error or "").strip() if getattr(error, "fatal", False) else ""
     stored = dict(pipeline or {})
     stored.update(
         {
             "current": stage,
             "action": "wait",
             "passed": False,
-            "retry_write": True,
+            "retry_write": not fatal_reason,
+            "fatal": fatal_reason,
             "report": "",
             "repair": "",
             "check": "",
@@ -2962,9 +2974,13 @@ def _unfinished_write(stage, pipeline, error):
     if len(detail) > 500:
         detail = detail[:500]
     label = _GATE_LABEL.get(stage, "这一阶段")
-    reply = "%s没写完。继续会再写一次。" % label
-    if detail:
-        reply = reply + "\n" + detail
+    # 账号级失败的文案见上面：`fatal_reason` 在函数开头就算好了
+    if fatal_reason:
+        reply = fatal_reason if len(fatal_reason) <= 500 else fatal_reason[:500]
+    else:
+        reply = "%s没写完。继续会再写一次。" % label
+        if detail:
+            reply = reply + "\n" + detail
     return {
         "terminal": "gate",
         "status": "gate",

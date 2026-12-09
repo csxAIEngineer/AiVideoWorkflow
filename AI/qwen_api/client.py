@@ -6,8 +6,10 @@ workspace domain from HAPPYWAN_WORKSPACE_ID + HAPPYWAN_REGION. It never
 falls back to the public dashscope host, which does not serve video jobs.
 """
 
+import hashlib
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.request
@@ -59,6 +61,7 @@ BAILIAN_BASE_URL_VAR = "DASHSCOPE_BASE_URL"
 BAILIAN_WORKSPACE_VAR = "HAPPYWAN_WORKSPACE_ID"
 BAILIAN_REGION_VAR = "HAPPYWAN_REGION"
 BAILIAN_DOMAIN_TEMPLATE = "https://%s.%s.maas.aliyuncs.com"
+BAILIAN_HOST_SUFFIX = ".maas.aliyuncs.com"
 BAILIAN_CHAT_SUFFIX = "/compatible-mode/v1"
 # 公共域名（含国际站）一律拒绝：它们看起来能用，实际会在提交时被拒。
 BAILIAN_PUBLIC_HOSTS = ("dashscope.aliyuncs.com", "dashscope-intl.aliyuncs.com")
@@ -72,11 +75,202 @@ _ENV_ALIASES = {
 }
 
 
+# ---------------------------------------------------------------------------
+# 账号级错误分类（P3）。
+#
+# 为什么要分类：欠费（Arrearage）这类失败重试 100% 无用，可它以前和 429 / 超时
+# 走同一条路 —— 实测 logs/ai.log:53372 那条 400 Arrearage 一路被当成普通失败
+# 烧进返修循环，而且文案不说是哪把 key，用户不知道该充哪边。
+#
+# 这里的码族只收两处出现过的名字，不猜：
+#   1) 实测：logs/ai.log 里网关返回的 "code":"Arrearage"；
+#   2) 厂商文档《错误信息》 https://platform.qianwenai.com/docs/api-reference/preparation/error-messages
+#      （InvalidApiKey/invalid_api_key、AccessDenied/access_denied、Arrearage、
+#       AccountOverdue、PrepaidBillOverdue / PostpaidBillOverdue、isv.OUT_OF_SERVICE、
+#       ModelNotFound / NotFound、InvalidParameter、Throttling.*、limit_requests、
+#       insufficient_quota、RATE_LIMITED）。
+# 认不出来的码与状态一律返回空分类，调用方必须继续走分类上线前的老文案（见 _open）。
+# ---------------------------------------------------------------------------
+CATEGORY_BILLING = "billing"
+CATEGORY_AUTH = "auth"
+CATEGORY_THROTTLE = "throttle"
+CATEGORY_MODEL_PARAM = "model_param"
+# 账号级：重试与返修都修不好，必须停下来找人 —— report["fatal"] 就填这个。
+FATAL_CATEGORIES = (CATEGORY_BILLING, CATEGORY_AUTH)
+# 重试没有意义（含 model_param：它不可重试，但不是账号问题，所以不是 fatal）。
+NON_RETRYABLE_CATEGORIES = FATAL_CATEGORIES + (CATEGORY_MODEL_PARAM,)
+# 归一化（小写、去掉 . _ - 与空格）之后按子串认码族，所以 Throttling.RateQuota、
+# isv.OUT_OF_SERVICE、PostpaidBillOverdue 这些同族写法都落进同一类。
+# 顺序即优先级：先账务、再鉴权、再限流、最后模型/参数。
+_ERROR_CODE_FAMILIES = (
+    (CATEGORY_BILLING, ("arrearage", "accountoverdue", "billoverdue", "outofservice")),
+    (CATEGORY_AUTH, ("invalidapikey", "accessdenied", "invalidauthentication", "unauthorized")),
+    # requestlimitexceeded 不在上面那份文档里，是上游点过名的同族写法；放进来只会
+    # 让「可重试」判得更宽，与分类上线前的行为一致，不会误杀。
+    (
+        CATEGORY_THROTTLE,
+        (
+            "throttling",
+            "limitrequests",
+            "insufficientquota",
+            "toomanyrequests",
+            "ratelimited",
+            "requestlimitexceeded",
+        ),
+    ),
+    (CATEGORY_MODEL_PARAM, ("modelnotfound", "invalidparameter", "invalidrequesterror")),
+)
+# 没有厂商码时唯一能信的信息：HTTP 状态。402 按余额/欠费算，沿用
+# AI/minimax_api/image.py:_http_message 里 402 = 余额不足 的既有约定。
+_STATUS_CATEGORIES = {
+    401: CATEGORY_AUTH,
+    402: CATEGORY_BILLING,
+    403: CATEGORY_AUTH,
+    404: CATEGORY_MODEL_PARAM,
+    429: CATEGORY_THROTTLE,
+}
+# 分类命中后怎么说。throttle 不在表里：它可重试，文案保持「千问返回 429：…」原样。
+# model_param 的第一句按码分（没有这个模型 / 参数不对），见 QwenClient._error_lead。
+_ERROR_LEADS = {
+    CATEGORY_BILLING: "千问账号欠费",
+    CATEGORY_AUTH: "千问拒绝了这把密钥",
+}
+_ERROR_ACTIONS = {
+    CATEGORY_BILLING: "充值后再重试（余额到账有延迟）。这不是代码问题，重试与返修都修不好它。",
+    CATEGORY_AUTH: "先核对这把 key 是否有效、是否与该域名同账号同地域；改配置前重试无用。",
+    CATEGORY_MODEL_PARAM: "这是 model 名或参数与厂商不符，与账号余额无关：改模型名或参数才修得出来，照原样重发没有意义。",
+}
+# 每条通道供什么用。写的是这个仓库现在真实的接线（c02e6a8 起 happywan 出镜也走 qwen 网关）。
+_CHANNEL_SCOPES = {
+    "QWEN_API_KEY": "这条通道供文本、读图、生图与出镜（wan3.0 与 happywan 都走它）",
+    "TOKE_PLAN_QWEN_API_KEY": "这条通道供文本、读图、生图与出镜（Token Plan 生产）",
+    "DASHSCOPE_API_KEY": "这条通道是出镜的百炼业务空间备用线路",
+}
+_CODE_SEPARATORS = re.compile(r"[^0-9a-z]+")
+_ERROR_DETAIL_LIMIT = 800
+
+
+def normalize_error_code(value):
+    """厂商错误码归一化：Throttling.RateQuota → throttlingratequota。空值返回空串。"""
+    return _CODE_SEPARATORS.sub("", str(value or "").strip().lower())
+
+
+def key_fingerprint(value):
+    """密钥指纹（sha256 前 8 位），只用来对齐是哪一把 key。绝不返回密钥本身。"""
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:8]
+
+
+def _host_authority(value):
+    """域名（无协议、无路径）。_is_public_bailian_host 与报错文案共用一份解析。"""
+    return str(value or "").strip().lower().split("://")[-1].split("/")[0]
+
+
+def is_bailian_host(value):
+    """这个域名是不是百炼（业务空间专属域名或公共域名）—— 它用 DASHSCOPE_API_KEY。"""
+    authority = _host_authority(value)
+    if not authority:
+        return False
+    if authority.endswith(BAILIAN_HOST_SUFFIX) or authority.endswith(".aliyuncs.com"):
+        return True
+    return any(
+        authority == public or authority.endswith("." + public)
+        for public in BAILIAN_PUBLIC_HOSTS
+    )
+
+
+def _body_fields(body):
+    """响应体里的 (厂商码, request_id)。解析不出来就是两个空串，不猜。"""
+    if isinstance(body, dict):
+        data = body
+    else:
+        text = str(body or "").strip()
+        if not text:
+            return "", ""
+        try:
+            data = json.loads(text)
+        except (TypeError, ValueError):
+            return "", ""
+        if not isinstance(data, dict):
+            return "", ""
+    error = data.get("error")
+    if isinstance(error, str):
+        error = {"message": error}
+    if not isinstance(error, dict):
+        error = {}
+    code = ""
+    for value in (data.get("code"), error.get("code"), error.get("type")):
+        if isinstance(value, str) and value.strip():
+            code = value
+            break
+    request_id = str(data.get("request_id") or data.get("requestId") or "").strip()
+    return code, request_id
+
+
+def vendor_error_code(body):
+    """响应体里的厂商错误码（顶层 code，其次 error.code / error.type）。取不到返回空串。"""
+    return _body_fields(body)[0]
+
+
+def classify_qwen_error(status=None, body="", code=""):
+    """把一次厂商失败归到 billing / auth / throttle / model_param。
+
+    先看厂商码（最可靠），没有码才退到 HTTP 状态。认不出来返回空串：上层拿到空串
+    时必须保持分类上线前的行为，这里不给任何兜底默认值。
+    """
+    raw, _ = _body_fields(body)
+    normalized = normalize_error_code(code) or normalize_error_code(raw)
+    if normalized:
+        for category, needles in _ERROR_CODE_FAMILIES:
+            for needle in needles:
+                if needle in normalized:
+                    return category
+    try:
+        number = int(status)
+    except (TypeError, ValueError):
+        return ""
+    return _STATUS_CATEGORIES.get(number, "")
+
+
+def account_fatal_reason(error):
+    """给上层填 report["fatal"] 用：账号级错误返回这行文案，其余返回空串。
+
+    只认 QwenError.category（或调用方显式塞进来的同名属性），所以别的异常一律
+    返回空串 —— 这里不做任何猜测，未分类的失败继续走老路。
+    """
+    if getattr(error, "category", "") in FATAL_CATEGORIES:
+        return str(error or "")
+    return ""
+
+
 class QwenError(RuntimeError):
-    def __init__(self, message, status=None, body=""):
+    """厂商调用失败。
+
+    category 是账号级分类（认不出为空串），fatal / retryable 是给上层读的可重试性
+    判据：fatal 为真就不要进返修循环，直接 fail 并找人。没分类出来的错误 retryable
+    为真，保持分类上线前的行为（老代码从来没有因为文案而停过重试）。
+    """
+
+    def __init__(self, message, status=None, body="", category=""):
         super().__init__(message)
         self.status = status
         self.body = body
+        # 显式给的 category 优先；没给就按 status/body 现认一次。认不出仍是空串，
+        # 不猜。这样 video.py / image.py 里那些只带 body 的老 raise 也自动带上分类，
+        # 而它们的文案一个字都不动。
+        self.category = str(category or "") or classify_qwen_error(status, body)
+
+    @property
+    def fatal(self):
+        """账号级失败：重试无用，必须标出去。"""
+        return self.category in FATAL_CATEGORIES
+
+    @property
+    def retryable(self):
+        """重试有没有意义。未分类返回 True（= 分类上线前的老行为），不猜。"""
+        return self.category not in NON_RETRYABLE_CATEGORIES
 
 
 def load_dotenv(path=None, override=False):
@@ -216,7 +410,7 @@ def bailian_workspace_host(workspace, region):
 
 def _is_public_bailian_host(host):
     lowered = str(host or "").strip().lower()
-    authority = lowered.split("://")[-1].split("/")[0]
+    authority = _host_authority(lowered)
     return any(
         authority == public or authority.endswith("." + public)
         for public in BAILIAN_PUBLIC_HOSTS
@@ -344,11 +538,75 @@ class QwenClient(object):
         self.api_key, key_var = qwen_api_key(env_path, api_key)
         if not self.api_key:
             raise QwenError("未配置 %s" % key_var)
+        self.key_var = key_var
         if base_url is not None:
             self.base_url = normalize_host(base_url)
         else:
             self.base_url = resolve_qwen_host(env_path)
         self._opener = opener
+
+    def error_target(self):
+        """这把请求实际用的是哪个变量、哪个域名（脱敏）。
+
+        百炼那条通道复同一个客户端，只是换了域名与 bearer（见模块 docstring），
+        所以变量名按域名认，不按构造时读到的 qwen 变量认。
+        """
+        var = BAILIAN_API_KEY_VAR if is_bailian_host(self.base_url) else self.key_var
+        return var, _host_authority(self.base_url) or self.base_url
+
+    def account_error_text(self, category, status, detail):
+        """分类命中后的文案：说清是哪把 key、哪个域名、这条通道干什么用。
+
+        密钥只以 sha8= 指纹出现，永远不回显内容。厂商原文照旧截到 800 字
+        （与分类上线前的 detail[:800] 一致）。认不出的分类（含 throttle）返回
+        改动前那句「千问返回 %s：%s」。
+        """
+        code, request_id = _body_fields(detail)
+        text = detail if isinstance(detail, str) else json.dumps(detail or {}, ensure_ascii=False)
+        lead = self._error_lead(category, status, code)
+        action = _ERROR_ACTIONS.get(category) or ""
+        if not lead:
+            return "千问返回 %s：%s" % (status, str(detail or "")[:_ERROR_DETAIL_LIMIT])
+        var, host = self.error_target()
+        fingerprint = key_fingerprint(self.api_key)
+        if var and host:
+            target = "%s → %s" % (var, host)
+        else:
+            target = var or host
+        if fingerprint:
+            target = "%s，sha8=%s" % (target, fingerprint)
+        parts = ["%s（%s）。" % (lead, target)]
+        scope = _CHANNEL_SCOPES.get(var) or ""
+        if scope:
+            parts.append("%s。" % scope)
+        if action:
+            parts.append(action)
+        tail = "厂商返回"
+        if status not in (None, ""):
+            tail = "%s %s" % (tail, status)
+        if code:
+            tail = "%s %s" % (tail, code)
+        if request_id:
+            tail = "%s（request_id=%s）" % (tail, request_id)
+        body = text[:_ERROR_DETAIL_LIMIT]
+        if body:
+            tail = "%s：%s" % (tail, body)
+        parts.append(tail)
+        return "".join(parts)
+
+    @staticmethod
+    def _error_lead(category, status, code):
+        """这一类错误的第一句。模型名不对与参数不对分开说；账号问题只有前两类。"""
+        if category == CATEGORY_MODEL_PARAM:
+            normalized = normalize_error_code(code)
+            try:
+                number = int(status or 0)
+            except (TypeError, ValueError):
+                number = 0
+            if "modelnotfound" in normalized or number == 404:
+                return "千问没有这个模型"
+            return "千问拒了这个请求的参数"
+        return _ERROR_LEADS.get(category) or ""
 
     @property
     def compatible_base(self):
@@ -372,7 +630,13 @@ class QwenClient(object):
         except json.JSONDecodeError:
             raise QwenError("千问没有返回 JSON")
         if isinstance(data, dict) and data.get("code") and not data.get("output"):
-            raise QwenError(str(data.get("message") or data.get("code")))
+            message = str(data.get("message") or data.get("code"))
+            category = classify_qwen_error(None, data, str(data.get("code") or ""))
+            if category and category != CATEGORY_THROTTLE:
+                # HTTP 200 里夹带的账务/鉴权/参数错误同样是账号级失败，
+                # 不能因为它没走 HTTPError 就退回「千问返回」那条普通失败。
+                message = self.account_error_text(category, None, data)
+            raise QwenError(message, category=category)
         return data if isinstance(data, dict) else {"data": data}
 
     def download(self, url, dest, timeout=120):
@@ -417,7 +681,11 @@ class QwenClient(object):
             return self._open_request(request, timeout)
         except urllib.error.HTTPError as error:
             detail = error.read().decode("utf-8", errors="replace")
-            raise QwenError("千问返回 %s：%s" % (error.code, detail[:800]), error.code, detail)
+            category = classify_qwen_error(error.code, detail)
+            # 认不出（含 throttle）时 account_error_text 原样返回旧那句「千问返回 %s：%s」，
+            # 所以这条老路径逐字不变；只有账号级/参数级才改写文案并带上 category。
+            message = self.account_error_text(category, error.code, detail)
+            raise QwenError(message, error.code, detail, category=category)
         except urllib.error.URLError as error:
             raise QwenError("千问网络错误：%s" % error.reason)
         except TimeoutError as error:

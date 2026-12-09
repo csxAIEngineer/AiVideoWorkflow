@@ -35,8 +35,15 @@ class LLMModel(object):
         kind_name = "understand" if kind == "drill" else "generate"
         try:
             turned = invoke_text(kind_name, messages, **options)
-        except QwenError as error:
-            raise RuntimeError(str(error))
+        except QwenError:
+            # 原样抛，不转成 RuntimeError(str(error))：那句文案本来就来自 QwenError，
+            # 转一次只会在上层留下一个字符串，把 status / category / fatal / retryable
+            # 全磨掉 —— 于是「千问账号欠费」这种重试 100% 无用的失败又被塞进返修循环。
+            # QwenError 本身就是 RuntimeError 的子类，所以 end/stage_runner.py 与
+            # Agents/workers/*.py 里那些 `except RuntimeError` 一行都不用改，照常接住；
+            # 想分流的人读 getattr(error, "fatal", "") 与 error.retryable（或
+            # AI.qwen_api.client.account_fatal_reason(error)）。
+            raise
         except RuntimeError:
             raise
         except Exception as error:
