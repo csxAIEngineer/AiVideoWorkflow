@@ -163,7 +163,8 @@ class ShotSkeletonPlanTest(unittest.TestCase):
         note = packing_plan_note(state)
         self.assertIn("骨架（S03、S04）：分镜1（00:00.000-00:07.000）： / 分镜2（00:07.000-00:12.000）：", note)
         self.assertIn("分镜1（00:00.000-00:07.000）：", note)
-        self.assertIn("不要自己发明切点", note)
+        self.assertIn("切点只在「单元N: 镜头 a-b」", note)
+        self.assertNotIn("不要自己发明切点", note, "裁决权已交给模型，这句是互斥指令")
         self.assertIn("不要增删、合并或调换镜头", note)
         scaffold = h3_packing_scaffold(packing_groups(state))
         self.assertIn(scaffold, note)
@@ -174,7 +175,8 @@ class ShotSkeletonPlanTest(unittest.TestCase):
         self.assertTrue(body.strip().startswith("分镜1（00:00.000-00:07.000）："), body)
         self.assertNotIn("[Shot", body)
         system = generator_messages(dict(state, attempt=0, source=state["storyboard"]))[0]["content"]
-        self.assertIn("不要自己发明切点", system)
+        self.assertIn("切点只在「单元N: 镜头 a-b」", system)
+        self.assertNotIn("不要自己发明切点", system)
         self.assertIn("分镜1（00:00.000-", system)
 
     def test_a_fractional_preceding_shot_sets_the_cut(self):
@@ -222,7 +224,8 @@ class ShotSkeletonGateTest(unittest.TestCase):
         self.assertIn("分镜1", joined)
         self.assertIn("00:07.000", joined)
         self.assertIn("不要沿用全集镜号", joined)
-        self.assertIn("不要自己发明切点", joined)
+        self.assertIn("切点只在「单元N: 镜头 a-b」", joined)
+        self.assertNotIn("不要自己发明切点", joined)
         with patch("end.gates.check_feed", return_value=(0, "")):
             report = check_feed_draft(draft, state)
         self.assertFalse(report["ok"])
@@ -341,7 +344,8 @@ class ShotSkeletonPatchTest(unittest.TestCase):
         self.assertIn("She leaves the room.", fixed)
         errors = shot_skeleton_failures(fixed, state)
         self.assertTrue(any("分镜9" in item or "分镜3" in item for item in errors), errors)
-        self.assertIn("不要自己发明切点", "\n".join(errors))
+        self.assertIn("切点只在「单元N: 镜头 a-b」", "\n".join(errors))
+        self.assertNotIn("不要自己发明切点", "\n".join(errors))
 
     def test_a_span_over_30_seconds_is_split_not_clamped(self):
         rows = (("S01", 6), ("S02", 5), ("S03", 31))
@@ -411,7 +415,8 @@ class ShotSkeletonRepairTest(unittest.TestCase):
         })
         brief = generator_messages(state)[-1]["content"]
         self.assertIn("镜号锁没过", brief)
-        self.assertIn("不要自己发明切点", brief)
+        self.assertIn("切点只在「单元N: 镜头 a-b」", brief)
+        self.assertNotIn("不要自己发明切点", brief)
         self.assertIn("不要沿用全集镜号", brief)
         self.assertIn("分镜1（00:00.000-00:07.000）：", brief)
         self.assertIn("分镜2（00:07.000-00:12.000）：", brief)

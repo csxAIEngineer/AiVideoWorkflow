@@ -577,11 +577,19 @@ def shot_skeleton_failures(text, state=None):
             % (len(units), len(skeleton))
         )
     total = max(len(units), len(skeleton))
+    mismatched = len(units) != len(skeleton)
     for index, shots in enumerate(skeleton):
         if index >= len(units):
             break
         block = units[index]
         label = _unit_label(block, index + 1, total)
+        if mismatched:
+            # `_unit_label` 会照抄稿子自己写的「封装单元 1/1」。段数本来就不对时，
+            # 这个 1/1 读起来像在认可那个错误的总数——同一条报告里前一句刚说
+            # 「封装稿有 1 段，已采纳的划分是 2 段」。所以段数不一致时改用权威编号，
+            # 并把稿上写的原样附在后面，既不隐瞒也不背书。
+            declared = _unit_label(block, index + 1, total)
+            label = "%s %s/%s（稿上写的是 %s）" % (UNIT_NAME, index + 1, len(skeleton), declared)
         wan = is_wan_shaped(block)
         if not wan and _subject_tag_missing(block):
             errors.append(
@@ -602,7 +610,9 @@ def shot_skeleton_failures(text, state=None):
             want = "、".join(shot["heading"] for shot in shots)
             errors.append(
                 "镜号锁：%s 的镜号是 %s，必须按这个本地骨架写：%s。"
-                "不要沿用全集镜号，不要增删、合并或调换镜头，不要自己发明切点。"
+                # 尾句同 plan.py 那一处：裁决权已交给模型，「不要自己发明切点」是互斥指令。
+                "不要沿用全集镜号，不要增删、合并或调换镜头。"
+                "切点只在「单元N: 镜头 a-b」那一行里改，不要在正文里另起一段。"
                 % (label, shown, want)
             )
             continue
