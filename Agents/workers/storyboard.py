@@ -280,8 +280,16 @@ def run_storyboard_loop(
     timeout=None,
     complete=None,
     checker=None,
+    escalate=None,
 ):
-    """Run the storyboard loop once. ``complete`` and ``checker`` are test seams."""
+    """Run the storyboard loop once. ``complete`` and ``checker`` are test seams.
+
+    ``escalate`` 是出片侧退回 P3 的那份交接（`end.render_loop.pending_packing_escalate`）。
+    没有它，"退回分镜"就只是一句文案：分镜这一环看不到**是哪一镜超了上限、要拆成几段**，
+    改完也不知道该销账。这里把它种进 `machine_report.packing`，让
+    `Agents/worker.py:escalate_revision_note` 在第一次返修简报里就能读到同一份账
+    （数字只有一个来源：路线窗 + 程序累加的秒数）。
+    """
     state = base_state(
         STAGE,
         TASK,
@@ -300,6 +308,9 @@ def run_storyboard_loop(
             "skill_pack": str(skill_pack or ""),
         },
     )
+    if isinstance(escalate, dict) and escalate:
+        state["machine_report"] = dict(state.get("machine_report") or {})
+        state["machine_report"]["packing"] = dict(escalate)
     if not str(script or "").strip() and not str(opening or "").strip() and not str(prior_draft or "").strip():
         state["status"] = "fail"
         state["stop_reason"] = "missing_script"

@@ -13,6 +13,9 @@ class RemoteTask(object):
         self.poll_url = data.get("poll_url") or ""
         self.platform = data.get("platform") or ""
         self.revised_prompt = data.get("revised_prompt") or ""
+        # 与 AI/api.py:_video 对称：这两个键少一个，尾帧就出不了 AI 进程。
+        self.tail_frame_url = str(data.get("tail_frame_url") or "")
+        self.usage = data.get("usage") or {}
 
 
 class RemoteImageClient(object):

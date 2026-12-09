@@ -1174,7 +1174,13 @@ def _hold_technical(project, decision):
     pipeline["semantic_owner"] = owner
     pipeline["report"] = decision.get("reason") or ""
     pipeline["repair"] = pipeline["report"]
-    reply = "出图前的技术校验没过。没有调用出片语义审查，也没有继续出图。\n" + (decision.get("reason") or "")
+    # 前缀必须分情况：escalate 不是"技术校验没过"，而是"分镜里有一镜超上限、封装层无处下刀"。
+    # 用旧前缀会把一条结构问题说成一次校验失败，用户会去点"根据建议修改"（那是封装层返修），
+    # 而该改的是 P3 的镜头表。
+    if decision.get("packing_escalate"):
+        reply = str(decision.get("reason") or "").strip() or "单元划分退回 P3 分镜。"
+    else:
+        reply = "出图前的技术校验没过。没有调用出片语义审查，也没有继续出图。\n" + (decision.get("reason") or "")
     options = ["根据建议修改"]
     question = {"id": owner, "kind": "single", "reply": reply, "options": options, "cards": []}
     messages = list(project.get("messages") or [])

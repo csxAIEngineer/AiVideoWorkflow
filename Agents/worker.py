@@ -6,6 +6,11 @@ not fail the gate. A ``needs_human`` report stops without another generate.
 A route handoff in the report outranks this layer's own attempt counter: an
 escalation stops the loop at once, and a repair spends the packing budget the
 route pack granted (``packing.max_repair``), not ``DEFAULT_MAX_ATTEMPTS``.
+An escalation is not only a stop: ``packing_escalate_route`` turns the handoff
+into the payload that says *which stage takes it back* (``return_to``), which
+shot is over this route's ceiling, and how many pieces to cut it into. The
+budget there is always zero — an escalation asks upstream to change structure,
+never this layer to retry.
 """
 
 from langgraph.graph import END, START, StateGraph
@@ -120,6 +125,117 @@ def packing_route_kind(handoff):
     if outcome == "repair":
         return _PACKING_REPAIR
     return ""
+
+
+# ---------------------------------------------------------------- 升级 → 退回上游的路由
+# 升级目标 → ``(阶段, 阶段号, 人话名)``。``none``/认不出 一律折回 storyboard：
+# escalate 的语义是"这一刀在封装层无处可下"，能拆镜的只有分镜那一段。
+_ESCALATE_TARGETS = {
+    "storyboard": ("storyboard", "P3", "分镜"),
+    "feed": ("feed", "P4", "封装稿"),
+}
+
+
+def packing_escalate_route(report):
+    """升级交接 → **结构化路由载荷**（纯数据，无文案、无 import）。
+
+    ``decide`` 已经把循环停在 ``fail/packing_escalate``；这一份是给"停下来之后谁来接"的：
+    退回去哪一段、带哪几条失败、给多少预算。层界在这里是硬约束——``Agents/*.py`` 不能
+    ``import end.*``（``tests/import_baseline.json`` 只减不增），所以**人话文案**留在出片侧
+    （``end.render_loop.escalate_pause_text``），本函数只搬 ``packing_handoff`` 已经算好的
+    结构化字段：``escalate_items`` 有就用，没有就从 ``failures`` 摊平（``Agents/workers/feed``
+    那份只带 ``outcome`` 的 packing 也走这一支）。
+    """
+    handoff = packing_route_handoff(report)
+    if packing_route_kind(handoff) != _PACKING_ESCALATE:
+        return {}
+    key = str((handoff or {}).get("escalate_to") or (handoff or {}).get("owner") or "").strip().lower()
+    stage, phase, _label = _ESCALATE_TARGETS.get(key) or _ESCALATE_TARGETS["storyboard"]
+    items = [dict(item) for item in (handoff.get("escalate_items") or []) if isinstance(item, dict)]
+    failures = [dict(item) for item in (handoff.get("failures") or []) if isinstance(item, dict)]
+    if not items:
+        for failure in failures:
+            if str(failure.get("owner") or "") != stage:
+                continue
+            items.append({
+                "code": str(failure.get("code") or ""),
+                "scope": str(failure.get("scope") or ""),
+                "shots": [],
+                "span_seconds": 0,
+                "unit_max": _count(handoff.get("unit_max")),
+                "suggest_parts": 0,
+                "fix_hint": str(failure.get("fix_hint") or ""),
+                "message": str(failure.get("message") or ""),
+            })
+    hints = []
+    for item in items:
+        hint = str(item.get("fix_hint") or "").strip()
+        if hint and hint not in hints:
+            hints.append(hint)
+    return {
+        "kind": _PACKING_ESCALATE,
+        "owner": stage,
+        "return_to": {"kind": "stage", "stage": stage, "phase": phase},
+        "failures": failures,
+        "items": items,
+        "fix_hints": hints,
+        "pack_id": str((handoff or {}).get("pack_id") or ""),
+        "unit_max": _count(handoff.get("unit_max")),
+        "repairs_used": _count(handoff.get("repairs_used")),
+        # 升级给的是**上游改结构**的账，不是下游重试的账：这里恒 0 次、恒不自动重跑。
+        "budget": 0,
+        "auto_rerun": False,
+        "reason": str((handoff or {}).get("reason") or ""),
+    }
+
+
+def _seconds_text(value):
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return ""
+    if number <= 0:
+        return ""
+    return "%d" % number if number == int(number) else ("%.1f" % number)
+
+
+def escalate_revision_note(report):
+    """机检报告带升级交接时，分镜那一环必须看到的账（**只搬结构化字段**）。
+
+    与出片侧那段人话停点（``end.render_loop.escalate_pause_text``）读的是同一份
+    ``packing_handoff``：数字只有一个来源（路线窗 + 程序累加的单元秒数），两边都不另算一遍。
+    """
+    route = packing_escalate_route(report)
+    if not route:
+        return ""
+    stage, phase, label = _ESCALATE_TARGETS.get(route["owner"]) or _ESCALATE_TARGETS["storyboard"]
+    lines = [
+        "退回 %s %s 的账：%s这一刀在%s无处可下，重写正文不会让秒数变合法。" % (
+            phase, label,
+            "拆镜权在分镜层，" if stage == "storyboard" else "改切点权在封装层，",
+            "封装层" if stage == "storyboard" else "这一段"),
+    ]
+    for item in (route.get("items") or [])[:8]:
+        names = "、".join(str(name) for name in (item.get("shots") or []) if name)
+        span = _seconds_text(item.get("span_seconds"))
+        cap = _seconds_text(item.get("unit_max"))
+        parts = _count(item.get("suggest_parts"))
+        line = "· %s" % (("镜头 %s" % names) if names else (item.get("scope") or item.get("message") or "点名条目"))
+        if span and cap:
+            line += "：%ss 装不进单段上限 %ss" % (span, cap)
+        elif span:
+            line += "：%ss" % span
+        if parts:
+            line += " → 拆成 %d 段" % parts
+            if cap:
+                line += "（每段 ≤ %ss）" % cap
+        lines.append(line)
+        hint = str(item.get("fix_hint") or "").strip()
+        if hint:
+            lines.append("  修订：%s" % hint)
+    lines.append("按上面点名的一镜改镜头表：拆完之后给相邻子镜打 action_continuous，让下一段用首帧承接；"
+                 "不要把超过上限的跨度钳成上限秒数。")
+    return "\n".join(lines)
 
 
 def decide(state, report, default_max=DEFAULT_MAX_ATTEMPTS):
@@ -291,12 +407,30 @@ def _route_card(text, stage):
         return text
 
 
+def _slot_contract_line():
+    """剧本槽位归属一行（真源 `Agents/workers/script_skeleton.py` 的 `SLOT_CONTRACT`）。
+
+    取不到就返回空串，**不许**在这里手抄一份槽位表——那正是"两处各写一遍、
+    措辞互相打脸"的来源。空串由下面的过滤掉空行逻辑自然消失。
+    """
+    try:
+        from Agents.workers.script_skeleton import slot_contract_brief
+
+        return slot_contract_brief()
+    except Exception:      # noqa: BLE001（缺声明就不写这行，不写假的）
+        return ""
+
+
 def revision_brief(stage, task_line, draft, critic_report, machine_report):
     """What the next generate sees. The critic's rewrite is not in here."""
     sections = [
         "任务：建议修补",
         "阶段：%s" % stage,
         "机检没过。只改点名的失败项，没有点名的段落原样保留。",
+        # 槽位归属从 `SLOT_CONTRACT` 现渲染（一处声明、两处消费的第三处）。
+        # F1 的机制就是这句「只改点名失败项」与「结构只读不得增删」互斥：
+        # 模型被要求改的那一格恰好锁着，于是三轮不收敛。空串时这行不出现。
+        _slot_contract_line(),
         "不要整篇另起一套。审查员没有改稿权，审查报告里夹带的稿作废。",
     ]
     if stage == "script":
@@ -318,6 +452,10 @@ def revision_brief(stage, task_line, draft, critic_report, machine_report):
             "保留已经填对的槽，补上骨架里还空着的槽，只改机检点名的问题，包括不在景别阶梯上的起镜景别和末镜景别。"
             "不要丢掉单元行，不要改 shot_id，不要自造景别或 scene_relation。"
         )
+    escalate = escalate_revision_note(machine_report)
+    if escalate:
+        # 升级的账必须随简报走：停下来只写一个 packing_escalate 的词，上游不知道该动哪一镜。
+        sections.append(escalate)
     body = str(draft or "").strip()
     if body:
         sections.append("上一稿：\n%s" % body)
@@ -448,6 +586,9 @@ def result_from_state(state, *, draft_key, extra_keys=()):
     for key in extra_keys:
         if key in state:
             payload[key] = state.get(key)
+    if payload.get("stop_reason") == _PACKING_ESCALATE:
+        # 停下来时必须带上"退回去哪一段"：只留 stop_reason 一个词，上游就只能靠人肉重跑。
+        payload["packing_route"] = packing_escalate_route(payload.get("machine_report"))
     return payload
 
 

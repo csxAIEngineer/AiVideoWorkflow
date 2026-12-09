@@ -229,6 +229,10 @@ def _video(task):
         "url": getattr(task, "url", "") or "",
         "error": getattr(task, "error", "") or "",
         "platform": getattr(task, "platform", "") or "",
+        # P3 尾巴：厂商尾帧（`output.last_frame_url`，一张 JPEG）与 usage 必须跨得过 RPC。
+        # 少这两个键，`end` 侧永远拿不到尾帧、只打回退日志——功能"看着在跑"其实没接上。
+        "tail_frame_url": getattr(task, "tail_frame_url", "") or "",
+        "usage": getattr(task, "usage", None) or {},
     }
 
 

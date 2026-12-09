@@ -2,6 +2,7 @@
 
 import base64
 import contextlib
+import hashlib
 import json
 import logging
 import math
@@ -56,9 +57,11 @@ from end.render.prompts import (
     ASPECT_RATIOS,
     FACE_LOCK,
     FRAME_OPENING,
+    FRAME_VIDEO_EXTS,
     H3_MAX_REFERENCE_IMAGES,
     H3_NO_ONSCREEN_CAPTION,
     NO_ONSCREEN_CAPTION,
+    TAIL_SOURCE_VENDOR,
     VIDEO_MODEL,
     VIDEO_MODES,
     VIDEO_MODE_MODELS,
@@ -100,8 +103,10 @@ from end.render.prompts import (
     delivery_prompt,
     image_prompt,
     image_size,
+    media_extension,
     nearest_aspect_ratio,
     spoken_lines,
+    tail_source,
 )
 
 log = logging.getLogger(__name__)
@@ -544,7 +549,126 @@ def packing_handoff(decision, origin=""):
         "seams": list((decision or {}).get("seams") or []),
         "groups": [list(group) for group in (decision or {}).get("groups") or []],
         "packing": dict((decision or {}).get("record") or {}),
+        # 升级那一份要能被**分镜侧**直接读懂：这一镜现在多长、本路线单段上限多少、该切几段。
+        # 数字来自裁决已经拿到的路线窗（``facts`` / ``units``），不在这里再问一次包表。
+        "unit_max": _plain_seconds((decision or {}).get("facts")),
+        "units": _handoff_units(decision),
+        # 只要失败里有 owner=storyboard 的条目就摊开：P4 还在返修预算内时这份明细也要
+        # 能被人读到（返修简报与出片侧的退回判定共用同一批数字）。
+        "escalate_items": escalate_items(decision),
     }
+
+
+def _plain_seconds(window):
+    """路线窗里的 ``unit_max``（洗成能进 JSON 的数；读不到就 0，不拿常数冒充）。"""
+    data = window if isinstance(window, dict) else {}
+    for key in ("unit_max", "unit_limit", "clip_limit"):
+        value = data.get(key)
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            continue
+        if number > 0:
+            return int(number) if number == int(number) else round(number, 3)
+    return 0
+
+
+def _handoff_units(decision):
+    """``unit_windows`` → run_state 里那一小份单元表（镜号区间 + 程序累加的秒数）。"""
+    rows = []
+    for unit in (decision or {}).get("units") or []:
+        if not isinstance(unit, dict):
+            continue
+        seconds = unit.get("seconds")
+        try:
+            span = round(float(seconds), 3)
+        except (TypeError, ValueError):
+            span = 0
+        rows.append({
+            "index": unit.get("index"),
+            "id": str(unit.get("id") or ""),
+            "shot_from": unit.get("shot_from"),
+            "shot_to": unit.get("shot_to"),
+            "shots": [str(item) for item in (unit.get("shots") or [])],
+            "seconds": span,
+            "seam": str(unit.get("seam") or ""),
+            "d_lock": str(unit.get("d_lock") or ""),
+        })
+    return rows
+
+
+_ESCALATE_SHOTS = re.compile(r"镜头\s*(\d+)\s*[-–~]\s*(\d+)")
+_ESCALATE_LABEL = re.compile(r"镜头\s*([^\s，。：:（）]+)")
+_ESCALATE_SECONDS = re.compile(r"(\d+(?:\.\d+)?)\s*(?:s|秒)")
+
+
+def escalate_items(decision):
+    """升级交接里的**分镜侧可执行明细**：哪一镜 / 当前跨度 / 单段上限 / 建议切成几段。
+
+    只有 ``owner=storyboard`` 那几条失败进得来（封装层自己改切点的问题不是分镜的事）。
+    秒数优先读裁决手上的路线窗与单元表，读不到才从失败原文里抓数字——**抓不到就留 0**，
+    宁可文案少一个数，也不拿默认包的 30 秒冒充本路线上限（§3-S1 那条硬账）。
+    """
+    data = decision if isinstance(decision, dict) else {}
+    window = _plain_seconds(data.get("facts")) or _plain_seconds(data)
+    units = _handoff_units(data)
+    rows = [row for row in (data.get("rows") or []) if isinstance(row, dict)]
+    by_shot = {}
+    for row in rows:
+        ident = str(row.get("id") or "")
+        try:
+            by_shot[ident] = float(row.get("duration") or 0)
+        except (TypeError, ValueError):
+            by_shot[ident] = 0.0
+    items = []
+    for failure in data.get("failures") or []:
+        owner = getattr(failure, "owner", "") or (
+            failure.get("owner") if isinstance(failure, dict) else "")
+        if owner != "storyboard":
+            continue
+        entry = _failure_entry(failure)
+        scope = str(entry.get("scope") or "")
+        message = str(entry.get("message") or "")
+        match = _ESCALATE_SHOTS.search(scope) or _ESCALATE_SHOTS.search(message)
+        ids = []
+        span = 0.0
+        if match:
+            first, last = int(match.group(1)), int(match.group(2))
+            for row in units:
+                if row.get("shot_from") == first and row.get("shot_to") == last:
+                    ids = list(row.get("shots") or [])
+                    span = float(row.get("seconds") or 0)
+                    break
+            if not ids and rows:
+                # 单元表没落进来（L3 兜底也造不出划分那条路）→ 按镜号从镜头表认 id。
+                ids = [str(rows[index - 1].get("id") or "")
+                       for index in range(first, last + 1) if 1 <= index <= len(rows)]
+                ids = [item for item in ids if item]
+                span = sum(by_shot.get(ident, 0.0) for ident in ids)
+        if not ids:
+            named = _ESCALATE_LABEL.search(message) or _ESCALATE_LABEL.search(scope)
+            if named:
+                ids = [named.group(1)]
+        if not span:
+            numbers = _ESCALATE_SECONDS.search(message)
+            span = float(numbers.group(1)) if numbers else 0.0
+        parts = 0
+        ceiling = float(window or 0)
+        if ceiling > 0 and span > ceiling:
+            parts = max(2, int(math.ceil(span / ceiling)))
+        items.append({
+            "code": str(entry.get("code") or ""),
+            "scope": scope,
+            "shots": ids,
+            "shot_ids": ids,
+            "span_seconds": round(span, 3),
+            "unit_max": window,
+            "suggest_parts": parts,
+            "fix_hint": str(entry.get("fix_hint") or ""),
+            "message": message,
+            "line": str(entry.get("line") or ""),
+        })
+    return items
 
 
 def _failure_entry(failure):
@@ -564,8 +688,9 @@ def _failure_entry(failure):
 def record_packing_repair(work_dir, handoff=None):
     """留痕第②处：``run_state.packing_repair`` —— 返修/升级的输入原文都在里面。
 
-    本模块**只上报、不路由**：把交接结构写稳，真路由（退回 P3 分镜 / 再喂一轮 L2）
-    在 ``Agents/worker.py`` 侧接（本文件不改）。
+    这一份只是**留痕**（裁决输入长什么样、烧了几轮返修）。真路由在同一个文件的
+    ``record_packing_escalate``：``repair`` 交回封装层返修（预算走 ``Agents/worker.py`` 的
+    ``decide``），``escalate`` 退回 P3 分镜并停在这里等人改结构。
     """
     data = handoff if isinstance(handoff, dict) else {}
     if not data.get("outcome"):
@@ -585,6 +710,234 @@ def pending_packing_repair(work_dir):
     return dict(data) if isinstance(data, dict) else {}
 
 
+# ---------------------------------------------------------------- P2 · A4：升级 = 退回 P3 的路由
+#
+# 留痕（``packing_repair``）与路由（``packing_escalate``）是两件事：前者是"这一轮裁决输入是
+# 什么"，后者是"项目接下来该在哪个阶段被人改"。``Agents/worker.py`` 侧的 ``decide`` 只负责
+# **停下来**（``fail/packing_escalate``，不再 ping-pong 烧 attempt），真正把项目交回分镜的是这里。
+PACKING_ESCALATE_KEY = "packing_escalate"
+# 升级目标 → ``(阶段, 阶段号, 人话名)``。``none`` 折回 storyboard：escalate 的语义就是
+# "这一刀在封装层无处可下"，除了分镜没有第二个能拆镜的地方。
+PACKING_ESCALATE_TARGETS = {
+    "storyboard": ("storyboard", "P3", "分镜"),
+    "feed": ("feed", "P4", "封装稿"),
+}
+
+
+def _escalate_target(handoff):
+    """``escalate_to`` → ``(stage, phase, label)``（认不出就按 P3 分镜，不猜别的段）。"""
+    key = str((handoff or {}).get("escalate_to") or (handoff or {}).get("owner") or "").strip().lower()
+    return PACKING_ESCALATE_TARGETS.get(key) or PACKING_ESCALATE_TARGETS["storyboard"]
+
+
+def _escalate_fingerprint(handoff):
+    """同一批失败的稳定指纹：重复上报只用来判幂等，不用来数次数。
+
+    只取**语义字段**（code / scope / message / fix_hint），排序后哈希：单元序号在不同轮次里
+    本来就该一致，而 ``repairs_used`` 这类计数进指纹会让同一批失败每轮都"像新的"。
+    """
+    parts = []
+    for item in (handoff or {}).get("failures") or []:
+        if not isinstance(item, dict):
+            parts.append(str(item))
+            continue
+        parts.append("|".join([
+            str(item.get("owner") or ""),
+            str(item.get("code") or ""),
+            str(item.get("scope") or ""),
+            str(item.get("message") or ""),
+            str(item.get("fix_hint") or ""),
+        ]))
+    parts.sort()
+    seed = "%s\u0000%s\u0000%s" % (
+        str((handoff or {}).get("pack_id") or ""),
+        str(_plain_seconds(handoff) or ""),
+        "\u0001".join(parts),
+    )
+    return hashlib.sha1(seed.encode("utf-8")).hexdigest()[:16]
+
+
+def _fmt_seconds(value):
+    """秒数写成"人话"：整数不带小数点，读不到就返回空串（文案里宁可不写这个数）。"""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return ""
+    if number <= 0:
+        return ""
+    return "%d" % number if number == int(number) else ("%.1f" % number)
+
+
+def escalate_pause_text(handoff):
+    """升级的**人话停点**：哪一镜、当前跨度、本路线单段上限、建议切成几段。
+
+    数字全部来自 ``packing_handoff`` 那份结构化明细（``escalate_items``）。任何一格读不到就
+    少写那一格，不拿写死的秒数补位——文案宁可短，也不能给分镜一个别的路线的上限。
+    """
+    data = handoff if isinstance(handoff, dict) else {}
+    stage, phase, label = _escalate_target(data)
+    items = [item for item in (data.get("escalate_items") or []) if isinstance(item, dict)]
+    lines = ["单元划分退回 %s %s：这一刀在封装层无处可下，要改的是%s的镜头表"
+             % (phase, label, label)]
+    for item in items[:6]:
+        names = "、".join(str(name) for name in (item.get("shots") or []) if name)
+        if not names:
+            names = str(item.get("scope") or "").strip() or "点名的那一镜"
+        span = _fmt_seconds(item.get("span_seconds"))
+        cap = _fmt_seconds(item.get("unit_max"))
+        parts = int(item.get("suggest_parts") or 0)
+        detail = "镜头 %s" % names
+        if span and cap:
+            detail += "：%ss 装不进单段上限 %ss" % (span, cap)
+        elif span:
+            detail += "：%ss" % span
+        if parts:
+            detail += " → 拆成 %d 段" % parts
+            if cap:
+                detail += "（每段 ≤ %ss）" % cap
+        lines.append("· " + detail)
+        hint = str(item.get("fix_hint") or "").strip()
+        if hint:
+            lines.append("  修订：%s" % hint)
+    if len(items) > 6:
+        lines.append("· 另有 %d 条同类明细，见 run_state.%s.failures" % (len(items) - 6, PACKING_ESCALATE_KEY))
+    if not items:
+        reason = str(data.get("reason") or data.get("brief") or "").strip()
+        lines.append("· " + (reason or "单元划分不合法，而封装层没有拆镜的权"))
+    lines.append("%s改完镜头表后从 %s 重跑；封装稿没有被代改，这一轮也不会自动重跑。" % (label, phase))
+    return "\n".join(lines)
+
+
+def packing_escalate_route(handoff=None):
+    """``packing_handoff`` 那一份升级交接 → 可执行的**退回路由**（纯构造，不读盘不写盘）。
+
+    ``auto_rerun=False`` + ``budget=0``：升级的预算语义是"上游改结构"，不是"下游重试"，
+    所以这里绝不给任何重试次数——多一次出片就是多一次付费。
+    """
+    data = handoff if isinstance(handoff, dict) else {}
+    stage, phase, label = _escalate_target(data)
+    items = [item for item in (data.get("escalate_items") or []) if isinstance(item, dict)]
+    failures = [item for item in (data.get("failures") or []) if isinstance(item, dict)]
+    hints = []
+    for item in items or failures:
+        hint = str(item.get("fix_hint") or "").strip()
+        if hint and hint not in hints:
+            hints.append(hint)
+    return {
+        "kind": "packing_escalate",
+        "fingerprint": _escalate_fingerprint(data),
+        "pending": True,
+        "owner": str(data.get("owner") or stage),
+        "return_to": {"kind": "stage", "stage": stage, "phase": phase, "label": label},
+        "failures": failures,
+        "items": items,
+        "fix_hint": "；".join(hints),
+        "brief": str(data.get("brief") or ""),
+        "reason": escalate_pause_text(data),
+        "pack_id": str(data.get("pack_id") or ""),
+        "unit_max": _plain_seconds(data),
+        "codes": list(data.get("codes") or []),
+        "repairs_used": int(data.get("repairs_used") or 0),
+        "budget": 0,
+        "auto_rerun": False,
+    }
+
+
+def packing_needs_storyboard(packing=None):
+    """这一轮的账是不是**封装层自己改不动**的那些（要退回上游，而不是原地再试一轮）。
+
+    ``outcome=="escalate"`` 当然是。``repair`` 里那条也算：出片侧**没有 L2 返修环**，
+    ``adjudicate_packing`` 在这儿是最后一道门，"再返修一轮"在这个位置永远不会有人执行；
+    只要失败里有 ``owner=storyboard`` 的明细（单镜超上限），继续发就是拿真金白银换一个
+    装不下的跨度。P4 那一侧不受影响：它的账本与环都在 ``Agents/worker.py`` 里。
+    """
+    data = packing if isinstance(packing, dict) else {}
+    if str(data.get("outcome") or "") == "escalate":
+        return True
+    handoff = data.get("handoff") if isinstance(data.get("handoff"), dict) else {}
+    return str(data.get("outcome") or "") == "repair" and bool(handoff.get("escalate_items"))
+
+
+def record_packing_escalate(work_dir, handoff=None, pause=True):
+    """把升级落成 run_state 里**唯一一条**待退回记录（幂等，同一批失败第二次调用不改盘）。
+
+    同指纹已挂着 → 直接返回那一条并标 ``duplicate``（不新增 pending、不重复踢回 P3、
+    也不再改一次暂停字段）；换了另一批失败（改完分镜又超上限）→ 顶掉旧的那条，仍然只有一条。
+    """
+    data = handoff if isinstance(handoff, dict) else {}
+    if not packing_needs_storyboard({"outcome": str(data.get("outcome") or ""), "handoff": data}):
+        return {}
+    route = packing_escalate_route(data)
+    folder = Path(work_dir)
+    with project_lock(_project_id_of_path(folder) or ""):
+        state = load_run_state(folder)
+        current = state.get(PACKING_ESCALATE_KEY)
+        if isinstance(current, dict) and current.get("fingerprint") == route["fingerprint"]:
+            return dict(current, duplicate=True)
+        state[PACKING_ESCALATE_KEY] = route
+        if pause:
+            # 停点是**人话 + 可操作**：这一串原样进 project.progress.pause_reason 与出片日志。
+            state["paused"] = True
+            state["pause_reason"] = route["reason"]
+            state["paused_by"] = "packing_escalate"
+            state["phase"] = "paused"
+        save_run_state(folder, state)
+    return route
+
+
+def pending_packing_escalate(work_dir):
+    """待退回 P3 的那一条（没有 → ``{}``）。P3 那一环的输入就在 ``items`` / ``failures`` 里。"""
+    state = load_run_state(Path(work_dir))
+    data = state.get(PACKING_ESCALATE_KEY)
+    return dict(data) if isinstance(data, dict) else {}
+
+
+def clear_packing_escalate(work_dir, reason=""):
+    """分镜改完/人工接手后销账。没有待退记录时不写盘（幂等）。"""
+    folder = Path(work_dir)
+    with project_lock(_project_id_of_path(folder) or ""):
+        state = load_run_state(folder)
+        if not isinstance(state.get(PACKING_ESCALATE_KEY), dict):
+            return {}
+        state.pop(PACKING_ESCALATE_KEY, None)
+        if str(state.get("paused_by") or "") == "packing_escalate":
+            state["paused"] = False
+            state["pause_reason"] = ""
+            state["paused_by"] = ""
+        if reason:
+            state["packing_escalate_cleared"] = str(reason)
+        save_run_state(folder, state)
+        return {}
+
+
+def packing_escalate_block(packing=None, work_dir=None):
+    """``adjudicate_packing`` 的升级出口 → ``GenerationBlocked``（``end/server.py`` 已认这个）。
+
+    ``_hold_technical`` 按 ``decision.owner`` 把 ``pipeline.current`` 写成 ``storyboard``、
+    ``action="wait"``：项目真的回到 P3 那一环等改，不重跑、不改稿、也不再往下烧一次出片。
+    """
+    from end.script_review import GenerationBlocked
+
+    data = packing if isinstance(packing, dict) else {}
+    handoff = data.get("handoff") if isinstance(data.get("handoff"), dict) else {}
+    route = data.get("escalation") if isinstance(data.get("escalation"), dict) else {}
+    if not route:
+        route = record_packing_escalate(work_dir, handoff) if work_dir else packing_escalate_route(handoff)
+    reason = str((route or {}).get("reason") or escalate_pause_text(handoff) or "单元划分要退回分镜")
+    stage = str(((route or {}).get("return_to") or {}).get("stage") or "storyboard")
+    decision = {
+        "ok": False,
+        "status": "paused",
+        "owner": stage,
+        "reason": reason,
+        "technical": True,
+        "packing_escalate": route or {},
+        "failures": (route or {}).get("failures") or handoff.get("failures") or [],
+    }
+    return GenerationBlocked(reason, decision)
+
+
+
 def adjudicate_packing(spec, work_dir=None, locks=None, mode=None, repairs_used=0,
                        rows=None, persist=True, strict=False):
     """出片前的四道门裁决 + 四级出口分流（P2 · A2）。
@@ -595,8 +948,12 @@ def adjudicate_packing(spec, work_dir=None, locks=None, mode=None, repairs_used=
     * ``repair`` → 交回返修：只落 ``run_state.packing_repair``（``failures`` 带 owner/fix_hint），
       本模块**不静默改稿、也不路由**（路由在 ``Agents/worker.py``，见回报的交接结构）；
     * ``dp_fallback`` → 用 ``dp_fallback_groups`` 的结果留痕出片 + WARNING（三处留痕之一）；
-    * ``escalate`` → 不静默拆镜：落 ``packing_repair``（``owner=storyboard``）+ WARNING；
-      ``strict=True`` 才抛 ``PackingBlocked``（默认不抛，避免在没有路由时打断出片）；
+    * ``escalate`` → 不静默拆镜：落 ``packing_repair``（``owner=storyboard``）**并且真的挂上
+      退回路由** ``run_state.packing_escalate``（退回目标 + 失败明细 + 人话停点，见
+      ``record_packing_escalate``）。本函数自己不抛：默认 ``strict=False``，停不停由调用方决定
+      ——``run_local_pipeline`` 用 ``packing_needs_storyboard`` + ``packing_escalate_block``
+      停在提交之前（``end/server.py`` 的 ``_hold_technical`` 把 ``pipeline.current`` 写成
+      ``storyboard``），``strict=True`` 才抛 ``PackingBlocked``；
     * ``route_dp``（该路线 ``packing.decider="dp"``，即即将下线的 minih3-15）→ 现行为不变；
     * ``""``（这份稿子没交切点，也没从单元秒数还原出划分）→ 不裁决、不留痕，现行为不变。
     """
@@ -654,6 +1011,15 @@ def adjudicate_packing(spec, work_dir=None, locks=None, mode=None, repairs_used=
         )
         if persist and work_dir:
             record_packing_repair(work_dir, handoff)
+            if outcome == "escalate":
+                # 留痕之外再落一条**路由**：run_state.packing_escalate = 退回目标 + 失败明细。
+                # 幂等在这里：同一批失败重复裁决只会被读回来，不会重复挂 pending。
+                result["escalation"] = record_packing_escalate(work_dir, handoff)
+                log.warning("已退回 %s：%s",
+                            ((result["escalation"] or {}).get("return_to") or {}).get("label") or "分镜",
+                            ((result["escalation"] or {}).get("reason") or "").replace("\n", " ⏎ "))
+        elif outcome == "escalate":
+            result["escalation"] = packing_escalate_route(handoff)
         if strict and outcome == "escalate":
             raise PackingBlocked(handoff)
     return result
@@ -1382,8 +1748,101 @@ def _extract_tail_still(ctx, clip_path, image_id):
     return _tail_frame(clip_path, dest)
 
 
-def _capture_finished_tail(ctx, shot, clip_path, unit_index=None):
+# ---------------------------------------------------------------- 厂商尾帧（caps.tail_source）
+# ``return_last_frame=true`` 那一发回来的 ``output.last_frame_url`` 是一张 JPEG，位置与
+# ``output.video_url`` 是分开的两位（见 AI/qwen_api/video.VideoTask）。本地的尾帧素材位也是
+# JPEG（``_tail_frame`` 写 ``<镜号>_tail.jpg``），所以跨格式只有一处要处理：**厂商给的不是图
+# 就得丢掉**——首帧素材位塞一个 mp4 进去，厂商只会回一句 parameter invalid。
+_TAIL_FRAME_LIMIT = 12 * 1024 * 1024
+_TAIL_JPEG_MAGIC = b"\xff\xd8\xff"
+_TAIL_MAGIC_NAMES = {
+    b"\xff\xd8\xff": "jpeg", b"\x89PNG": "png", b"RIFF": "webp/riff",
+    b"GIF8": "gif", b"\x1aE\xdf\xa3": "matroska", b"OggS": "ogg",
+}
+
+
+def _tail_magic_name(data):
+    for magic, name in _TAIL_MAGIC_NAMES.items():
+        if data[:len(magic)] == magic:
+            return name
+    return "未知（%s…）" % bytes(data[:4]).hex()
+
+
+def _tail_frame_bytes(data):
+    """这份字节是不是首尾帧素材要的 JPEG。只认文件头，不认 URL 上写的扩展名。"""
+    return bool(data) and bytes(data[:3]) == _TAIL_JPEG_MAGIC
+
+
+def provider_tail_frame(task):
+    """这一发出镜任务带的厂商尾帧地址。没有 → ``""``。"""
+    url = str(getattr(task, "tail_frame_url", "") or "").strip()
+    if url:
+        return url
+    raw = getattr(task, "raw", None)
+    output = raw.get("output") if isinstance(raw, dict) else None
+    if isinstance(output, dict):
+        for key in ("last_frame_url", "tail_frame_url"):
+            value = str(output.get(key) or "").strip()
+            if value:
+                return value
+    return ""
+
+
+def _fetch_media_bytes(url, limit=_TAIL_FRAME_LIMIT, timeout=20):
+    """GET 一张厂商素材 → ``(bytes, 失败原因)``。超上限算失败：半截 JPEG 不进素材位。"""
+    request = urllib.request.Request(str(url), headers={"User-Agent": "AiVideo/1.0"})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            data = response.read(int(limit) + 1)
+    except Exception as error:                              # noqa: BLE001（回退本地抽帧，不打断出片）
+        return b"", "%s：%s" % (type(error).__name__, error)
+    if not data:
+        return b"", "空响应"
+    if len(data) > int(limit):
+        return b"", "超过 %s 字节上限" % limit
+    return data, ""
+
+
+def _vendor_tail_still(ctx, image_id, url):
+    """厂商 JPEG 尾帧 → 本地尾帧素材位 ``<镜号>_tail.jpg``（回存，厂商 URL 24h 过期）。
+
+    返回 ``(path, 回退原因)``：
+    * ``(path, "")`` —— 用上了；
+    * ``(None, 原因)`` —— 问过厂商但没拿到可用的图，调用方回退本地抽帧并把这行原因写进日志；
+    * ``(None, "")`` —— 这条路线（``caps.tail_source``）本来就不问厂商要尾帧，不该刷日志。
+    """
+    locks = getattr(ctx, "locks", None)
+    if tail_source(locks=locks if isinstance(locks, dict) else None) != TAIL_SOURCE_VENDOR:
+        return None, ""
+    if not str(url or "").strip():
+        # 没返回，或返回了但没跨过进程边界带回来（AI/api.py::_video 与 end/remote.py::RemoteTask
+        # 目前没有这个键）——两种都在这一行显形，不静默换路径。
+        return None, "厂商这一发没带 output.last_frame_url（没返回，或跨进程没回传）"
+    ext = media_extension(url)
+    if ext in FRAME_VIDEO_EXTS:
+        return None, "厂商尾帧是 .%s，首帧素材要的是图片，不能塞" % ext
+    data, error = _fetch_media_bytes(url)
+    if not data:
+        return None, "厂商尾帧取不到（%s）" % error
+    if not _tail_frame_bytes(data):
+        return None, "厂商尾帧不是 JPEG（实测文件头 %s）" % _tail_magic_name(data)
+    dest = _tail_still_path(ctx.work_dir, image_id)
+    try:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(data)
+    except OSError as error:
+        return None, "厂商尾帧落盘失败（%s）" % error
+    return dest, ""
+
+
+def _capture_finished_tail(ctx, shot, clip_path, unit_index=None, provider_tail=""):
     """After a clip is on disk, extract its last frame and store it on that unit.
+
+    尾帧有两个来源，优先级是数据不是玄学：路线包 ``caps.tail_source`` 写了
+    ``return_last_frame`` 的（happywan-45），厂商在这一发的 ``output.last_frame_url`` 里
+    已经给了那张 JPEG——**回存**它（厂商 URL 24h 过期，不存下来下一段就没了），不再
+    跑一次 ffmpeg 抽帧。没有 / 不可用就回退本地抽帧，**并且留一行日志**：静默换路径等于
+    让"多花的那次网络往返"永远查不出来。
 
     A publish failure leaves the local still and the end_image id. The next
     previous_tail shot retries the upload instead of waiting for a clip.
@@ -1397,6 +1856,20 @@ def _capture_finished_tail(ctx, shot, clip_path, unit_index=None):
     if url:
         _persist_extracted_tail(ctx, shot, image_id, url, unit_index)
         return url
+    still, why = _vendor_tail_still(ctx, image_id, provider_tail)
+    if still is not None:
+        _persist_extracted_tail(ctx, shot, image_id, "", unit_index)
+        try:
+            published = _publish_tail_still(ctx, image_id, still)
+        except Exception as error:
+            ctx.note("镜头 %s 的厂商尾帧已回存，上传失败，可以重试：%s" % (shot_id, error))
+            return ""
+        _persist_extracted_tail(ctx, shot, image_id, published, unit_index)
+        ctx.note("镜头 %s 的尾帧用厂商返回的 JPEG（output.last_frame_url），已存 %s"
+                 % (shot_id, image_id))
+        return published
+    if why:
+        ctx.note("镜头 %s 的尾帧回退本地抽帧：%s" % (shot_id, why))
     frame = _extract_tail_still(ctx, clip_path, image_id)
     if frame is None:
         ctx.note("镜头 %s 尾帧抽帧失败，可以重试" % shot_id)
@@ -2929,6 +3402,10 @@ def run_local_pipeline(
     if packing.get("outcome") == "dp_fallback":
         log.warning("本次出片按 DP 兜底划分继续（留痕见 run_state.packing）：%s",
                     (packing.get("record") or {}).get("reason") or "")
+    if packing_needs_storyboard(packing):
+        # P2 · A4：升级不是失败，是退回 P3。停在这儿——图与片段一张都不发，
+        # run_state.packing_escalate 里已经挂着「退回哪一段 + 哪一镜超了多少」那一条。
+        raise packing_escalate_block(packing, work_dir=work_dir)
     aspect = aspect or resolve_aspect(spec, brief)
     if not images_only and not aspect:
         raise RuntimeError("没有锁定画幅，不能默认竖屏")
@@ -3134,6 +3611,9 @@ def run_local_pipeline(
     for index, shot in enumerate(shots, start=1):
         label = "视频 %s/%s：%s" % (index, len(shots), shot["id"])
         shot_id = shot["id"]
+        # 这一发出镜带回的厂商尾帧（``output.last_frame_url``）先在 ``download`` 里落到这个
+        # 盒子，出片完成后交给 ``_capture_finished_tail`` 当尾帧素材，不再本地抽帧。
+        captured = {}
 
         def submit(key, shot_id=shot["id"], fallback=shot, index=index):
             fresh = read_spec_file(ctx.work_dir, spec)
@@ -3288,6 +3768,8 @@ def run_local_pipeline(
             if temporary.is_file():
                 temporary.replace(path)
             provider_url = getattr(task, "url", "") or ""
+            # 厂商尾帧随这一发一起记下来：本地抽帧用的是它，不是 24h 之后就过期的厂商地址。
+            captured["tail_frame"] = provider_tail_frame(task)
             return _publish_generated_clip(ctx, path, provider_url)
 
         ctx.run_remote(
@@ -3304,7 +3786,11 @@ def run_local_pipeline(
         )
         clip_path, _relative = output_paths(ctx.work_dir, shot_id, "video")
         clips.append(clip_path)
-        _capture_finished_tail(ctx, shot, clip_path, unit_index=index - 1)
+        _capture_finished_tail(
+            ctx, shot, clip_path,
+            unit_index=index - 1,
+            provider_tail=captured.get("tail_frame") or "",
+        )
 
     joined = ctx.run_join(clips)
     if soundtrack_enabled(ctx.soundtrack):

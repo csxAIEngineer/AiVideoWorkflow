@@ -495,7 +495,10 @@ class RpcContractTest(unittest.TestCase):
             saved = self.rpc("video.download", {"url": "http://example.test/a.mp4", "dest": "/tmp/shot.mp4", "timeout": 5})
         self.assertEqual(
             set(submitted),
-            {"id", "status", "poll_url", "url", "error", "platform"},
+            # P3 尾巴：`tail_frame_url`（厂商 output.last_frame_url，一张 JPEG）与 `usage`
+            # 必须跨得过 RPC。少这两个键，end 侧永远拿不到尾帧、只会打回退日志——
+            # "功能看着在跑，其实没接上"。这是契约**扩展**，不是放宽：仍是严格相等。
+            {"id", "status", "poll_url", "url", "error", "platform", "tail_frame_url", "usage"},
         )
         self.assertEqual(submitted["id"], "vid-1")
         self.assertEqual(submitted["platform"], "token-plan")

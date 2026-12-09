@@ -26,6 +26,8 @@ bailian 是第三个平台：同一套 DashScope async video-synthesis 协议，
 域名（百炼业务空间专属域名，AI.qwen_api.client.resolve_bailian_host）和密钥
 （DASHSCOPE_API_KEY），以及 happywan 那条模型的参数面——reference_task_type /
 audio / return_last_frame / output_format 发，MiniMax 专用的 preset 绝不发。
+return_last_frame=true 时结果在 ``output.last_frame_url``（一张 JPEG）：它与 ``video_url``
+是两个位，VideoTask 分开解析（``tail_frame_url`` / ``url``），``usage`` 也原样留着。
 参考素材的条数与总时长按模型的 media_limits 在发出前拦。
 
 The shipped routes are config/video_catalog.json. A missing field keeps
@@ -451,7 +453,105 @@ def _output_format(value):
     return text
 
 
+# ------------------------------------------------------------------ 结果解析
+# 视频本体与厂商尾帧是**两个位**：官方把尾帧放在 ``output.last_frame_url``（一张 JPEG），
+# 视频在 ``output.video_url``。``client.extract_media_url`` 只回"第一条 URL"（先 ``url``
+# 后 ``video_url``），所以它既可能把尾帧当成视频交出去，也让尾帧位永远拿不到自己那份。
+TAIL_FRAME_KEYS = frozenset(("last_frame_url", "tail_frame_url"))
+VIDEO_URL_KEYS = ("video_url", "url", "download_url")
+IMAGE_MEDIA_EXTS = frozenset(("jpg", "jpeg", "png", "webp", "gif", "bmp"))
+VIDEO_MEDIA_EXTS = frozenset(("mp4", "mov", "webm", "m4v", "mkv", "avi"))
+_HTTP_PREFIXES = ("http://", "https://")
+
+
+def media_extension(url):
+    """URL 路径上的小写扩展名。查询串（``?Expires=…``）先丢掉，别把它算进扩展名。"""
+    text = str(url or "").strip()
+    if not text:
+        return ""
+    path = urllib.parse.urlsplit(text).path
+    return path.rsplit(".", 1)[-1].lower() if "." in path else ""
+
+
+def is_image_media(url):
+    return media_extension(url) in IMAGE_MEDIA_EXTS
+
+
+def is_video_media(url):
+    return media_extension(url) in VIDEO_MEDIA_EXTS
+
+
+def _iter_media_pairs(node, depth=0):
+    """``(键名, url)`` 平铺。键名用来分位（尾帧 vs 视频）；裸串的键名是空串。"""
+    if depth > 6:
+        return
+    if isinstance(node, str):
+        if node.startswith(_HTTP_PREFIXES):
+            yield "", node
+        return
+    if isinstance(node, (list, tuple)):
+        for item in node:
+            for pair in _iter_media_pairs(item, depth + 1):
+                yield pair
+        return
+    if not isinstance(node, dict):
+        return
+    for key, value in node.items():
+        if isinstance(value, str):
+            if value.startswith(_HTTP_PREFIXES):
+                yield str(key).strip().lower(), value
+        elif isinstance(value, (dict, list, tuple)):
+            for pair in _iter_media_pairs(value, depth + 1):
+                yield pair
+
+
+def extract_tail_frame_url(payload):
+    """厂商尾帧位（``output.last_frame_url``）。**只在尾帧键上找**，绝不回落成"第一条 URL"。"""
+    for key, url in _iter_media_pairs(payload):
+        if key in TAIL_FRAME_KEYS:
+            return url
+    return ""
+
+
+def extract_video_url(payload, tail=""):
+    """视频本体的 URL：跳过尾帧位，也跳过图片扩展名的素材（首尾帧是 JPEG，不是成片）。
+
+    认不出来的形状返回空串，由调用方决定兜底（``VideoTask`` 会退回旧解析但仍然丢掉尾帧）。
+    """
+    drop = str(tail or "")
+    pairs = list(_iter_media_pairs(payload))
+    for key, url in pairs:
+        if key in TAIL_FRAME_KEYS or (drop and url == drop):
+            continue
+        if key in VIDEO_URL_KEYS and media_extension(url) not in IMAGE_MEDIA_EXTS:
+            return url
+    for key, url in pairs:
+        if key in TAIL_FRAME_KEYS or not key or (drop and url == drop):
+            continue
+        if is_video_media(url):
+            return url
+    return ""
+
+
+def extract_usage(payload):
+    """厂商的 ``usage`` 节原样留着（按秒计费的链路要靠它对账）。没有就 ``{}``。"""
+    node = payload if isinstance(payload, dict) else {}
+    for source in (node, node.get("output") if isinstance(node.get("output"), dict) else None):
+        usage = (source or {}).get("usage")
+        if isinstance(usage, dict) and usage:
+            return dict(usage)
+    return {}
+
+
 class VideoTask(object):
+    """一次出镜任务。视频本体与**厂商尾帧**是两个位，永远不互相当对方。
+
+    ``parameters.return_last_frame=true`` 时官方在 ``output.last_frame_url`` 多给一张 JPEG 尾帧
+    （真发实测 has_tail_frame=true / tail_ext=jpg）。``extract_media_url`` 只回"第一条 URL"
+    （它先查 ``url`` 再查 ``video_url``），所以尾帧既进不了视频位、也拿不到自己那一位——
+    这里分开解析：``url`` 永远是视频本体，``tail_frame_url`` 永远是尾帧位，``usage`` 原样留着。
+    """
+
     def __init__(self, payload=None):
         data = payload if isinstance(payload, dict) else {}
         output = data.get("output") if isinstance(data.get("output"), dict) else {}
@@ -461,7 +561,9 @@ class VideoTask(object):
         raw_status = source.get("task_status") or data.get("status") or source.get("status") or ""
         self.status = map_video_status(raw_status)
         self.poll_url = str(data.get("poll_url") or "")
-        self.url = extract_media_url(source) or extract_media_url(data)
+        self.tail_frame_url = extract_tail_frame_url(source) or extract_tail_frame_url(data)
+        self.url = self._video_url(source, data)
+        self.usage = extract_usage(source) or extract_usage(data)
         error = data.get("error")
         if isinstance(error, dict):
             self.error = error.get("message")
@@ -469,6 +571,21 @@ class VideoTask(object):
             self.error = error
         else:
             self.error = error_text(data) or None
+
+    def _video_url(self, source, data):
+        """视频本体。尾帧位与图片类素材永远不算数。"""
+        tail = self.tail_frame_url
+        for node in (source, data):
+            found = extract_video_url(node, tail=tail)
+            if found:
+                return found
+        # 兜底沿用旧解析（老 payload 形状各种各样），但结果等于尾帧时丢掉：
+        # 把一张 JPEG 当 mp4 下载下来，落盘的就是一个装着图片的 .mp4。
+        for node in (source, data):
+            found = extract_media_url(node)
+            if found and found != tail and media_extension(found) not in IMAGE_MEDIA_EXTS:
+                return found
+        return ""
 
 
 def _media(images):

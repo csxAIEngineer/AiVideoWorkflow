@@ -37,7 +37,7 @@ from Agents.workers.script_skeleton import (
     restore_script_locks,
     script_skeleton,
     script_skeleton_failures,
-)
+    slot_contract_brief,)
 
 STAGE = "script"
 TASK = "script"
@@ -146,6 +146,9 @@ def semantic_revision_brief(draft, report):
         "任务：建议修补",
         "阶段：script",
         "机检已过。语义审查未通过。只改审查点名的问题，没有点名的段落原样保留。",
+        # F1 的案发点就在这里：V2 已过机检，是这一轮语义审查要求把「主角」从出场删掉，
+        # 删完立刻撞上机检的「说话人 ∈ 出场」。槽位归属必须在这一行就说清（`出场` 是填写槽）。
+        slot_contract_brief(),
         "不要整篇另起一套。语义审查只交报告，没有改稿权。报告里夹带的稿作废。",
         "偏好不阻断。单独的可疑项也不当作这次的失败项。阻断和审查失败要处理。",
     ]

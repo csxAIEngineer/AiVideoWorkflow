@@ -2125,6 +2125,30 @@ STORYBOARD_FILL = FILL
 STORYBOARD_COMPLETE = COMPLETE
 
 
+def _slot_contract_brief():
+    """返修简报里的槽位归属一行（真源 `SLOT_CONTRACT`，不是第二份手抄清单）。
+
+    取不到就返回空串并让调用方照常拼——**不许**在这里手抄一份槽位表，
+    那正是这次要消灭的"两处各写一遍、措辞互相打脸"。
+    """
+    try:
+        from Agents.workers.script_skeleton import slot_contract_brief
+
+        return slot_contract_brief()
+    except Exception:      # noqa: BLE001（缺这份声明时宁可不写这行，也不写一份假的）
+        return ""
+
+
+def _packing_escalate_io():
+    """`pending_packing_escalate` / `clear_packing_escalate` 的取用入口（同层，无跨层边）。"""
+    from end.render_loop import clear_packing_escalate, pending_packing_escalate
+
+    return pending_packing_escalate, clear_packing_escalate
+
+
+pending_packing_escalate, clear_packing_escalate = _packing_escalate_io()
+
+
 def storyboard_has_draft(folder):
     return bool(_read(Path(folder) / "_内部_" / "分镜.md").strip())
 
@@ -2292,6 +2316,10 @@ def _script_brief(project, folder, locks, only, pipeline, step_id, previous):
         lines.append("用户要改的是：%s" % revise)
     if step_id == "5" and repair and not revise:
         lines.append("机检没过。只改点名的条目，原文不要重写。")
+        # 槽位归属从 `SLOT_CONTRACT` 现渲染（一处声明、两处消费）：上一轮 F1 死结的机制就是
+        # 「只改点名的失败项」与「结构只读不得增删」互斥——模型被要求改的那一格恰好锁着。
+        # 不接这行，返修简报就还在靠措辞猜哪一格能改。
+        lines.append(_slot_contract_brief())
         lines.append(repair)
     rewriting = str((pipeline or {}).get("action") or "") == "rewrite"
     if step_id == "1" and not (revise or repair or rewriting):
@@ -2568,6 +2596,8 @@ def _produce_with_worker(stage, project, folder, locks, write_model, opening, pr
             model=project.get("model"),
             complete=complete,
             checker=_storyboard_worker_checker(folder, locks),
+            # 出片侧退回来的账要跟着进这一轮（没有就是空 dict，行为与改前相同）
+            escalate=pending_packing_escalate(folder),
         )
         if not str(outcome.get("draft") or "").strip() and outcome.get("generator_note") == "model_error":
             raise RuntimeError(outcome.get("error") or "这一步没有正文")
@@ -2725,6 +2755,10 @@ def _script_suite_brief(project, folder, locks, only, pipeline):
         lines.append("用户要改的是：%s" % revise)
     if repair and not revise:
         lines.append("机检没过。只改点名的条目，原文不要重写。")
+        # 槽位归属从 `SLOT_CONTRACT` 现渲染（一处声明、两处消费）：上一轮 F1 死结的机制就是
+        # 「只改点名的失败项」与「结构只读不得增删」互斥——模型被要求改的那一格恰好锁着。
+        # 不接这行，返修简报就还在靠措辞猜哪一格能改。
+        lines.append(_slot_contract_brief())
         lines.append(repair)
     if not (revise or repair or rewriting or pipeline.get("script_from")):
         story = str((project or {}).get("brief") or "").strip()
@@ -3577,6 +3611,10 @@ def execute(project, folder, locks, write_model, load_pack):
         checked = True
         if passed:
             pipeline.pop("worker_exhausted", None)
+            if current == "storyboard":
+                # 销账：分镜这一稿已经过机检，那条"退回 P3"的记录就没理由再留着。
+                # 不清的话项目会一直挂着同一条旧账（下一次出片还会被它拦住）。
+                clear_packing_escalate(folder, "分镜已过机检，退回记录销账")
         first_check = attempts == 0
         if healed_feed:
             pipeline["rule_repairs"] = int(pipeline.get("rule_repairs") or 0) + 1

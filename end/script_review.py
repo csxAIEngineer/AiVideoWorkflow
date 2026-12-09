@@ -258,7 +258,45 @@ def story_context(folder, brief="", rich=False):
     return "\n\n".join(parts)
 
 
-def _system(kind):
+# P3.5 前置②：语义审查必须知道「出场 ⊇ 出声说话人」这条机检依赖，否则它会一边被
+# 机检要求把说话人写进出场、一边被自己要求把只出声的角色从出场里删掉（F1 ping-pong 本体）。
+_CAST_DEPENDENCY_RULE = (
+    "出场名单与台词说话人是同一条硬依赖，不要让审查结论和机检互相打脸：",
+    "机检要求每个**出声**说话人（「角色名：台词」，没标 O.S./VO/画外音/内心）出现在该场「出场：」里；"
+    "只以画外音出现的角色不要求登记进出场，登记了也不算违规。",
+    "因此出声说话人不是幽灵角色，画外音（O.S./VO/画外音/内心）更不是。"
+    "不要建议把说话人从「出场：」里删掉，也不要把画外音改写成出声台词去凑名单。",
+    "真正的幽灵角色仍然要阻断：一个名字被当成角色登记进出场（或写进人物设定），"
+    "却既没有任何台词、也没有在画面或动作叙述里被提及——这种用 severity=block。"
+    "道具、群名（如「水果群」「人群」）、场景物件没被正文点到不算幽灵角色，至多用 suspect 或 preference。",
+)
+
+
+def cast_dependency_note(script):
+    """本稿的「出场 / 出声 / 画外音」事实 + 上面那条口径，供审查 system 使用。
+
+    纯函数、不读写文件。解析规则复用 ``Agents.workers.script_skeleton``，
+    本模块不另写第二份说话人判据。
+    """
+    from Agents.workers.script_skeleton import cast_speaker_facts
+
+    lines = list(_CAST_DEPENDENCY_RULE)
+    facts = []
+    for item in cast_speaker_facts(script) or []:
+        cast = "、".join(item.get("cast") or []) or "（无）"
+        onscreen = "、".join(item.get("onscreen") or []) or "无"
+        offscreen = "、".join(item.get("offscreen") or []) or "无"
+        facts.append(
+            "- %s 出场：%s｜出声说话人：%s｜画外音说话人：%s"
+            % (item.get("id") or item.get("heading") or "本场", cast, onscreen, offscreen)
+        )
+    if facts:
+        lines.append("本稿机检同一口径提取的事实（据此判幽灵角色，不要凭印象）：")
+        lines.extend(facts)
+    return "\n".join(lines)
+
+
+def _system(kind, script=""):
     common = "\n".join((
         "你只做审查，不改写故事，不输出新剧本、新分镜或新封装稿。",
         "整段回复只能是一个 JSON 对象，不要 Markdown 围栏。",
@@ -272,7 +310,9 @@ def _system(kind):
         "给定材料里没有的前集和设定，不要补写。相关条目标 suspect，reason 写明上下文不足。",
     ))
     if kind == "script":
-        return common + "\n审查对象是最终剧本。问题的 owner 用 script。查因果链、人物动机和人物所知、时间地点、人物状态、道具、跨集设定是否连续。"
+        note = cast_dependency_note(script) if str(script or "").strip() else ""
+        tail = "\n审查对象是最终剧本。问题的 owner 用 script。查因果链、人物动机和人物所知、时间地点、人物状态、道具、跨集设定是否连续。"
+        return common + (("\n" + note) if note else "") + tail
     return common + "\n".join((
         "",
         "审查对象是已确认剧本，对照资产提示词、分镜和即将提交的最终提示词。",
@@ -542,7 +582,7 @@ def review_script_text(script, context="", complete=None, previous=None, force=F
     context_hash = content_hash(context)
     cache_key = script_hash + ":" + context_hash
     messages = [
-        {"role": "system", "content": _system("script")},
+        {"role": "system", "content": _system("script", script)},
         {"role": "user", "content": _user("script", script, context)},
     ]
     row, _called = _run(

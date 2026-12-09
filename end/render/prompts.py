@@ -17,6 +17,7 @@ from end.render.ffmpeg import _ffmpeg_bin
 # 路线包判据的单源读者是根级 locks.py（它自己读 pack_resolver）。本文件不再自己猜模型名。
 from end.locks import (
     ROUTE_FAMILY_MINIMAX,
+    route_caps,
     route_continuity,
     route_model_family,
     route_pack_hits,
@@ -481,6 +482,47 @@ def _continuity_shape(pack_id=None):
         "reference_video": True,
         "first_frame": bool(raw.get("first_frame", True)),
     }
+
+
+# ------------------------------------------------------------------ 尾帧来源（caps.tail_source）
+# 路线包里 ``caps.tail_source`` 是数据：``return_last_frame`` = 出镜那一发开了
+# ``parameters.return_last_frame``，厂商在 ``output.last_frame_url`` 直接给一张 JPEG 尾帧；
+# ``ffmpeg_extract``（其余包）= 没有这个位，本地从 mp4 抽帧。这里只**读**，不拿模型名猜。
+TAIL_SOURCE_VENDOR = "return_last_frame"
+TAIL_SOURCE_LOCAL = "ffmpeg_extract"
+_TAIL_SOURCE_FALLBACK = TAIL_SOURCE_LOCAL
+# 厂商尾帧的可用格式：首帧素材要的是**图**，不是视频。我们的尾帧素材位是 ``S03_tail.jpg``
+# （``continuation_tail_name``），厂商那一发实测也是 jpg —— 但扩展名只作快速判断，
+# 真正落盘前还要看文件头（见 ``end.render_loop._tail_frame_bytes``）。
+FRAME_IMAGE_EXTS = ("jpg", "jpeg", "png", "webp")
+FRAME_VIDEO_EXTS = ("mp4", "mov", "webm", "m4v")
+
+
+def media_extension(url):
+    """URL 路径上的小写扩展名。签名串（``?Expires=…&Signature=…``）先丢掉再取。"""
+    text = str(url or "").strip()
+    if not text:
+        return ""
+    path = re.split(r"[?#]", text, 1)[0]
+    tail = path.rsplit("/", 1)[-1]
+    return tail.rsplit(".", 1)[-1].lower() if "." in tail else ""
+
+
+def is_frame_image_url(url):
+    """能当首帧素材的 URL：图片扩展名，或没有扩展名（厂商签名串常这样）。"""
+    ext = media_extension(url)
+    return (not ext) or ext in FRAME_IMAGE_EXTS
+
+
+def tail_source(locks=None, pack_id=None):
+    """本路线声明的尾帧来源。包表读不到 / 没登记 → ``ffmpeg_extract``（现行为，不新增假设）。"""
+    try:
+        pid = str(pack_id or "").strip() or route_pack_id(locks=locks)
+        caps = route_caps(pid) or {}
+    except Exception:                                       # noqa: BLE001（读包不能炸提交）
+        return _TAIL_SOURCE_FALLBACK
+    value = str(caps.get("tail_source") or "").strip().lower()
+    return value if value in (TAIL_SOURCE_VENDOR, TAIL_SOURCE_LOCAL) else _TAIL_SOURCE_FALLBACK
 
 
 def continuity_caps(mode=None, pack_id=None):
