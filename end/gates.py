@@ -382,17 +382,99 @@ def h3_structure_report(text):
     return "\n".join(lines)
 
 
-def _prepare_h3_feed(path, text):
+def route_locks_for(identity):
+    """路线身份（旧锁值 / pack id / 现成 locks dict）→ 门侧要的 ``locks`` 形状。
+
+    只搬身份，**不认名字**：空槽保持 ``None``（让包侧自己走默认格），非 dict 一律当身份串塞进
+    ``{"model": …}``，由 ``locks._route_identity`` 决定它落在哪条包上。这里出现任何模型名
+    字面量都是把判据搬回代码，ratchet 会红。
+    """
+    if isinstance(identity, dict):
+        return identity or None
+    if identity in (None, ""):
+        return None
+    return {"model": str(identity)}
+
+
+# ---------------------------------------------------------------- P2 挂载：四道门的失败进机检
+#
+# ``end/stages/feed_format.py`` 的越界单元只交出 ``extensibility.Failure``（owner/code/message/
+# scope/fix_hint）。门在跑、结果掉在地上 = 没挂：这里把它渲染成现网口径的机检行，三条纪律：
+#   1. **FAIL 才拦**——与 ``_drop_hidden_c31``／闸门 CLI 同一判据，只有 warning 不算失败；
+#   2. 每行带 ``owner=`` 与「修订：」，``compose_repair_brief`` 才点得出名、也才知道找谁改；
+#   3. ``owner=storyboard``（单镜超上限，根因在镜头表）**不写封装单元号**：那一刀在封装层无处可下，
+#      点单元号只会把封装返修循环空地点起来。它进 L4 escalate，路由由裁决侧接管。
+_GATE_UNIT_MARK = re.compile(r"(?:封装单元|投喂单元)\s*\d+(?:\s*/\s*\d+)?|\[\s*段\s*\d+\s*\]")
+
+
+def packing_gate_lines(failures):
+    """``Failure`` 列表 → 机检行列表（``[-] FAIL:`` / ``[-] WARN:``）。空表 → 空列表。
+
+    认不出的 owner／没登记的 code 一律降级成 WARN：门的新条目要先进 ``packing_gate.GATE_CODES``
+    才拦得住人，免得这里凭文案自己发明一套「看着像失败」的口径。
+    """
+    if not failures:
+        return []
+    from end.packing_gate import GATE_CODES, OWNER_BOARD, OWNER_FEED
+
+    blocking = {str(code) for code in GATE_CODES.values()}
+    lines = []
+    for failure in failures:
+        owner = str(getattr(failure, "owner", "") or "").strip()
+        code = str(getattr(failure, "code", "") or "").strip()
+        message = str(getattr(failure, "message", "") or "").strip()
+        if not message:
+            continue
+        scope = str(getattr(failure, "scope", "") or "").strip()
+        hint = str(getattr(failure, "fix_hint", "") or "").strip()
+        strict = owner in (OWNER_FEED, OWNER_BOARD) and code in blocking
+        if owner == OWNER_BOARD:
+            # 摘掉单元号（``[段N]`` / ``封装单元 N/M``），只留镜头定位。
+            scope = _GATE_UNIT_MARK.sub("本单元", scope)
+            message = _GATE_UNIT_MARK.sub("本单元", message)
+            hint = _GATE_UNIT_MARK.sub("本单元", hint)
+        head = "[-] %s: [%s] owner=%s" % ("FAIL" if strict else "WARN", code or "EXT-PACK",
+                                          owner or "unknown")
+        if scope:
+            head += " %s" % scope
+        line = "%s：%s" % (head, message)
+        if hint:
+            line += " 修订：%s" % hint
+        if owner == OWNER_BOARD:
+            line += " 路由：storyboard（L4 escalate，封装层不重试）"
+        if line not in lines:
+            lines.append(line)
+    return lines
+
+
+def with_packing_gate_lines(result, failures):
+    """把门侧行并进 ``(code, report)``。有 FAIL 就把退出码抬成 1；只剩 warning 不改判。"""
+    lines = packing_gate_lines(failures)
+    code, report = result
+    if not lines:
+        return code, report
+    body = "\n".join([str(report or "").strip()] + lines).strip()
+    if any("[-] FAIL" in line for line in lines):
+        code = code or 1
+    return code, body
+
+
+def _prepare_h3_feed(path, text, model=None, failures=None):
     """A bare subject_definitions line is still an H3 feed. Give it a colon before checking.
 
     ``summary`` and ``retention_analysis`` are removed here so a draft that still
     has them is cleaned instead of failing only because those extra fields exist.
+
+    P2 挂载：``report`` 交出去、``failures`` 收回来——越界单元的结构化失败从此出得了这个函数，
+    由调用方并进机检报告。``model`` 只是路线身份，上限由路线包给（不传就是默认格，与旧口径一致）。
     """
     if "subject_definitions" not in str(text or ""):
         return text
     from end.stage_runner import normalize_h3_shot_cuts, render_feed_text, strip_omitted_h3_sections
 
-    rendered = strip_omitted_h3_sections(normalize_h3_shot_cuts(render_feed_text(text)))
+    rendered = strip_omitted_h3_sections(normalize_h3_shot_cuts(
+        render_feed_text(text), locks=route_locks_for(model), report=failures
+    ))
     bare = bool(re.search(r"(?m)^[ \t]*subject_definitions[ \t]*$", str(text or "")))
     if rendered.strip() and rendered.strip() != str(text or "").strip():
         Path(path).write_text(rendered.strip() + "\n", encoding="utf-8")
@@ -503,28 +585,29 @@ def check_feed(path, model, mode, track):
             if noise_code != 0:
                 return noise_code, noise_report
             return 0, ""
-        text = _prepare_h3_feed(path, text)
+        gate_failures = []
+        text = _prepare_h3_feed(path, text, model=model, failures=gate_failures)
         structure = h3_structure_report(text)
         if structure:
-            return 1, structure
+            return with_packing_gate_lines((1, structure), gate_failures)
         from end.prompt_gate import feed_unit_mismatch
 
         mismatch = feed_unit_mismatch(text)
         if mismatch:
-            return 1, mismatch
-        code, report = check_prompt(path, model, track or "1")
-        return _drop_hidden_c31(code, report)
+            return with_packing_gate_lines((1, mismatch), gate_failures)
+        code, report = check_prompt(path, model, track or "1", failures=gate_failures)
+        return with_packing_gate_lines(_drop_hidden_c31(code, report), gate_failures)
     return check_gate(path, model, mode)
 
 
-def check_prompt(path, model, track):
+def check_prompt(path, model, track, failures=None):
     text = ""
     try:
         text = Path(path).read_text(encoding="utf-8")
     except OSError:
         text = ""
     if uses_wan_shell(model) and "subject_definitions" in text:
-        text = _prepare_h3_feed(path, text)
+        text = _prepare_h3_feed(path, text, model=model, failures=failures)
     # The stored h3 lock follows the Wan 3.0 video path (cc9f410): H-series
     # structure checks with the Wan 2-30s window. MiniMax's official 4-15s
     # stays on --model h3 in the standalone validator only.

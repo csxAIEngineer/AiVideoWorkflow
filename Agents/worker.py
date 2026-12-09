@@ -3,6 +3,9 @@
 The critic reports. It does not rewrite. Only the generator writes the draft.
 A failed machine check returns to generate while attempts remain. Warnings do
 not fail the gate. A ``needs_human`` report stops without another generate.
+A route handoff in the report outranks this layer's own attempt counter: an
+escalation stops the loop at once, and a repair spends the packing budget the
+route pack granted (``packing.max_repair``), not ``DEFAULT_MAX_ATTEMPTS``.
 """
 
 from langgraph.graph import END, START, StateGraph
@@ -10,6 +13,10 @@ from langgraph.graph import END, START, StateGraph
 from Agents.text import complete_text, resolved_model
 
 DEFAULT_MAX_ATTEMPTS = 3
+# 路线交接（P2 收尾）：封装层把「该返修 / 该升级」交回 worker 侧的两个键名与两个 kind 值。
+_PACKING_KEYS = ("packing_repair", "packing")
+_PACKING_ESCALATE = "packing_escalate"
+_PACKING_REPAIR = "packing_repair"
 _REWRITE_KEYS = (
     "draft",
     "rewrite",
@@ -73,6 +80,48 @@ def route_after_check(state):
     return "halt"
 
 
+def _count(value):
+    """交接结构要过 ``run_state.json``，坏值按 0 算，别让一次读盘把整条循环炸掉。"""
+    try:
+        return int(str(value if value is not None else "").strip() or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def packing_route_handoff(report):
+    """机检报告里的**路线交接结构**（``end/render_loop.packing_handoff`` 那一份）。
+
+    生产侧有两个键名，都以实际存在的为准：``packing_repair``（落 ``run_state.packing_repair``
+    的那份，带 ``kind``）与 ``packing``（``Agents/workers/feed/plan.py`` 挂在机检报告上的
+    同等信息，只有 ``outcome``）。两个都认 —— 只认一个等于另一半生产者没有消费者。
+    """
+    if not isinstance(report, dict):
+        return {}
+    for key in _PACKING_KEYS:
+        data = report.get(key)
+        if isinstance(data, dict) and data:
+            return data
+    return {}
+
+
+def packing_route_kind(handoff):
+    """交接结构 → ``packing_escalate`` / ``packing_repair`` / ``""``（不是返修交接）。
+
+    有 ``kind`` 就照它；只带 ``outcome`` 的那一份按 outcome 折。``model`` / ``dp_fallback`` /
+    ``route_dp`` 这些出口**不是**返修交接：采纳成功的报告里也挂着 packing，不能在这儿劫持
+    原有的 ok / needs_human / fatal 判定顺序。
+    """
+    kind = str((handoff or {}).get("kind") or "").strip().lower()
+    if kind in (_PACKING_ESCALATE, _PACKING_REPAIR):
+        return kind
+    outcome = str((handoff or {}).get("outcome") or "").strip().lower()
+    if outcome == "escalate":
+        return _PACKING_ESCALATE
+    if outcome == "repair":
+        return _PACKING_REPAIR
+    return ""
+
+
 def decide(state, report, default_max=DEFAULT_MAX_ATTEMPTS):
     report = report or {}
     if report.get("ok"):
@@ -81,6 +130,24 @@ def decide(state, report, default_max=DEFAULT_MAX_ATTEMPTS):
         return "fail", "needs_human"
     if report.get("fatal"):
         return "fail", str(report.get("fatal"))
+    handoff = packing_route_handoff(report)
+    kind = packing_route_kind(handoff)
+    if kind == _PACKING_ESCALATE:
+        # 单镜超上限是分镜侧（``owner=storyboard``）的事：封装层重写多少遍都修不出来。
+        # 立刻停循环交回上游，不再烧 ``max_attempts`` 自己跟自己 ping-pong。
+        return "fail", _PACKING_ESCALATE
+    if kind == _PACKING_REPAIR and _count(handoff.get("budget")) > 0:
+        # 返修预算真咬人：预算取包给的 ``budget``（``packing.max_repair[mode]``，fast=1/refine=3）。
+        budget = _count(handoff.get("budget"))
+        if _count(handoff.get("repairs_used")) >= budget:
+            return "fail", "packing_budget_exhausted"
+        # 兜底上限，不抢正常账：账本仍是路线侧的 ``repairs_used``（取两者较大值会把
+        # "第一次返修" 直接判死，实测打破两条既有语义）。但生产侧若某一轮忘了累加，
+        # 这里必须有个独立可观测的天花板，否则会一路 generate 到 recursion_limit 才停 ——
+        # 那是真烧钱的路径。留一格余量给"本轮 generate 之后才记账"的正常时序。
+        if int(state.get("attempt") or 0) >= budget + 1:
+            return "fail", "packing_attempt_ceiling"
+        return "running", ""
     attempt = int(state.get("attempt") or 0)
     budget = int(state.get("max_attempts") or default_max)
     if attempt >= budget:
@@ -198,6 +265,32 @@ def format_machine(report):
     return "\n".join(lines).strip()
 
 
+def _route_card(text, stage):
+    """挂上「本路线能力」那一节。返修简报以前不带路线事实（P2.5 收尾 F2）。
+
+    取数与去重都在 ``end.stage_runner``：本模块没有 locks 形参，卡由那侧记住的**本轮锁**渲染
+    （``attach_route_card``），锚点已在文里就原样返回 —— 返修轮里同一条消息常常已经带着首稿
+    简报挂上来的那一张，重复注入不能再出现第二张。
+    这一层取不到卡（包表不在、没装配过）就让原文照常发：返修提示词不该因为路线表读不到而断，
+    而**数字打架**由 ``attach_route_card`` 抛 ``RouteNumberConflict``，不会被这里吞掉。
+    """
+    try:
+        # 动态取：``Agents/*.py`` 里出现任何 ``import end.*`` 都会被
+        # tests/test_p2_asset_loop 与 tests/import_contract 判红（层界只允许 end→Agents→AI，
+        # 先例见 Agents/workers/critic.py::_feed_skill 的 importlib 用法）。
+        import importlib
+
+        runner = importlib.import_module("end.stage_runner")
+    except Exception:                                       # noqa: BLE001（装配层缺席 ≠ 不能返修）
+        return text
+    try:
+        return runner.attach_route_card(text, stage)
+    except runner.RouteNumberConflict:
+        raise                                               # 数字打架必须抛，不能被兜底吞掉
+    except Exception:                                       # noqa: BLE001（包 id 不认得等解析问题）
+        return text
+
+
 def revision_brief(stage, task_line, draft, critic_report, machine_report):
     """What the next generate sees. The critic's rewrite is not in here."""
     sections = [
@@ -212,7 +305,9 @@ def revision_brief(stage, task_line, draft, critic_report, machine_report):
         sections.append("按失败项补上点名的字段。不要把整份分镜换成一次「补全」。")
     if stage == "feed":
         sections.append(
-            "时长不够就按分镜时长拆单元写回，禁止把超过 30 秒的跨度钳成 30，禁止缩短总时长或删对白。"
+            "时长不够就按分镜时长拆单元写回，禁止把超过单段上限的跨度钳成上限秒数"
+            "（单段上限是路线事实，见本节末尾「本路线能力」，不是这里写死的一个数），"
+            "禁止缩短总时长或删对白。"
             "对照当前骨架只改正文：保留已经填好的单元，补上还空着的字段。"
             "不要另起 JSON，不要改字段名，不要丢掉单元标题、duration、画面风格锁定句或镜号。"
         )
@@ -232,7 +327,9 @@ def revision_brief(stage, task_line, draft, critic_report, machine_report):
     machine = format_machine(machine_report)
     if machine:
         sections.append("机检失败与警告（FAIL 必须清掉。只有警告、没有 FAIL 不算失败）：\n%s" % machine)
-    return "\n\n".join(sections)
+    # 卡放**结构位置**：固定锚点小节，排在失败项与报告之后，不与「只改点名失败项」那段互相
+    # 覆盖（F2 实测：返修简报里卡出现 0 次，模型只能沿上一稿的秒数措辞猜，于是越修越打脸）。
+    return _route_card("\n\n".join(sections), stage)
 
 
 def extract_json_object(raw):

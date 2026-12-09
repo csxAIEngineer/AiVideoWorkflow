@@ -3,6 +3,7 @@
 import importlib
 import math
 import re
+from extensibility import Failure
 from end.product_names import (
     H3_SUBJECT_SOUND_RULE,
     UNIT_HEAD_LINE,
@@ -44,12 +45,69 @@ from Agents.workers.feed.extract import (
     _json_document,
     _parse_one_block,
     restore_h3_scaffold,
+    strip_cut_plan_lines,
 )
 from Agents.workers.feed.skeleton import (
     _field_parts,
     _unit_shots,
+    adopted_packing,
     inject_shot_skeleton,
+    packing_fact_rows,
+    packing_gate,
     packing_shot_skeleton,
+)
+
+
+def packing_decider(state):
+    """本路线的裁决者：``"model"`` = 写稿模型交切点；其它一律沿用 DP 的老措辞老行为。
+
+    ``minih3-15`` 那条路线 ``packing.decider="dp"``（即将下线），走的就是"其它"这一支——
+    判据来自路线包，不是本文件里的模型名常数。
+    """
+    locks = (state or {}).get("locks") if isinstance((state or {}).get("locks"), dict) else {}
+    try:
+        value = packing_gate().decider(model=(locks or {}).get("model"), locks=locks or None)
+    except Exception:                                   # noqa: BLE001（读不到包就按老路走）
+        return ""
+    return str(value or "").strip().lower()
+
+
+def gate_facts_note(state):
+    """四道门的三段已知事实（时长窗 / 镜头表 / 可下刀位置及这一刀允许的接续手段）。
+
+    数值只来自路线包（``packing_gate`` 的派生层），读不到就返回空串——简报宁可不写这段，
+    也不拿一个凭空的常数冒充本路线的窗。
+    """
+    gate = packing_gate()
+    rows = packing_fact_rows(state)
+    if not rows:
+        return ""
+    locks = (state or {}).get("locks") if isinstance((state or {}).get("locks"), dict) else {}
+    model = (locks or {}).get("model")
+    total = (locks or {}).get("duration_seconds")
+    try:
+        context = gate.route_context(model=model, locks=locks, total_seconds=total)
+        window = gate.unit_window_for(model=model, locks=locks, total_seconds=total,
+                                      facts=context.get("facts"))
+        if not window:
+            return ""
+        text = gate.format_gate_facts(gate.normalize_rows(rows), window, context.get("caps") or {},
+                                      model=model, locks=locks, total_seconds=total)
+    except Exception:                                   # noqa: BLE001（简报不能因包表炸门）
+        return ""
+    return str(text or "").strip()
+
+
+# P2 · A2：裁决权交给写稿模型。模型只交区间与承接手段，秒数由程序 ``sum``。
+_CUT_CONTRACT = (
+    "单元划分由你裁定：只交切点，不交秒数。",
+    "每单元一行「单元N: 镜头 a-b」，非末单元再写一行「承接: ①②③④」之一，"
+    "可另写「切点理由: …」。写成一行也认：单元1: 镜头 1-7 ／ 承接: ② ／ 切点理由: 场景 A→B。",
+    "秒数由程序按镜头表累加。稿子里出现秒数算格式错（EXT-PACK-05），整份划分退回重写。",
+    "下面「可下刀位置」给了每一刀允许的接续手段：① 末帧定格承接只留给"
+    "连贯动作被拆开／一镜到底／单场超过本路线单段上限被拆开那三种位置，"
+    "其余切点用 ②③④ 靠参考素材锁一致性（首帧那一发不带参考图）。",
+    "程序按窗给的候选分法只是参照，可以推翻；要推翻就按上面的格式交你的切点：",
 )
 
 
@@ -196,6 +254,54 @@ def _packing_numbers(state):
     return numbers
 
 
+def plan_groups(state, text=""):
+    """本次要落章的分组：**模型被四道门采纳的切点**优先，没采纳才沿用 DP 分组（现行为）。
+
+    ``text`` 是这一轮的回稿；同一 ``state`` 上后面几次调用（骨架、资产、台词归位）读
+    ``adopted_packing`` 落在 state 上的裁决，保证镜号锁不会拿旧划分否决刚采纳的那一刀。
+    """
+    decision = adopted_packing(state, text)
+    if decision.get("outcome") == "model" and decision.get("groups"):
+        return [list(group) for group in decision["groups"]]
+    return packing_groups(state)
+
+
+def _failure_dict(failure):
+    """``Failure`` → 能进 JSON 的交接条目（``owner``/``code`` 是路由键，``fix_hint`` 是返修输入）。"""
+    if not isinstance(failure, Failure):
+        return {"owner": "", "code": "", "line": str(failure or "")}
+    return {
+        "owner": failure.owner,
+        "code": failure.code,
+        "message": failure.message,
+        "scope": failure.scope,
+        "fix_hint": failure.fix_hint,
+        "line": failure.line(),
+    }
+
+
+def packing_decision_note(state):
+    """把本轮裁决压成给 debug/worker 的交接结构（见回报：worker 侧要接的键都在这里）。"""
+    decision = adopted_packing(state)
+    record = decision.get("record") or {}
+    return {
+        "outcome": str(decision.get("outcome") or ""),
+        "origin": str(decision.get("origin") or ""),
+        "source": str(record.get("source") or decision.get("source") or ""),
+        "pack_id": str(decision.get("pack_id") or ""),
+        "cuts": [list(pair) for pair in decision.get("cuts") or []],
+        "seams": list(decision.get("seams") or []),
+        "units": len(decision.get("units") or []),
+        "repairs_used": int(decision.get("repairs_used") or 0),
+        "budget": int(decision.get("budget") or 0),
+        "escalate_to": str(decision.get("escalate_to") or ""),
+        "reason": str(decision.get("reason") or ""),
+        "brief": str(decision.get("brief") or ""),
+        "record": dict(record) if isinstance(record, dict) else {},
+        "failures": [_failure_dict(failure) for failure in decision.get("failures") or []],
+    }
+
+
 def packing_plan_note(state):
     """Unit sums, the H3 scaffold, and exact spoken lines, known before the model runs."""
     runner = importlib.import_module("end.stage_runner")
@@ -203,6 +309,7 @@ def packing_plan_note(state):
     spoken = runner.storyboard_spoken_lines(_storyboard_text(state))
     if not groups and not spoken:
         return ""
+    adjudicator = packing_decider(state)
     parts = []
     if groups:
         total = sum(sum(group) for group in groups)
@@ -226,7 +333,13 @@ def packing_plan_note(state):
         if numbers["min_units"] and numbers["min_units"] > 1 and film:
             rule.append("本片 %ss 至少要 %s 段（单段上限 %s 秒装不下整片），别交一份一段稿。"
                         % (runner.format_seconds(float(film)), numbers["min_units"], unit_max))
-        rule.append("这些单元的 duration 已经算好，按这个写，不要自己另分组，也不要把时长写短：")
+        if adjudicator == "model":
+            # P2 · A2：不再对模型说「已经算好，不要自己另分组」——切点是模型的裁决，
+            # 程序只在四道门上判它合不合法，秒数自己累加。
+            rule.extend(_CUT_CONTRACT)
+        else:
+            # ``packing.decider = "dp"`` 的路线（即将下线那条）原样不动：老措辞、老行为。
+            rule.append("这些单元的 duration 已经算好，按这个写，不要自己另分组，也不要把时长写短：")
         lines = rule
         cursor = 1
         count = len(groups)
@@ -245,6 +358,10 @@ def packing_plan_note(state):
                 rendered = " / ".join(item["heading"] for item in unit)
                 lines.append("骨架（%s）：%s" % (ident, rendered))
         parts.append("\n".join(lines))
+        if adjudicator == "model":
+            facts = gate_facts_note(state)
+            if facts:
+                parts.append(facts)
         if _h3_locked(state):
             draft = str(state.get("draft") or "").strip()
             if draft:
@@ -738,7 +855,7 @@ def place_owned_spoken_lines(text, state):
     in that unit is left where it is. Lines are not copied into
     overall_soundscape.
     """
-    groups = packing_groups(state)
+    groups = plan_groups(state, text)
     owned = spoken_lines_for_units(state, groups)
     if not groups or not any(owned):
         return text
@@ -818,7 +935,7 @@ def packing_unit_asset_lines(state):
     from end.seam_ledger import unit_storyboard_images
     from end.storyboard_contract import format_asset_line
 
-    groups = packing_groups(state)
+    groups = plan_groups(state)
     if not groups:
         return []
     unions = unit_storyboard_images(
@@ -988,8 +1105,19 @@ def apply_packing_plan(text, state, meta=None):
     incoming = str(text or "")
     if h3:
         incoming, source = _fold_director_text(incoming)
+    # P2 · A2：先按模型交的切点裁一次（四道门全过才采纳），裁决记录随本稿带到 meta。
+    decision = adopted_packing(state, incoming)
+    if isinstance(meta, dict):
+        meta["packing"] = packing_decision_note(state)
+    incoming = strip_cut_plan_lines(incoming)
+    if decision.get("outcome") == "repair" and decision.get("origin") == "cut_plan":
+        # 切点行在稿里但结构不合法：交回返修（meta["packing"]["failures"] 就是输入）。
+        # 这里**不用 DP 分组覆盖模型**——那是把裁决权又收回去，也正是本轮要消灭的动作。
+        if isinstance(meta, dict):
+            meta["fold_source"] = source
+        return incoming
     prepared = restore_h3_scaffold(incoming, state) if h3 else incoming
-    groups = packing_groups(state)
+    groups = plan_groups(state)
     heads_before = len(list(UNIT_HEAD_LINE.finditer(str(prepared or ""))))
     corrected = correct_unit_durations(prepared, groups, h3=h3)
     if groups and heads_before != len(groups):

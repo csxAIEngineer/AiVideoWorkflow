@@ -269,6 +269,16 @@ _CUT_LINE = re.compile(
     r"^[ \t]*(?:单元|封装单元|投喂单元)[ \t]*(\d+)[ \t]*[:：][ \t]*镜头[ \t]*"
     r"(\d+)(?:[ \t]*[-–—~][ \t]*(\d+))?[ \t]*$"
 )
+# 同一行写完全项的紧凑形：「单元1: 镜头 1-7 ／ 承接: ② ／ 切点理由: 场景 A→B」。
+_CUT_HEAD = re.compile(
+    r"^(?:单元|封装单元|投喂单元)[ \t]*(\d+)[ \t]*[:：][ \t]*镜头[ \t]*"
+    r"(\d+)(?:[ \t]*[-–—~][ \t]*(\d+))?[ \t]*$"
+)
+_CUT_HEAD_TAIL = re.compile(
+    r"^[ \t]*(?:单元|封装单元|投喂单元)[ \t]*(\d+)[ \t]*[:：][ \t]*镜头"
+)
+_SEAM_HEAD = re.compile(r"^(?:承接|接续手段|段缝)[ \t]*[:：][ \t]*([①②③④])[ \t]*[（(]?[^）)]*[）)]?\s*$")
+_SEGMENT_SPLIT = re.compile(r"\s*[／|｜/]\s*")
 _SEAM_LINE = re.compile(r"^[ \t]*(?:承接|接续手段|段缝)[ \t]*[:：][ \t]*([①②③④])[ \t]*$")
 _TIME_NOTE = re.compile(r"\d+(?:\.\d+)?[ \t]*(?:s|秒)\b|\d+(?:\.\d+)?[ \t]*(?:s|秒)$")
 
@@ -276,13 +286,18 @@ _TIME_NOTE = re.compile(r"\d+(?:\.\d+)?[ \t]*(?:s|秒)\b|\d+(?:\.\d+)?[ \t]*(?:s
 def parse_cut_plan(text, shot_count):
     """模型稿 → ``(cuts, seams)``。``cuts`` 是 1 起闭区间 ``[[1, 7], [8, 12]]``。
 
-    允许的唯一形态（§5.2）::
+    两种形态都收（同一份契约，只是换行与否）::
+
+        单元1: 镜头 1-7 ／ 承接: ② ／ 切点理由: 前七镜是雨巷相遇的完整节拍
+        单元2: 镜头 8-12 ／ 承接: ① ／ 切点理由: 换到山道，情绪转场
+        单元3: 镜头 13-15
 
         单元1: 镜头 1-7
         切点理由: 前七镜是雨巷相遇的完整节拍
         承接: ①
         单元2: 镜头 8-12
 
+    **模型只交区间与承接手段，不交秒数**：时长一律由程序按镜头表 ``sum``。
     解析层直接拒绝（结构错）：切点行里写秒数、单元号不从 1 起或不连续、首段不从镜头 1 开始、
     末段不到 ``shot_count``、区间倒挂、单元号重复、非末单元缺 ``承接``。单镜单元可写「镜头 9」。
     """
@@ -296,13 +311,15 @@ def parse_cut_plan(text, shot_count):
     numbers = []
     pending = None
     for line in str(text or "").splitlines():
-        unit = _CUT_LINE.match(line)
-        if unit:
+        stripped = line.rstrip("\r\n")
+        unit = _CUT_LINE.match(stripped)
+        tail = []
+        if unit is None:
+            unit, tail = _inline_cut(stripped)
+        if unit is not None:
             if pending is not None:
                 cuts.append(pending[1])
                 seams.append(pending[2])
-                if _TIME_NOTE.search(line):
-                    raise CutPlanError(_time_note_failure(pending[0]))
             number = int(unit.group(1))
             if number in numbers:
                 raise CutPlanError(Failure(
@@ -312,22 +329,18 @@ def parse_cut_plan(text, shot_count):
             start = int(unit.group(2))
             end = int(unit.group(3) or unit.group(2))
             pending = (number, (start, end), "")
+            for segment in tail:
+                pending = _apply_segment(pending, segment)
             continue
+        loose = _CUT_HEAD_TAIL.match(stripped)
+        if loose and _TIME_NOTE.search(stripped):
+            # 「单元1: 镜头 1-7（28秒）」——模型伸手写了秒数：判格式错，不猜它想切哪。
+            raise CutPlanError(_time_note_failure(int(loose.group(1))))
         if _TIME_NOTE.search(line) and pending is not None and re.search(r"^(?:duration|时长)", line.strip()):
             raise CutPlanError(_time_note_failure(pending[0]))
         seam = _SEAM_LINE.match(line)
         if seam and pending is not None:
-            code = CODE_BY_GLYPH.get(seam.group(1), "")
-            if not code:
-                raise CutPlanError(Failure(
-                    OWNER_FEED, GATE_CODES["structure"], "承接手段「%s」不在四项里" % seam.group(1),
-                    scope="单元 %d 之后那一刀" % pending[0],
-                    fix_hint="只能写 %s 之一" % "、".join(SEAM_OPTIONS)))
-            if pending[2]:
-                raise CutPlanError(Failure(
-                    OWNER_FEED, GATE_CODES["structure"], "单元 %d 之后写了两条承接" % pending[0],
-                    scope="单元 %d" % pending[0], fix_hint="每一刀只有一种接续手段"))
-            pending = (pending[0], pending[1], code)
+            pending = _set_seam(pending, seam.group(1))
     if pending is not None:
         cuts.append(pending[1])
         seams.append(pending[2])
@@ -347,10 +360,79 @@ def parse_cut_plan(text, shot_count):
     return _checked_shapes(cuts, seams, count)
 
 
+def _inline_cut(stripped):
+    """紧凑形一行 → ``(单元号匹配, 尾随段清单)``；不是切点行就返回 ``(None, [])``。"""
+    if not stripped.strip():
+        return None, []
+    parts = [part.strip() for part in _SEGMENT_SPLIT.split(stripped.strip())]
+    head = _CUT_HEAD.match(parts[0]) if parts else None
+    if head is None:
+        return None, []
+    return head, [part for part in parts[1:] if part]
+
+
+def _set_seam(pending, glyph):
+    """给「这一刀」记承接手段；写重了、写了不在四项里的，都是结构错。"""
+    code = CODE_BY_GLYPH.get(glyph, "")
+    if not code:
+        raise CutPlanError(Failure(
+            OWNER_FEED, GATE_CODES["structure"], "承接手段「%s」不在四项里" % glyph,
+            scope="单元 %d 之后那一刀" % pending[0],
+            fix_hint="只能写 %s 之一" % "、".join(SEAM_OPTIONS)))
+    if pending[2]:
+        raise CutPlanError(Failure(
+            OWNER_FEED, GATE_CODES["structure"], "单元 %d 之后写了两条承接" % pending[0],
+            scope="单元 %d" % pending[0], fix_hint="每一刀只有一种接续手段"))
+    return (pending[0], pending[1], code)
+
+
+def _apply_segment(pending, segment):
+    """切点行 ／ 后面的那一段：只认承接与理由，出现秒数就是伸手改了程序该算的账。"""
+    seam = _SEAM_HEAD.match(segment)
+    if seam:
+        return _set_seam(pending, seam.group(1))
+    if _REASON_LINE.match(segment):
+        return pending                                    # 理由随它写，程序不进裁决
+    if _TIME_NOTE.search(segment):
+        raise CutPlanError(_time_note_failure(pending[0]))
+    return pending
+
+
 def _time_note_failure(number):
     return Failure(
         OWNER_FEED, GATE_CODES["structure"], "单元 %d 的切点里写了秒数" % number,
         scope="单元 %d" % number, fix_hint="只写镜头号区间；时长由程序按镜头表累加，模型不写秒数")
+
+
+_REASON_LINE = re.compile(r"^[ \t]*(?:切点理由|切点说明|理由)[ \t]*[:：][ \t]*")
+
+
+def cut_line_head(line):
+    """这一行是不是「单元N: 镜头 …」开头（含写歪了的那类：带秒数、带多余尾巴）。"""
+    return bool(_CUT_HEAD_TAIL.match(str(line or "").rstrip("\r\n")))
+
+
+def has_cut_plan_lines(text):
+    """稿子里有没有切点行（简报与解析共用这一个判据）。"""
+    for line in str(text or "").splitlines():
+        stripped = line.rstrip("\r\n")
+        if _CUT_LINE.match(stripped) or cut_line_head(stripped):
+            return True
+    return False
+
+
+def strip_cut_plan(text):
+    """把切点契约那几行从正文里剥掉：它们是给程序读的裁决，不是发给厂商的提示词。"""
+    kept = []
+    for raw in str(text or "").splitlines(True):
+        line = raw.rstrip("\r\n")
+        if _SEAM_LINE.match(line) or _REASON_LINE.match(line) or cut_line_head(line):
+            continue
+        kept.append(raw)
+    body = "".join(kept)
+    while "\n\n\n" in body:
+        body = body.replace("\n\n\n", "\n\n")
+    return body
 
 
 def _checked_shapes(cuts, seams, count):
@@ -863,7 +945,8 @@ def dp_fallback_groups(rows, facts=None, model=None, locks=None, total_seconds=N
 
 # ---------------------------------------------------------------- L1–L4 总裁定
 def decide_packing(shots, cuts=None, seams=None, text=None, model=None, locks=None,
-                   facts=None, caps=None, mode="refine", repairs_used=0, total_seconds=None):
+                   facts=None, caps=None, mode="refine", repairs_used=0, total_seconds=None,
+                   gates=None):
     """四级出口的纯裁定（不读写盘、不调模型）。
 
     返回 ``dict``：``outcome`` ∈ ``model``（L1 采纳）/ ``repair``（L2 返修）/
@@ -872,6 +955,8 @@ def decide_packing(shots, cuts=None, seams=None, text=None, model=None, locks=No
     其余键：``cuts`` ``seams`` ``groups`` ``units`` ``failures`` ``brief`` ``record``
     ``repairs_used`` ``budget`` ``reason`` ``pack_id`` ``facts`` ``escalate_to``。
     ``record`` 只在真拿到划分时有值，且 ``source`` 只有 ``model`` / ``dp_fallback`` 两个取值。
+    ``gates`` 只收窄**采纳**那一步跑哪几道门：还原出来的划分（调用方从已落章的单元秒数反推）
+    没有新的承接声明可比，口径同 L3 兜底；返修与兜底分支照旧全跑四道门。
     """
     rows = normalize_rows(shots or [])
     context = route_context(model=model, locks=locks, total_seconds=total_seconds)
@@ -923,7 +1008,7 @@ def decide_packing(shots, cuts=None, seams=None, text=None, model=None, locks=No
             window, caps, model, locks, total_seconds)
 
     seams = normalize_seams(seams, len(cuts))
-    failures = evaluate_packing(cuts, seams, rows, facts=window, caps=caps)
+    failures = evaluate_packing(cuts, seams, rows, facts=window, caps=caps, gates=gates)
     if not failures:
         units = unit_windows(rows, cuts, seams, caps)
         result["outcome"] = SOURCE_MODEL

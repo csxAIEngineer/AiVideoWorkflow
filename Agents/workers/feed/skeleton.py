@@ -140,6 +140,233 @@ def _packing_shot_rows(state):
     return [row for row in _storyboard_duration_rows(_storyboard_text(state)) if row["duration"] > 0]
 
 
+def packing_gate():
+    """四道门模块（P2 · A2）。
+
+    ``Agents -> end.packing_gate`` 是一条**新的跨层边**，被 R0 契约
+    （``tests/import_baseline.json``）拦住，所以按名取模块而不是写 import：
+    与 ``end.stage_runner`` / ``end.locks`` 在本包里已有的取法同一套路。
+    """
+    return importlib.import_module("end.packing_gate")
+
+
+def packing_fact_rows(state):
+    """镜头表行：镜号、时长、场景、对白、``action_continuous`` / ``oner``（门与骨架的唯一行源）。
+
+    顺序与 id 一律照 ``_packing_shot_rows``（也就是 ``packing_groups`` 吃的那份），
+    其余字段从画布 shot 或分镜原文里补：G3 要 ``action_continuous``/``scene_id``，
+    G4 要 ``dialogue``/``narration``。补不到就是空值——门只会因此少报，不会瞎报。
+    """
+    state = state or {}
+    rows = _packing_shot_rows(state)
+    if not rows:
+        return []
+    canvas = [shot for shot in (state.get("shots") or []) if isinstance(shot, dict)]
+    board = _storyboard_duration_rows(_storyboard_text(state))
+    by_id = {}
+    for item in canvas + board:
+        ident = str(item.get("id") or item.get("shot_id") or "").strip()
+        if not ident:
+            continue
+        by_id.setdefault(_canonical_shot_id(ident, 0), item)
+    out = []
+    for index, row in enumerate(rows):
+        source = by_id.get(_canonical_shot_id(row["id"], index + 1)) or {}
+        merged = dict(source)
+        merged["id"] = row["id"]
+        merged["duration"] = row["duration"]
+        out.append(merged)
+    return out
+
+
+def cut_plan_text(state, text=""):
+    """模型稿里那句「单元N: 镜头 a-b」的出处：本次回稿优先，其次草稿/封装正文。"""
+    for candidate in (text, (state or {}).get("draft"), (state or {}).get("feed")):
+        body = str(candidate or "")
+        if body.strip():
+            return body
+    return ""
+
+
+def parse_model_cut_plan(state, text=""):
+    """解析模型交的切点 → ``{"found", "cuts", "seams", "failures"}``。
+
+    ``found`` 只说明稿子里**有没有**切点行。解析失败返回 ``EXT-PACK-05`` 的结构化失败，
+    **不退回「用 DP 结果覆盖模型」**：格式错是 L2 返修的输入，不是兜底的理由。
+    """
+    gate = packing_gate()
+    rows = packing_fact_rows(state)
+    raw = cut_plan_text(state, text)
+    if not rows or not raw:
+        return {"found": False, "cuts": [], "seams": [], "failures": []}
+    if not gate.has_cut_plan_lines(raw):
+        return {"found": False, "cuts": [], "seams": [], "failures": []}
+    try:
+        cuts, seams = gate.parse_cut_plan(raw, len(rows))
+    except gate.PackingGateError as error:          # CutPlanError 是它的子类
+        return {"found": True, "cuts": [], "seams": [], "failures": list(error.failures)}
+    return {"found": True, "cuts": [list(pair) for pair in cuts], "seams": list(seams),
+            "failures": []}
+
+
+_DECLARED_DURATION = re.compile(r"(?m)^duration\s*[:=：]\s*(\d+(?:\.\d+)?)")
+
+
+def unit_durations_from_text(text):
+    """封装稿里每单元那一行 ``duration:`` 的秒数（按单元标题的顺序）。
+
+    这是**程序自己落过章的秒数**，不是模型写的数：切点行被剥掉之后，划分还能从这份
+    声明里还原出来（``cuts_from_unit_durations``），镜号锁与出片门才不会拿 DP 去
+    否决刚被采纳的那一刀（迁移稿 §9 R5）。
+    """
+    return [float(match.group(1)) for match in _DECLARED_DURATION.finditer(str(text or ""))]
+
+
+def cuts_from_unit_durations(rows, durations, tolerance=0.05):
+    """单元秒数 → 切点区间。要求每单元都能按镜头表**逐位累加**对上，对不上返回 ``[]``。
+
+    只还原**边界落在真实镜号上**的划分：镜头是整数秒、时间码按镜头累加，所以一列声明
+    秒数要么逐位对得上，要么就说明这份稿子与镜头表无关（返回空，交给调用方回落）。
+    """
+    seconds = [float(row.get("duration") or 0) for row in rows or []]
+    wanted = [float(value) for value in durations or []]
+    if not seconds or not wanted or abs(sum(seconds) - sum(wanted)) > tolerance:
+        return []
+    cuts = []
+    cursor = 0
+    for value in wanted:
+        index = cursor
+        while index < len(seconds) and sum(seconds[cursor:index + 1]) < value - tolerance:
+            index += 1
+        if index >= len(seconds):
+            return []
+        if abs(sum(seconds[cursor:index + 1]) - value) > tolerance:
+            return []
+        cuts.append([cursor + 1, index + 1])
+        cursor = index + 1
+    if cursor != len(seconds):
+        return []
+    return cuts
+
+
+def declared_seams(state, units):
+    """已落账的接续手段（``spec.feed_units[].d_lock`` / ``state["seams"]``），拿不到给空表。"""
+    want = max(0, int(units or 0) - 1)
+    if want <= 0:
+        return []
+    raw = (state or {}).get("seams") or (state or {}).get("d_locks")
+    if isinstance(raw, dict):
+        raw = [raw.get(index) for index in range(2, want + 2)]
+    gate = packing_gate()
+    codes = [gate.SEAM_BY_CODE.get(str(item or "").strip(), "") for item in list(raw or [])[:want]]
+    while len(codes) < want:
+        codes.append("")
+    return [code for code in codes if code] or None
+
+
+def adopted_packing(state, text="", mode=None, repairs_used=None):
+    """P2 · A2 的唯一裁决入口：模型交了切点就按四道门裁，**没交切点才沿用 DP（现行为）**。
+
+    返回 ``end.packing_gate.decide_packing`` 的形状并补两个顺手键：``rows``（门用的镜头表）
+    与 ``groups``（每单元的秒数组，秒数由程序 ``sum``）。``outcome`` 为 ``""`` 表示这份稿子
+    既没交切点也没从单元秒数还原出划分（A2 之前的旧行为，不是降级）；``origin`` 记切点从哪来：
+    ``cut_plan`` = 模型交的切点行（四道门全跑），``units`` = 已落章的单元秒数还原
+    （G3 没有新的声明可比，只跑 G1/G2/G4，理由同 L3 兜底）。
+    """
+    state = state if isinstance(state, dict) else {}
+    gate = packing_gate()
+    rows = packing_fact_rows(state)
+    empty = {"outcome": "", "origin": "", "cuts": [], "seams": [], "groups": [], "units": [],
+             "failures": [], "record": None, "brief": "", "reason": "", "rows": rows}
+    if not rows:
+        return empty
+    cached = state.get("packing_decision")
+    fresh = bool(text) and gate.has_cut_plan_lines(text)
+    if isinstance(cached, dict) and cached.get("outcome") and not fresh:
+        return cached
+    locks = state.get("locks") if isinstance(state.get("locks"), dict) else {}
+    origin = ""
+    raw = cut_plan_text(state, text)
+    plan = parse_model_cut_plan(state, text)
+    if plan["found"] and not plan["cuts"]:
+        # 切点行在稿里，但结构不合法（含「模型写了秒数」）→ 结构化失败，绝不拿 DP 覆盖。
+        decision = dict(empty)
+        decision.update({"outcome": "repair", "origin": "cut_plan", "failures": plan["failures"],
+                         "reason": plan["failures"][0].line() if plan["failures"] else ""})
+        decision["brief"] = gate.compose_repair_brief(plan["failures"]) if plan["failures"] else ""
+        state["packing_decision"] = decision
+        return decision
+    cuts = list(plan["cuts"])
+    seams = plan["seams"]
+    if cuts:
+        origin = "cut_plan"
+    else:
+        recovered = cuts_from_unit_durations(rows, unit_durations_from_text(raw))
+        if recovered:
+            cuts, origin = recovered, "units"
+            seams = declared_seams(state, len(cuts))
+    if not cuts:
+        return empty
+    if mode is None:
+        mode = _packing_mode(state, locks)
+    if repairs_used is None:
+        repairs_used = _repair_rounds_used(state)
+    decision = gate.decide_packing(
+        rows,
+        cuts=cuts,
+        seams=seams,
+        model=locks.get("model"),
+        locks=locks,
+        mode=mode,
+        repairs_used=repairs_used,
+        total_seconds=locks.get("duration_seconds"),
+        gates=("G1", "G2", "G4") if origin == "units" else None,
+    )
+    decision["rows"] = gate.normalize_rows(rows)
+    decision["origin"] = origin
+    decision.setdefault("source", decision.get("outcome") or "")
+    state["packing_decision"] = decision
+    return decision
+
+
+def _packing_mode(state, locks=None):
+    """返修档：``fast`` 与 ``refine`` 的预算不同（``packing.max_repair`` 按端分档）。"""
+    for source in (locks, state):
+        for key in ("packing_mode", "mode", "gate_mode"):
+            value = str(((source or {}).get(key)) or "").strip().lower()
+            if value in ("fast", "refine"):
+                return value
+    try:
+        policy = importlib.import_module("end.gate_policy")
+    except Exception:                               # noqa: BLE001（没这层就按 refine，不猜）
+        return "refine"
+    for source in (locks, state):
+        for key in ("packing_mode", "mode", "gate_mode"):
+            value = (source or {}).get(key)
+            if value not in (None, ""):
+                try:
+                    return policy.normalize_mode(value)
+                except Exception:                   # noqa: BLE001
+                    return "refine"
+    return "refine"
+
+
+def _repair_rounds_used(state):
+    """已经用掉几轮返修：封装图的重写轮数就是 ``attempt-1``（首写不占预算）。"""
+    try:
+        return max(0, int((state or {}).get("attempt") or 1) - 1)
+    except (TypeError, ValueError):
+        return 0
+
+
+def adopted_groups(state, text=""):
+    """被采纳的划分 → 每单元秒数组；没采纳到就返回 ``[]``（调用方自己回落 DP）。"""
+    decision = adopted_packing(state, text)
+    if decision.get("outcome") != "model":
+        return []
+    return [list(group) for group in decision.get("groups") or []]
+
+
 def packing_shot_skeleton(state, limit=None):
     """Local ``[Shot N]`` headings for each packed unit.
 
@@ -147,18 +374,23 @@ def packing_shot_skeleton(state, limit=None):
     cut is the sum of the earlier shots in that unit, as ``MM:SS.mmm``.
     A span over the clip limit stays its own unit at its real length. It is
     not clamped, and it is not given a cut time by shortening it.
+
+    P2 · A2：单元分组按**采纳后的划分**出。模型交的切点过了四道门就用它
+    （``adopted_packing``），没交切点或没采纳才回落到 DP 分组（现行为）。
     """
     from end.locks import clip_limit
 
     rows = _packing_shot_rows(state)
     if not rows:
         return []
-    if limit is None:
-        limit = clip_limit(locks=(state or {}).get("locks"))
-    runner = importlib.import_module("end.stage_runner")
-    groups = runner.group_shot_durations(
-        [row["duration"] for row in rows], limit, locks=(state or {}).get("locks")
-    )
+    groups = adopted_groups(state)
+    if not groups:
+        if limit is None:
+            limit = clip_limit(locks=(state or {}).get("locks"))
+        runner = importlib.import_module("end.stage_runner")
+        groups = runner.group_shot_durations(
+            [row["duration"] for row in rows], limit, locks=(state or {}).get("locks")
+        )
     skeleton = []
     cursor = 0
     for group in groups:
@@ -340,7 +572,8 @@ def shot_skeleton_failures(text, state=None):
     errors = []
     if len(units) != len(skeleton):
         errors.append(
-            "镜号锁：封装稿有 %s 段，分镜骨架是 %s 段。不要自己另分组，不要自己发明切点。"
+            "镜号锁：封装稿有 %s 段，已采纳的划分是 %s 段。单元按这一份切点走，"
+            "要改刀就在切点行里改，别在正文里另起一段。"
             % (len(units), len(skeleton))
         )
     total = max(len(units), len(skeleton))

@@ -437,6 +437,248 @@ def record_packing(work_dir, record=None, *, merge=True):
     return state["packing"]
 
 
+# ---------------------------------------------------------------- P2 · A2：出片前的单元裁决
+def packing_shot_rows(spec, locks=None):
+    """出片侧的镜头表行（镜号 / 秒数 / 场景 / 对白 / ``action_continuous``）。
+
+    行源与提交侧同源：``end.seam_ledger._board_rows``（画布 shot 优先，缺时长才回稿纸）。
+    ``action_continuous`` / ``oner`` / ``scene_relation`` 从段缝台账条目按镜号补回来——
+    那是拆镜时程序打的标（``Agents/workers/storyboard_skeleton.py``），G3 靠它判首帧接续。
+    """
+    from end import packing_gate as gate
+
+    spec = spec if isinstance(spec, dict) else {}
+    try:
+        from end.seam_ledger import _board_rows
+
+        raw = [row for row in (_board_rows(spec) or []) if isinstance(row, dict)]
+    except Exception:                                   # noqa: BLE001（读不到稿纸就用画布）
+        raw = [row for row in (spec.get("shots") or []) if isinstance(row, dict)]
+    ledger = spec.get("seam_ledger") if isinstance(spec.get("seam_ledger"), dict) else {}
+    entries = ledger.get("entries") if isinstance(ledger.get("entries"), list) else []
+    by_id = {}
+    for entry in entries:
+        if isinstance(entry, dict) and entry.get("shot_id"):
+            by_id.setdefault(str(entry["shot_id"]).strip(), entry)
+    rows = []
+    for shot in raw:
+        ident = str(shot.get("id") or "").strip()
+        if not ident or "单元" in ident:                # 封装单元不是镜头
+            continue
+        item = dict(shot)
+        entry = by_id.get(ident) or {}
+        for key in ("action_continuous", "plot_continuous", "oner",
+                    "scene_relation", "scene_id", "scene_heading"):
+            if item.get(key) in (None, "") and entry.get(key) not in (None, ""):
+                item[key] = entry.get(key)
+        rows.append(item)
+    return gate.normalize_rows(rows)
+
+
+def packing_cut_plan_from_spec(spec, rows):
+    """模型裁决在盘上的三个出处 → ``(cuts, seams, origin, failures)``。
+
+    ``spec.cut_plan``（worker 侧落账的裁定，首选）→ 封装正文里还留着的切点行 → 都不就没有：
+    本函数**不拿 DP 结果冒充模型交的东西**，交不出切点就是没裁决（``origin`` 空，现行为）。
+    """
+    from end import packing_gate as gate
+
+    count = len(rows or [])
+    if count <= 0:
+        return [], [], "", []
+    spec = spec if isinstance(spec, dict) else {}
+    carried = spec.get("cut_plan")
+    if isinstance(carried, dict):
+        cuts = []
+        for pair in carried.get("cuts") or []:
+            if isinstance(pair, (list, tuple)) and len(pair) in (1, 2):
+                try:
+                    start = int(pair[0])
+                    end = int(pair[1]) if len(pair) == 2 else start
+                except (TypeError, ValueError):
+                    continue
+                cuts.append([start, end])
+        if cuts:
+            seams = gate.normalize_seams(carried.get("seams") or [], len(cuts))
+            return cuts, seams, "spec", []
+        carried = str(carried.get("text") or "")
+    elif isinstance(carried, str):
+        pass
+    else:
+        carried = ""
+    for text in (carried, str(spec.get("feed") or "")):
+        if not text or not gate.has_cut_plan_lines(text):
+            continue
+        try:
+            cuts, seams = gate.parse_cut_plan(text, count)
+        except gate.PackingGateError as error:          # 结构错 = EXT-PACK-05，进 L2 返修
+            return [], [], "feed", list(error.failures)
+        return [list(pair) for pair in cuts], list(seams), "feed", []
+    return [], [], "", []
+
+
+def packing_handoff(decision, origin=""):
+    """返修/升级的交接结构（``Agents/worker.py`` 侧要接的就是这一份，见回报）。"""
+    failures = [item for item in (decision or {}).get("failures") or []]
+    owners = []
+    for failure in failures:
+        owner = getattr(failure, "owner", "") or ""
+        if owner and owner not in owners:
+            owners.append(owner)
+    outcome = str((decision or {}).get("outcome") or "")
+    return {
+        "kind": "packing_escalate" if outcome == "escalate" else "packing_repair",
+        "outcome": outcome,
+        "origin": str(origin or (decision or {}).get("origin") or ""),
+        "stage": "feed",
+        "owner": owners[0] if owners else "feed",
+        "escalate_to": str((decision or {}).get("escalate_to") or ""),
+        "codes": sorted({getattr(f, "code", "") for f in failures if getattr(f, "code", "")}),
+        "failures": [_failure_entry(f) for f in failures],
+        "brief": str((decision or {}).get("brief") or ""),
+        "reason": str((decision or {}).get("reason") or ""),
+        "repairs_used": int((decision or {}).get("repairs_used") or 0),
+        "budget": int((decision or {}).get("budget") or 0),
+        "pack_id": str((decision or {}).get("pack_id") or ""),
+        "cuts": [list(pair) for pair in (decision or {}).get("cuts") or []],
+        "seams": list((decision or {}).get("seams") or []),
+        "groups": [list(group) for group in (decision or {}).get("groups") or []],
+        "packing": dict((decision or {}).get("record") or {}),
+    }
+
+
+def _failure_entry(failure):
+    """``Failure`` → 能进 ``run_state.json`` 的条目（owner/code 路由，fix_hint 返修输入）。"""
+    if not isinstance(failure, dict) and hasattr(failure, "line"):
+        return {
+            "owner": failure.owner,
+            "code": failure.code,
+            "message": failure.message,
+            "scope": failure.scope,
+            "fix_hint": failure.fix_hint,
+            "line": failure.line(),
+        }
+    return {"line": str(failure or "")}
+
+
+def record_packing_repair(work_dir, handoff=None):
+    """留痕第②处：``run_state.packing_repair`` —— 返修/升级的输入原文都在里面。
+
+    本模块**只上报、不路由**：把交接结构写稳，真路由（退回 P3 分镜 / 再喂一轮 L2）
+    在 ``Agents/worker.py`` 侧接（本文件不改）。
+    """
+    data = handoff if isinstance(handoff, dict) else {}
+    if not data.get("outcome"):
+        return None
+    folder = Path(work_dir)
+    with project_lock(_project_id_of_path(folder) or ""):
+        state = load_run_state(folder)
+        state["packing_repair"] = data
+        save_run_state(folder, state)
+    return state.get("packing_repair")
+
+
+def pending_packing_repair(work_dir):
+    """读出待返修/待升级的交接结构（没有就返回 ``{}``）。"""
+    state = load_run_state(Path(work_dir))
+    data = state.get("packing_repair")
+    return dict(data) if isinstance(data, dict) else {}
+
+
+def adjudicate_packing(spec, work_dir=None, locks=None, mode=None, repairs_used=0,
+                       rows=None, persist=True, strict=False):
+    """出片前的四道门裁决 + 四级出口分流（P2 · A2）。
+
+    返回 ``decide_packing`` 的结果并补 ``handoff`` / ``origin`` / ``rows`` 三键：
+
+    * ``model`` → 采纳：落 ``run_state.packing``（``source="model"``），继续出片；
+    * ``repair`` → 交回返修：只落 ``run_state.packing_repair``（``failures`` 带 owner/fix_hint），
+      本模块**不静默改稿、也不路由**（路由在 ``Agents/worker.py``，见回报的交接结构）；
+    * ``dp_fallback`` → 用 ``dp_fallback_groups`` 的结果留痕出片 + WARNING（三处留痕之一）；
+    * ``escalate`` → 不静默拆镜：落 ``packing_repair``（``owner=storyboard``）+ WARNING；
+      ``strict=True`` 才抛 ``PackingBlocked``（默认不抛，避免在没有路由时打断出片）；
+    * ``route_dp``（该路线 ``packing.decider="dp"``，即即将下线的 minih3-15）→ 现行为不变；
+    * ``""``（这份稿子没交切点，也没从单元秒数还原出划分）→ 不裁决、不留痕，现行为不变。
+    """
+    from end import packing_gate as gate
+
+    spec = spec if isinstance(spec, dict) else {}
+    route_locks = locks if isinstance(locks, dict) else {}
+    if not route_locks and isinstance(spec.get("locks"), dict):
+        route_locks = spec["locks"]
+    model = route_locks.get("model")
+    total_seconds = route_locks.get("duration_seconds")
+    rows = list(rows) if rows is not None else packing_shot_rows(spec, route_locks)
+    result = {"outcome": "", "origin": "", "cuts": [], "seams": [], "groups": [], "units": [],
+              "failures": [], "record": None, "handoff": None, "rows": rows, "brief": "",
+              "reason": "", "pack_id": "", "budget": 0, "repairs_used": int(repairs_used or 0)}
+    if not rows:
+        return result
+    if gate.decider(model=model, locks=route_locks) != "model":
+        result["outcome"] = "route_dp"
+        result["reason"] = "本路线 packing.decider 不是 model：老算法原样跑"
+        return result
+    cuts, seams, origin, parse_failures = packing_cut_plan_from_spec(spec, rows)
+    result["origin"] = origin
+    if parse_failures:
+        result.update({"outcome": "repair", "failures": parse_failures,
+                       "brief": gate.compose_repair_brief(parse_failures),
+                       "reason": parse_failures[0].line()})
+    elif not cuts:
+        return result
+    else:
+        decided = gate.decide_packing(
+            rows,
+            cuts=cuts,
+            seams=seams,
+            model=model,
+            locks=route_locks,
+            mode=mode or _packing_mode_for(route_locks, spec),
+            repairs_used=repairs_used,
+            total_seconds=total_seconds,
+            gates=("G1", "G2", "G4") if origin == "units" else None,
+        )
+        result.update({key: value for key, value in decided.items() if key != "rows"})
+        result["rows"] = rows
+    outcome = str(result.get("outcome") or "")
+    if outcome in ("model", "dp_fallback") and result.get("record"):
+        if persist and work_dir:
+            record_packing(work_dir, result["record"])
+    if outcome in ("repair", "escalate"):
+        handoff = packing_handoff(result, origin)
+        result["handoff"] = handoff
+        log.warning(
+            "单元划分没过四道门（outcome=%s，owner=%s，返修已用 %s/%s 轮）：%s",
+            outcome, handoff["owner"], handoff["repairs_used"], handoff["budget"],
+            handoff["reason"] or "（无失败条目）",
+        )
+        if persist and work_dir:
+            record_packing_repair(work_dir, handoff)
+        if strict and outcome == "escalate":
+            raise PackingBlocked(handoff)
+    return result
+
+
+class PackingBlocked(RuntimeError):
+    """``strict=True`` 且裁决要求退回 P3 分镜时抛出（默认不抛：路由在 worker 侧接）。"""
+
+    def __init__(self, handoff):
+        RuntimeError.__init__(self, "%s：%s" % (
+            (handoff or {}).get("kind", "packing"), (handoff or {}).get("reason") or "单元划分不合法"))
+        self.handoff = handoff if isinstance(handoff, dict) else {}
+        self.failures = self.handoff.get("failures") or []
+        self.escalate_to = self.handoff.get("escalate_to") or "storyboard"
+
+
+def _packing_mode_for(locks, spec=None):
+    for source in (locks, spec):
+        for key in ("packing_mode", "mode", "gate_mode"):
+            value = str(((source or {}).get(key)) or "").strip().lower()
+            if value in ("fast", "refine"):
+                return value
+    return "refine"
+
+
 def blank_step(kind):
     return {
         "kind": kind,
@@ -2681,6 +2923,12 @@ def run_local_pipeline(
     blocked = seam_blocks_render(spec, shots)
     if blocked:
         raise RuntimeError(blocked)
+    # P2 · A2：出片前把**模型交上来的划分**再过一遍四道门。没交切点、或本路线 decider=dp
+    # 的老算法，都在这里原样放行（现行为不变）；采纳/兜底/返修/升级各按 outcome 分流。
+    packing = adjudicate_packing(spec, work_dir or None, locks=project_locks)
+    if packing.get("outcome") == "dp_fallback":
+        log.warning("本次出片按 DP 兜底划分继续（留痕见 run_state.packing）：%s",
+                    (packing.get("record") or {}).get("reason") or "")
     aspect = aspect or resolve_aspect(spec, brief)
     if not images_only and not aspect:
         raise RuntimeError("没有锁定画幅，不能默认竖屏")
@@ -2722,6 +2970,10 @@ def run_local_pipeline(
         video_submit_mode=video_submit_mode,
         locks=project_locks,
     )
+    # 裁决随上下文带走：出片侧任何一处要复用「采纳后的划分」（含 DP 兜底那一份）都不必重算。
+    ctx.packing_decision = {key: packing.get(key) for key in
+                            ("outcome", "origin", "cuts", "seams", "groups", "units",
+                             "record", "handoff", "pack_id")}
     if project_id:
         register_thread(project_id)
     if render_stopped(project_id):

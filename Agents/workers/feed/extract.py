@@ -30,6 +30,41 @@ from Agents.workers.feed.common import (
     packing_groups,
 )
 from Agents.workers.feed.style import _STYLE_SLOT
+from Agents.workers.feed.skeleton import (
+    adopted_groups,
+    adopted_packing,
+    parse_model_cut_plan,
+    packing_gate,
+)
+
+
+def cut_plan_from_draft(text, state=None):
+    """模型稿里的切点 → ``(cuts, seams, failures)``（P2 · A2）。
+
+    解析失败只交回结构化失败（``EXT-PACK-05``）：**不退回「用 DP 结果覆盖模型」**。
+    格式错是 L2 返修的输入，兜底只兜「划分无解」。
+    """
+    plan = parse_model_cut_plan(state or {}, text)
+    return list(plan["cuts"]), list(plan["seams"]), list(plan["failures"])
+
+
+def strip_cut_plan_lines(text):
+    """把切点契约那几行从封装稿里剥掉：裁决是给程序读的，不进厂商提示词。"""
+    raw = str(text or "")
+    if not raw.strip() or not packing_gate().has_cut_plan_lines(raw):
+        return raw
+    stripped = packing_gate().strip_cut_plan(raw)
+    return stripped if stripped.strip() else raw
+
+
+def adopted_unit_groups(state=None, text=""):
+    """封装稿每单元的秒数组：模型被采纳的切点优先，没采纳才沿用 DP（现行为）。"""
+    return adopted_groups(state or {}, text) or packing_groups(state or {})
+
+
+def packing_outcome(state=None, text=""):
+    """本轮裁决的出口名（``model``/``repair``/``dp_fallback``/``escalate``/``route_dp``/``""``）。"""
+    return str(adopted_packing(state or {}, text).get("outcome") or "")
 
 
 def _looks_like_feed(text):
@@ -662,7 +697,7 @@ def restore_h3_scaffold(text, state=None):
     runner = importlib.import_module("end.stage_runner")
     if not units:
         return runner.strip_omitted_h3_sections(raw)
-    rendered = _render_h3_units(units, packing_groups(state or {}))
+    rendered = _render_h3_units(units, adopted_unit_groups(state or {}, text))
     if not rendered.strip():
         return runner.strip_omitted_h3_sections(raw)
     return runner.strip_omitted_h3_sections(rendered)

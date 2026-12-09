@@ -377,26 +377,84 @@ def _unit_over_cap(text, limit=None, locks=None):
     return False
 
 
+def _report_declared_over_cap(text, locks=None, report=None):
+    """声明时长越上限 → 结构化失败。**只报，不改一个字的文本**。
+
+    两类根因分开落，封装层才知道该不该重试自己：
+
+    * 单元里只装了一个镜头 → **单镜超上限**，``owner=storyboard``。那一刀在封装层无处可下，
+      返修对象是分镜（L4 escalate 的数据来源），所以这条**不写封装单元号**，别把封装返修循环点起来；
+    * 单元里装了多个镜头 → 划分问题，``owner=feed``，模型把这一刀收早一点就能修。
+
+    只判 ``duration:`` 这一路：切点越过上限（时间码那种）由 ``_expand_overlong_unit`` 负责，
+    同一个单元不重复记两条同 owner 的条目。
+    """
+    if report is None:
+        return
+    cap = float(unit_window_for(locks=locks).get("unit_max") or pack_limit(locks=locks))
+    if cap <= 0:
+        return
+    known = [str(getattr(failure, "scope", "") or "") for failure in report]
+    for block in _feed_units(text):
+        seconds = _unit_declared_seconds(block)
+        if seconds is None or seconds <= cap + 0.001:
+            continue
+        head = _UNIT_HEAD_LINE.search(block)
+        label = head.group(0).lstrip("#").strip() if head else DRAFT_NAME
+        if any(label in item for item in known):
+            continue                                   # 切点那条已经报过这一单元
+        shots = len(_SHOT_HEAD.findall(block))
+        if shots <= 1:
+            mark = _SHOT_HEAD.search(block)
+            digits = re.search(r"\d+", mark.group(0)) if mark else None
+            where = ("镜头 %s" % digits.group(0)) if digits else "本单元唯一镜头"
+            report.append(Failure(
+                "storyboard",
+                "EXT-PACK-01",
+                "%s 只装了 %s 却声明 %ss，超过本路线单段上限 %ss——单镜超上限，封装层这一刀无处可下" % (
+                    label, where, format_seconds(seconds), format_seconds(cap)),
+                scope=where,
+                fix_hint="回分镜把 %s 拆成两段以上（每段 ≤ %ss）并打 action_continuous 让下一段承接；"
+                         "禁止压成 %ss，程序也不替你压" % (where, format_seconds(cap), format_seconds(cap)),
+            ))
+            continue
+        report.append(Failure(
+            "feed",
+            "EXT-PACK-01",
+            "%s 声明 %ss，超过本路线单段上限 %ss（共 %d 镜）——程序不再替你压时长" % (
+                label, format_seconds(seconds), format_seconds(cap), shots),
+            scope=label,
+            fix_hint="把这一单元的最后一刀收早一点（每单元 ≤ %ss），多出的镜头并入下一个封装单元"
+                     % format_seconds(cap),
+        ))
+
+
 def _settle_ready_units(raw, locks=None, report=None):
     """掉 Shot 1 时钟 + 把越界单元记进 ``report``。**不拆单元**（WS-3）。
 
     拆刀曾是本文件最大的静默降级：门内把越界镜头挪进新单元、重写时间码、改标题再落盘
     （``end/gates.py`` 的 ``_prepare_h3_feed`` 走的就是这条路）。现在越界只出结构化失败，
     由返修回路 ``compose_repair_brief`` 接管；单元号自相矛盾仍按标题行数归一（那是格式，不是划分）。
+
+    P2/A1：``report`` 给了就多跑一遍**声明时长**的越界判定（``_report_declared_over_cap``）——
+    单镜超上限那种没有越界切点，只看时间码永远看不见它。
     """
     stripped = _SHOT1_CLOCK.sub(r"\1 ", str(raw or ""))
-    if not _unit_over_cap(stripped, locks=locks):
-        return stripped
-    heads = list(_UNIT_HEAD_LINE.finditer(stripped))
-    if not heads:
-        _expand_overlong_unit(stripped, locks=locks, report=report)
-        return stripped
-    for index, match in enumerate(heads):
-        stop = heads[index + 1].start() if index + 1 < len(heads) else len(stripped)
-        block = stripped[match.start():stop]
-        if _unit_over_cap(block, limit=None, locks=locks):
-            _expand_overlong_unit(block, locks=locks, report=report)
-    return _renumber_feed_heads(stripped)
+    out = stripped
+    if _unit_over_cap(stripped, locks=locks):
+        heads = list(_UNIT_HEAD_LINE.finditer(stripped))
+        if heads:
+            for index, match in enumerate(heads):
+                stop = heads[index + 1].start() if index + 1 < len(heads) else len(stripped)
+                block = stripped[match.start():stop]
+                if _unit_over_cap(block, limit=None, locks=locks):
+                    _expand_overlong_unit(block, locks=locks, report=report)
+            out = _renumber_feed_heads(stripped)
+        else:
+            _expand_overlong_unit(stripped, locks=locks, report=report)
+    # 切点那条先落，声明那条只补切点看不见的（单镜单元 / 尾镜跨过上限却没写越界切点）。
+    _report_declared_over_cap(stripped, locks=locks, report=report)
+    return out
 
 
 def _declared_h3_duration(seconds):

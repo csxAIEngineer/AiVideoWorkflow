@@ -616,6 +616,31 @@ class Handler(BaseHTTPRequestHandler):
             return False
         return str(owner) == str(user_id if user_id is not None else "")
 
+    def _pro_packing_trace(self, folder):
+        """``/pro/result`` 的留痕（P2/A5）：把 ``run_state.packing.source`` 如实回传。
+
+        来源只有一个 = ``run_state.packing``（``end/render_loop.record_packing`` 落的那格）。
+        老项目没这一格 / 值不在 ``model|dp_fallback`` 两档里 → **不造值**：``source`` 给空串、
+        ``recorded`` 给 False，由消费侧显示成「未记录」。同一纪律见前端 ``ROUTE_UNRECORDED_TEXT``：
+        宁可说不知道，也不拿默认路线冒充——这里冒充一次，兜底出片的项目就跟正常出片混在一起了。
+        """
+        packing = {}
+        try:
+            from end import server
+
+            raw = server.load_run_state(folder).get("packing")
+            packing = raw if isinstance(raw, dict) else {}
+        except Exception:                                       # noqa: BLE001 - 留痕读不到不等于回传失败
+            packing = {}
+        source = str(packing.get("source") or "").strip()
+        if source not in ("model", "dp_fallback"):
+            return {"recorded": False, "source": ""}
+        trace = {"recorded": True, "source": source}
+        for key in ("repairs_used", "reason", "pack_id", "units"):
+            if packing.get(key) not in (None, ""):
+                trace[key] = packing[key]
+        return trace
+
     def _pro_store_clip(self, project_id, folder, payload, data):
         """单元 index -> 同序号分镜 id -> clips/<step_id>.mp4（命名权威在 End）。
 
@@ -639,9 +664,16 @@ class Handler(BaseHTTPRequestHandler):
         units = _feed_units(feed_path.read_text(encoding="utf-8"))
         if not 1 <= unit_index <= len(units):
             raise ValueError("封装单元序号越界（共 %s 个）" % len(units))
+        # P2/A4：越窗时长在这里**不再被静默压**（report 接住了失败）。回传这一步已经落盘，
+        # 没有环能返修，所以只记一条日志 + 回传体带出，不改 200 的判定，也不抛。
+        duration_failures = []
         _assets, shots, _sources = assemble_steps(
-            server.load_spec(project_id) or {}, locks=server.read_locks(folder)
+            server.load_spec(project_id) or {}, locks=server.read_locks(folder),
+            report=duration_failures,
         )
+        for failure in duration_failures:
+            print("[pro-result] 越窗时长未钳位（交回调用侧处置）project=%s unit=%s %s"
+                  % (project_id, unit_index, failure.line()))
         step_id = str(shots[unit_index - 1].get("id") or "") if unit_index <= len(shots) else ""
         if not step_id:
             raise ValueError("这一单元没有对应的分镜命名")
@@ -654,6 +686,7 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             temporary.unlink(missing_ok=True)
             raise
+        packing_trace = self._pro_packing_trace(folder)
         with server.project_lock(project_id):
             state = server.load_run_state(folder)
             steps = state.setdefault("steps", {})
@@ -663,6 +696,10 @@ class Handler(BaseHTTPRequestHandler):
             step["status"] = "done"
             step["output_file"] = relative
             step["error"] = ""
+            # P2/A5 留痕第④处：这一格 clip 出自哪条划分来源，钉在 step 上（run_state.packing 会被
+            # 下一个单元的裁定覆盖，回传是按单元发生的既成事实）。没记就是没记——写空串，
+            # 不拿 "model" 冒充（同一纪律见前端 ROUTE_UNRECORDED_TEXT「宁可说未记录」）。
+            step["packing_source"] = packing_trace.get("source", "")
             steps[step_id] = step
             server.save_run_state(folder, state)
         return relative
@@ -740,9 +777,13 @@ class Handler(BaseHTTPRequestHandler):
             traceback.print_exc()
             self._send(500, {"error": "落盘失败，详情见服务端日志"})
             return
-        print("[pro-result] user=%s project=%s kind=%s path=%s"
-              % (payload.get("user_id"), project_id, kind, relative))
-        self._send(200, {"ok": True, "path": relative})
+        packing = self._pro_packing_trace(folder)
+        body = {"ok": True, "path": relative}
+        if packing.get("recorded"):
+            body["packing"] = packing       # 没记过就不带这个字段：老项目回传体与迁移前逐字节一致
+        print("[pro-result] user=%s project=%s kind=%s path=%s packing_source=%s"
+              % (payload.get("user_id"), project_id, kind, relative, packing.get("source") or "未记录"))
+        self._send(200, body)
 
     def _introspect(self):
         """Pro 共享账户内省（docs/pro-shared-auth.md §0）：仅回环来源 + 共享密钥。"""

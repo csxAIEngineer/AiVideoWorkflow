@@ -5,7 +5,7 @@ import re
 
 from Agents.workers.asset_skeleton import _place_name, _PROP_LINE, _SKIP_PROP, _split_cast_names, extract_asset_catalog
 from Agents.workers.script_skeleton import parse_script_scenes
-from end.locks import pack_limit, route_facts, route_limits, route_pack_id
+from end.locks import pack_limit, route_facts, route_limits, route_pack_id, route_packing
 from extensibility import Failure
 
 _LOG = logging.getLogger(__name__)
@@ -41,18 +41,24 @@ def storyboard_skeleton(state):
     duration_lock = _duration_lock(locks)
     scenes = _scene_units(script)
     packing_failures = []
+    # P2 · A3：程序代拆只在这条路线显开了应急档时发生；否则命中只报不切，由上游裁决。
+    auto_split = _program_split_allowed(locks)
     shots = allocate_shot_durations(
         scenes,
         duration_lock,
         max_shot_seconds=_max_shot_seconds(locks),
         report=packing_failures,
+        allow_split=auto_split,
+        locks=locks,
     )
     for shot in shots:
         shot["assets"] = _shot_assets(shot, assets)
     if packing_failures:
         # 兜底必须可观测：命中预切 = 剧本写了装不下的节拍（L4 escalate 的数据来源）。
         _LOG.warning(
-            "分镜骨架按路线单段上限预切：%s",
+            "分镜骨架命中「单镜超本路线单段上限」（应急档=%s，%s）：%s",
+            "dp 已预切" if auto_split else "未预切，交上游裁决",
+            "owner=storyboard → L4 escalate" if not auto_split else "预切不是裁决",
             "；".join(failure.line() for failure in packing_failures),
         )
     return {
@@ -61,6 +67,7 @@ def storyboard_skeleton(state):
         "locks": locks,
         "assets": assets,
         "packing_failures": packing_failures,
+        "auto_split": auto_split,
     }
 
 
@@ -146,11 +153,11 @@ def _max_shot_seconds(locks):
     return _shot_window(locks)[1]
 
 
-def overlong_shot_failures(shots, limit):
+def overlong_shot_failures(shots, limit, split=True):
     """单镜超过本路线单段上限 → 结构化失败（``owner="storyboard"`` = L4 escalate 的数据源）。
 
     这不是「不许拆」：拆镜本就是分镜层的职权（``docs/p2-packing-migration.md`` §3-S3）。
-    本轮消灭的是**静默**——命中必须留痕：哪个镜头、超多少、被预切成几段。
+    本轮消灭的是**静默**——命中必须留痕：哪个镜头、超多少、有没有被程序代拆。
     """
     cap = _positive(limit)
     if not cap:
@@ -161,14 +168,15 @@ def overlong_shot_failures(shots, limit):
         if seconds is None or seconds <= cap + 1e-6:
             continue
         parts = int(-(-seconds // cap))
+        tail = ("本轮程序已按应急档预切成 %d 段，预切不是裁决" % parts) if split else (
+            "本轮程序**没有代你拆镜**（默认档）：这一镜留在表里，由上游决定回分镜拆还是升级")
         out.append(Failure(
             _PACKING_OWNER, _PACKING_CODE,
             "镜头 %s 单镜 %ss 超过本路线单段上限 %ss（节拍写长了）" % (
                 shot.get("id") or "?", _fmt_seconds(seconds), _fmt_seconds(cap)),
             scope="%s · %s" % (shot.get("scene_id") or "—", shot.get("id") or "?"),
             fix_hint="写稿时就把这一拍写成 %d 个镜头（每段 ≤ %ss，边界按动作或台词收句处切并标 "
-                     "action_continuous）；本轮程序已按应急档预切成 %d 段，预切不是裁决" % (
-                         parts, _fmt_seconds(cap), parts),
+                     "action_continuous）；%s" % (parts, _fmt_seconds(cap), tail),
         ))
     return out
 
@@ -186,11 +194,13 @@ def _shot_seconds(shot):
     return value if value > 0 else None
 
 
-def _split_overlong_shots(shots, limit, report=None):
+def _split_overlong_shots(shots, limit, report=None, allow_split=False):
     """Split one locked shot into several, keeping the original duration sum.
 
-    WS-3：命中即出结构化失败（``report``），不再无声。程序预切是**应急档**——真正的裁决在
-    写稿模型（分镜正文）与封装门（``end/packing_gate.py`` 四道门）里。
+    WS-3 → P2 · A3：**默认只报不切**（``allow_split=False``）。命中先出结构化失败
+    （``owner="storyboard"``，交上游裁决：回分镜重写还是换路线），只有调用方拿着路线的
+    显式应急档（``packing.fallback=="dp"`` / 老算法路线 ``packing.decider=="dp"``）
+    传进来才由程序代拆，且拆了也必须留痕（``report`` + 上游那条 WARNING）。
     """
     try:
         limit = int(limit)
@@ -199,7 +209,10 @@ def _split_overlong_shots(shots, limit, report=None):
     if limit <= 0:
         return list(shots or [])
     if report is not None:
-        report.extend(overlong_shot_failures(shots, limit))
+        report.extend(overlong_shot_failures(shots, limit, split=bool(allow_split)))
+    if not allow_split:
+        # 拆镜权在分镜层，但**这一稿不由程序代拆**：把镜头表原样交回去，让上游决定。
+        return [dict(shot) for shot in (shots or [])]
     out = []
     for shot in shots or []:
         duration = int(shot["duration"])
@@ -225,11 +238,13 @@ def _split_overlong_shots(shots, limit, report=None):
     return out
 
 
-def allocate_shot_durations(scenes, duration_lock, max_shot_seconds=None, report=None):
+def allocate_shot_durations(scenes, duration_lock, max_shot_seconds=None, report=None,
+                            allow_split=None, locks=None):
     """Integer seconds per shot, summing exactly to the lock. Beats are not dropped.
 
     ``report``（WS-3）：给一个 list 就拿走「单镜超本路线单段上限」的结构化失败。
-    预切行为**保留**（分镜层职权），但命中不再无声。
+    ``allow_split``（P2 · A3）：``None`` = 按路线应急档决定（``packing.fallback=="dp"``
+    或老算法路线才允许程序代拆）；显式给 ``False`` 就只报不切。
     """
     scenes = [dict(scene) for scene in (scenes or [])]
     if not scenes:
@@ -259,8 +274,34 @@ def allocate_shot_durations(scenes, duration_lock, max_shot_seconds=None, report
     if duration_lock and shots:
         _fit_total(shots, int(duration_lock))
     if max_shot_seconds:
-        shots = _split_overlong_shots(shots, max_shot_seconds, report=report)
+        shots = _split_overlong_shots(
+            shots, max_shot_seconds, report=report,
+            allow_split=_program_split_allowed(locks) if allow_split is None else bool(allow_split),
+        )
     return shots
+
+
+def packing_policy(locks=None):
+    """本路线的 ``packing`` 块（``fallback`` / ``decider``）；读不到包表就是空表（不猜）。
+
+    判据来自路线数据，不在本文件写模型名：``minih3-15`` 是 ``decider="dp"`` 的老算法路线，
+    它继续由程序切；``fallback="none"`` 且 ``decider="model"`` 的路线命中即只报不切。
+    """
+    locks = locks if isinstance(locks, dict) else {}
+    try:
+        pack_id = route_pack_id(model=locks.get("model"), locks=locks)
+        raw = route_packing(pack_id) or {}
+    except Exception:                                   # noqa: BLE001（没包表≠可以硬拆）
+        raw = {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def _program_split_allowed(locks=None):
+    """显式应急档：只有路线数据说了 ``dp`` 才允许程序代拆镜头；没说过（含读不到包表）= 只报不切。"""
+    policy = packing_policy(locks)
+    fallback = str(policy.get("fallback") or "").strip().lower()
+    decider = str(policy.get("decider") or "").strip().lower()
+    return fallback == "dp" or decider == "dp"
 
 
 def _duration_lock(locks):

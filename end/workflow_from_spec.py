@@ -5,6 +5,8 @@ import re
 from pathlib import Path
 
 from end.build_workflows import gemini_node, save_image_node
+# P2/A4：越窗时长的失败形状与四道门同源（owner 路由键、EXT-PACK 码都在门模块里定义）。
+from end.packing_gate import OWNER_BOARD, OWNER_FEED
 
 from end.soundtrack import normalize_soundtrack
 
@@ -18,20 +20,115 @@ def _spoken_chars(text):
     return len(re.sub(r"[\s，。！？、…—\-：:（）()「」\"“”]", "", text or ""))
 
 
-def _clamp_duration(value, dialogue="", model=None, locks=None):
-    """Keep a beat's own length. One call follows the model's clip limit."""
+def _route_duration_window(model=None, locks=None):
+    """本路线的时长窗 ``(low, high)``，数字只从路线包取（``limits.unit_seconds``）。
+
+    包表读不到 → ``{}``：这时回落 ``clip_limit(model=…, locks=…)``，与
+    ``end/stages/feed_format.py`` 同一口径（**永远带身份去问**，不裸调默认包）。这里不抛：
+    出图构图期炸门等于打断整条出片，越界由调用方按 ``Failure`` 处置。
+    """
+    from end.locks import clip_limit
+    from end.packing_gate import unit_window_for
+
+    window = unit_window_for(model=model, locks=locks) or {}
+    try:
+        high = float(window.get("unit_max"))
+    except (TypeError, ValueError):
+        high = 0.0
+    if not high:
+        high = float(clip_limit(model=model, locks=locks) or MIN_SECONDS)
+    try:
+        low = float(window.get("unit_min"))
+    except (TypeError, ValueError):
+        low = 0.0
+    return max(low, float(MIN_SECONDS)), high
+
+
+def _report_duration_failure(report, wanted, low, high, scope, owner):
+    """越窗 → 一条 ``packing_gate`` 形状的 ``Failure``（``EXT-PACK-01`` = G1 时长窗）。
+
+    只登记，**不改数**：数值照原样交回调用方，返修还是 paused 由调用方决定。
+    """
+    from end.packing_gate import GATE_CODES
+    from extensibility import Failure
+
+    code = GATE_CODES["G1"]              # 时长窗 = EXT-PACK-01，码表只有一个出处
+    label = str(scope or "时长")
+    if wanted > high:
+        if owner == OWNER_BOARD:
+            message = "%s 单镜 %ss 就超过本路线单段上限 %ss，封装层这一刀无处可下" % (
+                label, _fmt_seconds(wanted), _fmt_seconds(high))
+            hint = "回分镜把这一镜拆成两段以上（每段 ≤ %ss）并打 action_continuous 让下一段承接；" \
+                   "禁止把 %ss 压成 %ss，程序也不替你压" % (_fmt_seconds(high), _fmt_seconds(wanted),
+                                                        _fmt_seconds(high))
+        else:
+            message = "%s 声明 %ss，超过本路线单段上限 %ss" % (
+                label, _fmt_seconds(wanted), _fmt_seconds(high))
+            hint = "把这一单元的镜头往回收一刀（每单元 ≤ %ss），多出的镜头另起一个封装单元" % _fmt_seconds(high)
+    else:
+        message = "%s 只有 %ss，短于本路线一发下限 %ss" % (
+            label, _fmt_seconds(wanted), _fmt_seconds(low))
+        hint = "把这一单元并进相邻单元，或回分镜把这一镜写实到 %ss 以上；程序不替你抬到 %ss" % (
+            _fmt_seconds(low), _fmt_seconds(low))
+    report.append(Failure(owner or OWNER_FEED, code, message, scope=label, fix_hint=hint))
+
+
+def _fmt_seconds(value):
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return str(value)
+    return str(int(number)) if abs(number - int(number)) < 1e-9 else ("%.3f" % number).rstrip("0")
+
+
+# TODO(P2/A4, lead 与另两路 agent)：``report`` 没给的调用方仍走旧静默钳位，因为**本文件之外**的
+# 三条路径接不住失败，改它们要动别人名下的文件：
+#   * ``end/board_shots.py:682``  ``_clamp_duration(duration_raw, dialogue)`` —— 分镜行落库，
+#     拿到失败无处上报（该侧 owner=storyboard 的路由归裁决那一路）；
+#   * ``end/intake.py:709``  ``_clamp_duration(None, narration)`` —— 立项占位（还没有分镜），
+#     docs/p2-packing-migration.md §3-S1 明确要求**保留 4s 占位**，只该改名 placeholder_duration()；
+#   * ``end/render_loop.py``（经 ``collect_steps``）—— 出片构图期，门已跑完，没有环能返修；
+#     这里拿到失败的正当出口是 ``paused_by="failure"``，属于另一路 agent 的活。
+# 这三条接住失败之后，把 ``report=None`` 的旧钳位分支整块删掉。
+def _clamp_duration(value, dialogue="", model=None, locks=None, report=None, scope="", owner=None,
+                    min_seconds=None):
+    """Keep a beat's own length. One call follows the model's clip limit.
+
+    ``report`` 是 list → **不再钳位**：窗内原样，越窗原样返回并把一条结构化失败落进 ``report``
+    （owner 默认 ``feed``；单镜那条由调用方传 ``storyboard``）。``min_seconds`` 只换**下界口径**：
+    单元跨度按包 ``unit_min``，单镜按一发最短 ``MIN_SECONDS``（把每镜都抬到 unit_min 是错的——
+    几个短镜合成一个单元本来就合法）。``report=None`` → 旧行为
+    （``max(4, min(clip_limit, x))`` 静默压），只为上面那三条还没接住失败的路径保命，见上面 TODO。
+    """
     from end.locks import clip_limit
 
     limit = clip_limit(model=model, locks=locks)
+    strict = isinstance(report, list)
+    if strict:
+        low, high = _route_duration_window(model=model, locks=locks)
+        if min_seconds is not None:
+            low = max(float(min_seconds), float(MIN_SECONDS))
+    else:
+        low, high = 0.0, float(limit)
     if value not in (None, ""):
         try:
-            return max(MIN_SECONDS, min(limit, int(value)))
+            wanted = int(value)
         except (TypeError, ValueError):
-            pass
+            wanted = None
+        if wanted is not None:
+            if not strict:
+                return max(MIN_SECONDS, min(limit, wanted))
+            if not low <= wanted <= high:
+                _report_duration_failure(report, wanted, low, high, scope, owner)
+            return wanted
     chars = _spoken_chars(dialogue)
     if chars:
         needed = int(round(chars / CHARS_PER_SECOND)) + 1
-        return max(MIN_SECONDS, min(limit, needed))
+        if not strict:
+            return max(MIN_SECONDS, min(limit, needed))
+        if not low <= needed <= high:
+            _report_duration_failure(report, needed, low, high, scope, owner)
+        return needed
     return MIN_SECONDS
 
 
@@ -40,17 +137,28 @@ _FEED_CUT = re.compile(
 )
 
 
-def _duration_from_feed(prompt, model=None, locks=None):
+def _duration_from_feed(prompt, model=None, locks=None, report=None):
     """H3 feed units declare length as ``duration: N``. One unit = one API call.
 
     The machine check stamps ``duration:`` onto feed.md only. spec.json keeps the
     same unit without that line, so a missing stamp falls back to the last cut.
+
+    ``report`` 是 list → 越窗只出 ``Failure``（owner=feed：跨度是封装稿自己声明的，模型收一刀
+    就能修），**不再把 45 静默压成 30**。不传 = 旧钳位，见 ``_clamp_duration`` 上面那张 TODO 表。
     """
     text = str(prompt or "")
+    label = "封装单元"
+    if isinstance(report, list):
+        from end.product_names import UNIT_HEAD_LINE
+
+        head = UNIT_HEAD_LINE.search(text)
+        if head:
+            label = head.group(0).lstrip("#").strip()
     match = re.search(r"(?m)^duration\s*:\s*(\d+)\s*$", text)
     if match:
         try:
-            return _clamp_duration(int(match.group(1)), model=model, locks=locks)
+            return _clamp_duration(int(match.group(1)), model=model, locks=locks, report=report,
+                                   scope="%s 声明时长" % label)
         except (TypeError, ValueError):
             return None
     clocks = list(_FEED_CUT.finditer(text))
@@ -58,7 +166,8 @@ def _duration_from_feed(prompt, model=None, locks=None):
         return None
     last = clocks[-1]
     seconds = int(last.group(1)) * 60 + int(last.group(2)) + int(last.group(3)) / 1000.0
-    return _clamp_duration(int(math.ceil(seconds)), model=model, locks=locks)
+    return _clamp_duration(int(math.ceil(seconds)), model=model, locks=locks, report=report,
+                           scope="%s 最后切点" % label)
 
 
 def _safe_id(value, fallback):
@@ -197,11 +306,15 @@ def _unit_spoken_fields(covered, template, shots_by_id):
     return "\n".join(dialogue), "\n".join(narration)
 
 
-def assemble_steps(spec, locks=None):
+def assemble_steps(spec, locks=None, report=None):
     """Assets, shots, and how each shot's images were chosen.
 
     The shot dicts match ``collect_steps``. Image-source rows are for the
     read-only project view and are not part of the render contract.
+
+    ``report`` 是 list → 走「不钳位」那条路：镜头行越窗出 ``owner=storyboard`` 的失败（根因在
+    镜头表，L4 的对象），封装单元跨度越窗出 ``owner=feed`` 的失败（模型收一刀就能修）。
+    不传 = 旧静默钳位，行为与迁移前逐字节一致。
     """
     from end.prompt_gate import delivery_units
 
@@ -264,9 +377,14 @@ def assemble_steps(spec, locks=None):
             continue
         dialogue = str(item.get("dialogue") or "").strip()
         narration = str(item.get("narration") or "").strip()
-        duration = _clamp_duration(item.get("duration"), dialogue, locks=locks)
+        shot_label = "镜头 %s" % _safe_id(item.get("id"), "S%02d" % (index + 1))
+        duration = _clamp_duration(item.get("duration"), dialogue, locks=locks, report=report,
+                                   scope=shot_label, owner=OWNER_BOARD, min_seconds=MIN_SECONDS)
         if narration:
-            duration = max(duration, _clamp_duration(None, narration, locks=locks))
+            spoken = _clamp_duration(None, narration, locks=locks, report=report,
+                                     scope="%s 台词量" % shot_label, owner=OWNER_BOARD,
+                                     min_seconds=MIN_SECONDS)
+            duration = max(duration, spoken)
         shot = {
             "id": _safe_id(item.get("id"), "S%02d" % (index + 1)),
             "duration": duration,
@@ -330,7 +448,7 @@ def assemble_steps(spec, locks=None):
             if image_kind == "storyboard_index_fallback":
                 source["index"] = template_index
             sources.append(source)
-            feed_duration = _duration_from_feed(unit, locks=locks)
+            feed_duration = _duration_from_feed(unit, locks=locks, report=report)
             covered = covered_shots[index] if index < len(covered_shots) else []
             unit_dialogue, unit_narration = _unit_spoken_fields(
                 covered, template, shots_by_id
@@ -378,9 +496,12 @@ def assemble_steps(spec, locks=None):
     return assets, shots, sources
 
 
-def collect_steps(spec, locks=None):
-    """Assets and shots that actually become nodes, in run order."""
-    assets, shots, _sources = assemble_steps(spec, locks=locks)
+def collect_steps(spec, locks=None, report=None):
+    """Assets and shots that actually become nodes, in run order.
+
+    ``report`` 是 list → 越窗时长不钳位，改成把 ``Failure`` 交回调用方（见 ``_clamp_duration``）。
+    """
+    assets, shots, _sources = assemble_steps(spec, locks=locks, report=report)
     return assets, shots
 
 
