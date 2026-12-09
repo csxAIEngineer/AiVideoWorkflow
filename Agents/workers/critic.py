@@ -38,8 +38,17 @@ def critic_reference(task):
     return "机检技能（只读。这是你的评判标准）：\n%s" % machine_check_skill(task)
 
 
-@lru_cache(maxsize=8)
 def machine_check_skill(task):
+    """本阶段的机检技能。缓存键带**路线上下文**：machine-check-manual.md 现在有 ``{{slot}}``，
+    按 A 路线渲染出来的那份不能发给 B 路线的项目（``critic_user`` 没有简报可读，
+    路线只能从 registry 记住的那一份取——装配一定发生在写稿之前）。"""
+    from AI.skills.registry import route_context_key
+
+    return _machine_check_skill(task, route_context_key())
+
+
+@lru_cache(maxsize=32)
+def _machine_check_skill(task, context_key):
     loaders = {
         "script": _script_skill,
         "asset": _asset_skill,
@@ -96,7 +105,13 @@ def _storyboard_skill():
 
 
 def _feed_skill():
-    manual = _MANUAL.read_text(encoding="utf-8")
+    from AI.skills.registry import render_md_slots
+
+    # 手册正文里的路线数字是槽位，必须按本路线渲染后才进提示词（残留 ``{{`` 由渲染器抛）。
+    manual = render_md_slots(
+        _MANUAL.read_text(encoding="utf-8"),
+        source="sd-qc-engine/references/machine-check-manual.md",
+    )
     runner = importlib.import_module("end.stage_runner")
     gates = importlib.import_module("end.gates")
     checks = importlib.import_module("Agents.checks")
@@ -106,7 +121,8 @@ def _feed_skill():
         "路径：%s" % _VALIDATOR.relative_to(_ROOT),
         _slice(manual, "**退出码与交付铁律**", "\n\n"),
         _slice(manual, "## 三、H1~H12", "## 四、"),
-        "本分支在 validate_prompt 之后还有硬门。超长跨度要拆开，禁止钳成 30 秒，总时长不得短于分镜。",
+        "本分支在 validate_prompt 之后还有硬门。超长跨度要拆开，禁止把超上限的单镜钳成上限秒数"
+        "（单段上限是路线事实，见生成员简报的「本路线能力」，不是这里写死的一个数）；总时长不得短于分镜。",
         "画风锁也是硬门。程序把剧本「画风」或项目已定画风写成每一段「风格 / 情绪」的第一行。"
         "缺这句、写成别的句子、或多写一种风格，都是 FAIL。只出现在房间或道具主体上不算通过。"
         "不要要求生成员另写一种画风。",

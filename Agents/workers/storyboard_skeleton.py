@@ -1,10 +1,20 @@
 """Program-owned storyboard skeleton: shot ids and durations locked before the model writes."""
 
+import logging
 import re
 
 from Agents.workers.asset_skeleton import _place_name, _PROP_LINE, _SKIP_PROP, _split_cast_names, extract_asset_catalog
 from Agents.workers.script_skeleton import parse_script_scenes
-from end.locks import pack_limit
+from end.locks import pack_limit, route_facts, route_limits, route_pack_id
+from extensibility import Failure
+
+_LOG = logging.getLogger(__name__)
+
+# 结构化失败的口径与 ``end/packing_gate.py`` 同源（那两个常量住在门模块里）。
+# 本文件不许新增 ``Agents -> end.packing_gate`` 的跨层边（``tests/import_baseline.json`` 只减不增），
+# 所以这里按同一口径就地构造：owner=storyboard = L4 escalate 的路由键，code=EXT-PACK-01 = G1 时长窗。
+_PACKING_OWNER = "storyboard"
+_PACKING_CODE = "EXT-PACK-01"
 
 _BEAT = re.compile(r"^▲\s*(.+)$")
 _CAST_LINE = re.compile(r"^出场\s*[:：]\s*(.+)$")
@@ -30,18 +40,27 @@ def storyboard_skeleton(state):
         assets = extract_asset_catalog(script)
     duration_lock = _duration_lock(locks)
     scenes = _scene_units(script)
+    packing_failures = []
     shots = allocate_shot_durations(
         scenes,
         duration_lock,
         max_shot_seconds=_max_shot_seconds(locks),
+        report=packing_failures,
     )
     for shot in shots:
         shot["assets"] = _shot_assets(shot, assets)
+    if packing_failures:
+        # 兜底必须可观测：命中预切 = 剧本写了装不下的节拍（L4 escalate 的数据来源）。
+        _LOG.warning(
+            "分镜骨架按路线单段上限预切：%s",
+            "；".join(failure.line() for failure in packing_failures),
+        )
     return {
         "duration_lock": duration_lock,
         "shots": shots,
         "locks": locks,
         "assets": assets,
+        "packing_failures": packing_failures,
     }
 
 
@@ -90,18 +109,97 @@ def format_storyboard_skeleton(skeleton):
 
 
 
+def _shot_window(locks):
+    """本路线的单元窗 ``(unit_min, unit_max)``——数字来自路线包，不来自本文件。
+
+    口径与 ``end/packing_gate.effective_window`` 一致：包 ``limits.unit_seconds`` 就是窗，
+    锁值登记在 ``limits.duration_variants`` 里时才收窄；包表读不到才回落
+    ``pack_limit(locks=…)``（**永远带 locks 去问，不裸调**）。这里就地算而不是调门模块：
+    ``Agents -> end.packing_gate`` 是要新增的跨层边，被 R0 契约（``tests/import_baseline.json``）拦住。
+    """
+    locks = locks if isinstance(locks, dict) else {}
+    pack_id = route_pack_id(model=locks.get("model"), locks=locks)
+    facts = route_facts(pack_id) or {}
+    variants = (route_limits(pack_id) or {}).get("duration_variants")
+    high = _positive(facts.get("unit_max"))
+    key = str(locks.get("model") or "").strip().lower()
+    narrowed = _positive(variants.get(key)) if isinstance(variants, dict) and key else None
+    if narrowed and high and narrowed < high:
+        high = narrowed
+    if not high:
+        high = _positive(pack_limit(locks=locks))
+    return _positive(facts.get("unit_min")), high
+
+
+def _positive(value):
+    if isinstance(value, bool) or value in (None, ""):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number > 0 else None
+
+
 def _max_shot_seconds(locks):
-    return pack_limit(locks=locks)
+    """单镜最长 = **本路线**的单元上界（旧写法裸用 ``pack_limit(locks)``，包没命中就是默认包那个数）。"""
+    return _shot_window(locks)[1]
 
 
-def _split_overlong_shots(shots, limit):
-    """Split one locked shot into several, keeping the original duration sum."""
+def overlong_shot_failures(shots, limit):
+    """单镜超过本路线单段上限 → 结构化失败（``owner="storyboard"`` = L4 escalate 的数据源）。
+
+    这不是「不许拆」：拆镜本就是分镜层的职权（``docs/p2-packing-migration.md`` §3-S3）。
+    本轮消灭的是**静默**——命中必须留痕：哪个镜头、超多少、被预切成几段。
+    """
+    cap = _positive(limit)
+    if not cap:
+        return []
+    out = []
+    for shot in shots or []:
+        seconds = _shot_seconds(shot)
+        if seconds is None or seconds <= cap + 1e-6:
+            continue
+        parts = int(-(-seconds // cap))
+        out.append(Failure(
+            _PACKING_OWNER, _PACKING_CODE,
+            "镜头 %s 单镜 %ss 超过本路线单段上限 %ss（节拍写长了）" % (
+                shot.get("id") or "?", _fmt_seconds(seconds), _fmt_seconds(cap)),
+            scope="%s · %s" % (shot.get("scene_id") or "—", shot.get("id") or "?"),
+            fix_hint="写稿时就把这一拍写成 %d 个镜头（每段 ≤ %ss，边界按动作或台词收句处切并标 "
+                     "action_continuous）；本轮程序已按应急档预切成 %d 段，预切不是裁决" % (
+                         parts, _fmt_seconds(cap), parts),
+        ))
+    return out
+
+
+def _fmt_seconds(value):
+    number = float(value)
+    return str(int(number)) if abs(number - round(number)) < 1e-6 else ("%.1f" % number)
+
+
+def _shot_seconds(shot):
+    try:
+        value = float((shot or {}).get("duration"))
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
+def _split_overlong_shots(shots, limit, report=None):
+    """Split one locked shot into several, keeping the original duration sum.
+
+    WS-3：命中即出结构化失败（``report``），不再无声。程序预切是**应急档**——真正的裁决在
+    写稿模型（分镜正文）与封装门（``end/packing_gate.py`` 四道门）里。
+    """
     try:
         limit = int(limit)
     except (TypeError, ValueError):
         return list(shots or [])
     if limit <= 0:
         return list(shots or [])
+    if report is not None:
+        report.extend(overlong_shot_failures(shots, limit))
     out = []
     for shot in shots or []:
         duration = int(shot["duration"])
@@ -127,8 +225,12 @@ def _split_overlong_shots(shots, limit):
     return out
 
 
-def allocate_shot_durations(scenes, duration_lock, max_shot_seconds=None):
-    """Integer seconds per shot, summing exactly to the lock. Beats are not dropped."""
+def allocate_shot_durations(scenes, duration_lock, max_shot_seconds=None, report=None):
+    """Integer seconds per shot, summing exactly to the lock. Beats are not dropped.
+
+    ``report``（WS-3）：给一个 list 就拿走「单镜超本路线单段上限」的结构化失败。
+    预切行为**保留**（分镜层职权），但命中不再无声。
+    """
     scenes = [dict(scene) for scene in (scenes or [])]
     if not scenes:
         return []
@@ -157,7 +259,7 @@ def allocate_shot_durations(scenes, duration_lock, max_shot_seconds=None):
     if duration_lock and shots:
         _fit_total(shots, int(duration_lock))
     if max_shot_seconds:
-        shots = _split_overlong_shots(shots, max_shot_seconds)
+        shots = _split_overlong_shots(shots, max_shot_seconds, report=report)
     return shots
 
 

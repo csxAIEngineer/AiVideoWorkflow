@@ -100,6 +100,33 @@ SUBCODES = {
         "owner": "script",
         "desc": "前10秒钩子缺失：首场>10s 或缺 钩子： 字段或类型不在库",
     },
+    # 封装单元划分四道门（end/packing_gate.py）。owner=feed 是模型自己能改的（下刀位置、
+    # 承接手段）；owner=storyboard 是根因在镜头表 —— 那是 L4 escalate 的路由键，
+    # 不能由封装层默默拆镜（旧 _split_overlong_shots / _expand_overlong_unit 就是这么做错的）。
+    "EXT-PACK-01": {
+        "owner": "feed",
+        "desc": "G1 时长窗越界：单元Σ不在 [max(路线unit_min,4), 路线unit_max]；单镜自身超上限则转 owner=storyboard",
+    },
+    "EXT-PACK-02": {
+        "owner": "feed",
+        "desc": "G2 覆盖与顺序：漏镜/重镜/乱序/越界（顺序错会让时码全乱，故必须整表判红不局部修）",
+    },
+    "EXT-PACK-03": {
+        "owner": "feed",
+        "desc": "G3 接续手段：切点未声明①②③④，或在不该用首帧接续处用①（与 caps.continuity/互斥位不相容）",
+    },
+    "EXT-PACK-04": {
+        "owner": "feed",
+        "desc": "G4 对白跨单元：一刀把整句台词截成两段",
+    },
+    "EXT-PACK-05": {
+        "owner": "feed",
+        "desc": "划分结构错：单元号重复/区间断裂/在切点行写秒数（模型输出契约违规，走 L2 返修）",
+    },
+    "EXT-PACK-06": {
+        "owner": "feed",
+        "desc": "路线事实读不到：拒绝裁决并 escalate，绝不用写死常数硬切（那是 P0 前的老行为）",
+    },
 }
 
 
@@ -119,6 +146,15 @@ CAPABILITIES = {
         "subcodes": ["EXT-HOOK-01"],
         "tests": ["tests/test_hook_capability.py"],
         "stage": "script",
+    },
+    # 单元划分裁决权已从 DP 移到写稿模型（P2）：模型只交切点、不交秒数，四道门校验，
+    # 四级出口 模型→返修→DP 兜底(留痕)→退回分镜。政策原文见设计稿 §13。
+    "packing-four-gates": {
+        "reference": "docs/route-pack-skill-schema.md",
+        "subcodes": ["EXT-PACK-01", "EXT-PACK-02", "EXT-PACK-03",
+                     "EXT-PACK-04", "EXT-PACK-05", "EXT-PACK-06"],
+        "tests": ["tests/test_ws3_packing.py", "tests/test_p2_equivalence.py"],
+        "stage": "feed",
     },
 }
 

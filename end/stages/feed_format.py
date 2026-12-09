@@ -11,6 +11,9 @@ import re
 from pathlib import Path
 
 from end.locks import clip_limit, pack_limit
+# WS-3：单元窗只有一个出处——路线事实（``limits.unit_seconds`` × 派生层）。
+# 本文件的秒数判据一律走 ``unit_window_for``，不再裸调 ``pack_limit()`` 拿默认包硬切。
+from end.packing_gate import Failure, unit_window_for
 from end.product_names import (
     DRAFT_NAME,
     GATE_UNIT_HEAD,
@@ -290,36 +293,43 @@ def _cut_moment(seconds):
     return float(seconds)
 
 
-def _expand_overlong_unit(block, limit=None):
-    """Move shots whose cut is past the clip limit into a following unit and rebase that unit."""
+def _expand_overlong_unit(block, limit=None, locks=None, report=None):
+    """WS-3 起**只报不切**：返回原单元，越界镜头以结构化失败交回写稿模型。
+
+    旧形态在这里物理拆刀——把越界镜头挪进新单元、用 ``_restamp_shot`` 重写它们的 ``At``
+    时间码、再 ``_renumber_feed_heads`` 改标题，于是模型和机检看到的是被悄悄改过的稿
+    （``docs/p2-packing-migration.md`` §3-S2）。切点由写稿模型裁定之后，程序无权挪段。
+
+    ``report`` 给一个 list 就能收走 ``extensibility.Failure``（红在哪一刀、实测多少秒）。
+    不传也只是**不切**，绝不会回头自己改稿。
+    """
     if limit is None:
-        limit = pack_limit()
-    cap = float(limit) + 0.001
+        cap = float(unit_window_for(locks=locks).get("unit_max") or pack_limit(locks=locks))
+    else:
+        cap = float(limit)
     lines = str(block or "").splitlines()
     start, end = _detail_span(lines)
     if start is None:
         return [str(block or "").strip()]
-    pieces = _shot_pieces("\n".join(lines[start + 1:end]))
-    stay = []
-    move = []
-    origin = None
-    for _number, seconds, chunk in pieces:
-        moment = _cut_moment(seconds)
-        if origin is None and moment is not None and moment > cap:
-            origin = moment
-        if origin is None:
-            stay.append(chunk.strip())
-        else:
-            local = 0.0 if moment is None else moment - origin
-            move.append((local, chunk))
-    if not move:
-        return [str(block or "").strip()]
-    stayed = "\n".join(lines[:start + 1] + stay + lines[end:]).strip()
-    moved_lines = []
-    for index, (local, chunk) in enumerate(move, 1):
-        moved_lines.append(_restamp_shot(chunk, index, local, index == 1))
-    spawned = "\n".join(lines[:start + 1] + moved_lines + lines[end:]).strip()
-    return [stayed] + _expand_overlong_unit(spawned, limit=limit)
+    offenders = [
+        (number, seconds)
+        for number, seconds, _chunk in _shot_pieces("\n".join(lines[start + 1:end]))
+        if seconds is not None and seconds > cap + 0.001
+    ]
+    if offenders and report is not None:
+        head = _UNIT_HEAD_LINE.search(str(block or ""))
+        label = head.group(0).strip("# \t") if head else DRAFT_NAME
+        number, seconds = offenders[0]
+        report.append(Failure(
+            "feed",
+            "EXT-PACK-01",
+            "%s 的第 %d 镜切点在 %ss，超过本路线单段上限 %ss（共 %d 镜越界）——程序不再替你拆单元" % (
+                label, number, format_seconds(seconds), format_seconds(cap), len(offenders)),
+            scope=label,
+            fix_hint="从镜头 %d 起另写一个封装单元：单元号顺延、该单元时间码从 00:00.000 重排，"
+                     "并为这一刀声明接续手段（①②③④ 之一）" % number,
+        ))
+    return [str(block or "").strip()]
 
 
 def _peel_feed_tail(block):
@@ -346,7 +356,12 @@ def _renumber_feed_heads(text):
     return out
 
 
-def _unit_over_cap(text):
+def _unit_over_cap(text, limit=None, locks=None):
+    """这一段的切点是否越过**本路线**的单段上限（只判，不写）。"""
+    if limit is None:
+        cap = float(unit_window_for(locks=locks).get("unit_max") or pack_limit(locks=locks))
+    else:
+        cap = float(limit)
     heads = list(_UNIT_HEAD_LINE.finditer(text))
     spans = [text] if not heads else []
     for index, match in enumerate(heads):
@@ -357,37 +372,31 @@ def _unit_over_cap(text):
             (int(match.group(1)), int(match.group(2)) * 60 + int(match.group(3)) + int(match.group(4)) / 1000)
             for match in _SHOT_CLOCK.finditer(block)
         ):
-            if seconds > float(pack_limit()) + 0.001:
+            if seconds > cap + 0.001:
                 return True
     return False
 
 
-def _settle_ready_units(raw):
-    """Drop Shot 1 clocks. Split a unit whose later cuts pass the clip limit."""
+def _settle_ready_units(raw, locks=None, report=None):
+    """掉 Shot 1 时钟 + 把越界单元记进 ``report``。**不拆单元**（WS-3）。
+
+    拆刀曾是本文件最大的静默降级：门内把越界镜头挪进新单元、重写时间码、改标题再落盘
+    （``end/gates.py`` 的 ``_prepare_h3_feed`` 走的就是这条路）。现在越界只出结构化失败，
+    由返修回路 ``compose_repair_brief`` 接管；单元号自相矛盾仍按标题行数归一（那是格式，不是划分）。
+    """
     stripped = _SHOT1_CLOCK.sub(r"\1 ", str(raw or ""))
-    if not _unit_over_cap(stripped):
+    if not _unit_over_cap(stripped, locks=locks):
         return stripped
     heads = list(_UNIT_HEAD_LINE.finditer(stripped))
     if not heads:
+        _expand_overlong_unit(stripped, locks=locks, report=report)
         return stripped
-    prefix = stripped[:heads[0].start()]
-    blocks = []
-    tail = ""
     for index, match in enumerate(heads):
-        end = heads[index + 1].start() if index + 1 < len(heads) else len(stripped)
-        block = stripped[match.start():end].strip()
-        if index == len(heads) - 1:
-            block, tail = _peel_feed_tail(block)
-        if _unit_over_cap(block):
-            blocks.extend(_expand_overlong_unit(block))
-        else:
-            blocks.append(block)
-    out = prefix.rstrip() + "\n\n" + "\n\n".join(block for block in blocks if block.strip())
-    if tail:
-        out = out.rstrip() + "\n\n" + tail
-    if not out.endswith("\n"):
-        out += "\n"
-    return _renumber_feed_heads(out)
+        stop = heads[index + 1].start() if index + 1 < len(heads) else len(stripped)
+        block = stripped[match.start():stop]
+        if _unit_over_cap(block, limit=None, locks=locks):
+            _expand_overlong_unit(block, locks=locks, report=report)
+    return _renumber_feed_heads(stripped)
 
 
 def _declared_h3_duration(seconds):
@@ -511,10 +520,16 @@ def group_shot_durations(
             continue
         if seconds > 0:
             shots.append(seconds)
-    return _pack_shot_durations(shots, limit, minimum, target_min, target_max, merge_limit)
+    return _pack_shot_durations(shots, limit, minimum, target_max, merge_limit)
 
 
-def _pack_shot_durations(shots, limit, minimum, target_min, target_max, merge_limit=None):
+def _pack_shot_durations(shots, limit, minimum, target_max, merge_limit=None):
+    """L3 应急兜底的代价函数（``packing_gate.decide_packing`` 只在返修用满后调它）。
+
+    默认划分路径不再走这里：裁决权在写稿模型（``packing.decider="model"``）。
+    旧签名里的 ``target_min`` 是死参数——它传进 ``cost`` 却从未被读，已删（WS-3）；
+    ``group_shot_durations`` 的公开签名保持不动（``target_min`` 仍在，兼容旧调用点）。
+    """
     if merge_limit is None:
         merge_limit = limit
     count = len(shots)
@@ -653,7 +668,7 @@ def feed_duration_failures(feed, storyboard="", shots=None, limit=None, locks=No
     board_total = sum(durations)
     feed_total = sum(declared)
     if durations and declared and feed_total + 0.05 < board_total:
-        groups = group_shot_durations(durations, limit)
+        groups = group_shot_durations(durations, limit, locks=locks)
         rendered = "；".join(
             "%s=%s" % (
                 "+".join(format_seconds(item) for item in group),
@@ -708,12 +723,12 @@ def _flip_leading_shot_clocks(text):
     return _LEADING_SHOT_CLOCK.sub(repl, str(text or ""))
 
 
-def normalize_h3_shot_cuts(text):
+def normalize_h3_shot_cuts(text, locks=None, report=None):
     """Turn ``[Shot N] [start-end]`` ranges into H2 ``At MM:SS.mmm`` cuts.
 
     Shot 1 drops the clock. Later shots keep the range start as the cut point.
-    A headed unit whose cut passes the clip limit is split, and the next unit
-    starts again with an untimed Shot 1.
+    WS-3：越界单元**不再被拆开**——那是写稿模型的职权。传 ``report=[]`` 就拿得到
+    结构化失败（哪一刀、实测多少秒），交给返修回路；``locks`` 决定单段上限取哪条路线。
     """
     raw = str(text or "")
     if "[Shot" not in raw:
@@ -733,7 +748,7 @@ def normalize_h3_shot_cuts(text):
                 end = heads[index + 1].start() if index + 1 < len(heads) else len(raw)
                 parts.append(_normalize_h3_shot_cuts_block(raw[match.start():end]))
             raw = "".join(parts)
-    settled = _fill_missing_h3_duration(_settle_ready_units(raw))
+    settled = _fill_missing_h3_duration(_settle_ready_units(raw, locks=locks, report=report))
     return settled
 
 
@@ -788,7 +803,9 @@ def _shot_pieces(body):
     return pieces
 
 
-def _shot_groups(pieces):
+def _shot_groups(pieces, locks=None):
+    """裸 H3 散文的贪心分段（``_normalize_loose_h3`` 用）。上限取**本路线**的单元窗。"""
+    cap = float(unit_window_for(locks=locks).get("unit_max") or pack_limit(locks=locks))
     groups = []
     current = []
     origin = 0
@@ -797,7 +814,6 @@ def _shot_groups(pieces):
         if seconds is None:
             seconds = last
         last = seconds
-        cap = pack_limit()
         if current and seconds >= origin + cap:
             groups.append((origin, current))
             origin = int(seconds // cap) * cap
@@ -978,7 +994,7 @@ def _coerce_h3_field_heads(text):
     return "".join(parts)
 
 
-def _normalize_loose_h3(text):
+def _normalize_loose_h3(text, locks=None):
     """Turn bare H3 field names into line-oriented sections the checker can see."""
     raw = _coerce_h3_field_heads(str(text or ""))
     ready = bool(re.search(r"(?m)^subject_definitions\s*[:：]", raw)) and has_unit_heading(raw)
@@ -988,11 +1004,11 @@ def _normalize_loose_h3(text):
         raw,
     ))
     if ready:
-        return normalize_h3_shot_cuts(_reorder_ready_h3(raw))
+        return normalize_h3_shot_cuts(_reorder_ready_h3(raw), locks=locks)
     if "subject_definitions" not in sections or "detailed_description" not in sections:
-        return normalize_h3_shot_cuts(raw)
+        return normalize_h3_shot_cuts(raw, locks=locks)
     pieces = _shot_pieces(sections.get("detailed_description") or "")
-    groups = _shot_groups(pieces) or [(0, [])]
+    groups = _shot_groups(pieces, locks=locks) or [(0, [])]
     total = len(groups)
     blocks = []
     for index, (origin, shots) in enumerate(groups, 1):
@@ -1019,7 +1035,7 @@ def _normalize_loose_h3(text):
             lines.append("%s:" % field)
             lines.append(body)
         blocks.append("\n".join(lines))
-    return normalize_h3_shot_cuts("\n\n".join(blocks).strip())
+    return normalize_h3_shot_cuts("\n\n".join(blocks).strip(), locks=locks)
 
 
 def _looks_like_feed_text(text):
@@ -1116,11 +1132,12 @@ def feed_from_result(result):
     return rendered
 
 
-def render_feed_text(value):
+def render_feed_text(value, locks=None):
     """Write an H3 segment object as one six-section block per segment.
 
     A ``duration:`` line wrapped around ``{"feed": "<markdown>"}`` is unwrapped
     first, so unit heads land at line start. The gate still requires those heads.
+    ``locks`` 只决定一处：**单元上限取哪条路线**（旧写法裸调 ``pack_limit()`` = 默认包）。
     """
     payload = _feed_payload(value)
     segments = _feed_segments(payload) if payload is not None else []
@@ -1134,8 +1151,8 @@ def render_feed_text(value):
     if not segments:
         inner = _nested_feed_markdown(value)
         if inner:
-            return _normalize_loose_h3(inner)
-        return _normalize_loose_h3(str(value or ""))
+            return _normalize_loose_h3(inner, locks=locks)
+        return _normalize_loose_h3(str(value or ""), locks=locks)
     total = len(segments)
     blocks = []
     for index, segment in enumerate(segments, 1):
@@ -1156,4 +1173,4 @@ def render_feed_text(value):
             lines.append("%s:" % field)
             lines.append(body)
         blocks.append("\n".join(lines))
-    return normalize_h3_shot_cuts("\n\n".join(blocks).strip())
+    return normalize_h3_shot_cuts("\n\n".join(blocks).strip(), locks=locks)

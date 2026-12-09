@@ -1,6 +1,7 @@
 """Durations, spoken lines, asset lines, and apply_packing_plan."""
 
 import importlib
+import math
 import re
 from end.product_names import (
     H3_SUBJECT_SOUND_RULE,
@@ -141,6 +142,60 @@ def h3_packing_scaffold(groups, style=""):
     return "\n\n".join(blocks)
 
 
+def _packing_numbers(state):
+    """本路线**实际生效**的切分数：目标段长 / 单段上限 / 至少几段 / 尾段。
+
+    DP 仍是当前执行者（``packing_groups`` 照旧按 ``clip_limit``/``pack_limit`` 分组，
+    ``decider`` 是 model 的路线本轮也只把 DP 结果念给模型听），改的只是**别再对模型撒谎**：
+    旧实现对任何锁值都发「凑满 30 秒 / 最长 30 秒」，而 2.0 档 DP 按 15 分组、
+    minih3-15 按 15 分组（``packing.decider = "dp"`` 那条路线原样不动）。
+
+    数的出处：``pack_limit`` / ``clip_limit`` 读路线包的 ``limits.unit_seconds``，并按旧锁值的
+    ``duration_variants`` 收窄（唯一与 DP 同源的入口）；``min_units`` / ``tail_seconds`` 只在
+    锁里给了成片总时长时才有值（``route_facts``），拿不到就不写这句——不猜。
+    """
+    from locks import clip_limit, pack_limit, route_facts
+
+    runner = importlib.import_module("end.stage_runner")
+    locks = (state or {}).get("locks") or {}
+    total = locks.get("duration_seconds")
+    numbers = {
+        "target": pack_limit(locks=locks) or None,
+        "unit_max": clip_limit(locks=locks) or None,
+        "min_units": None,
+        "tail_seconds": None,
+        "total_seconds": total,
+    }
+    try:
+        facts = route_facts(runner.route_pack(locks), total) or {}
+    except Exception:                                       # noqa: BLE001（没包表≠没上限）
+        facts = {}
+    for key in ("min_units", "tail_seconds"):
+        if facts.get(key) is not None:
+            numbers[key] = facts[key]
+    # 上界取「包口径」与「本锁值档」里更小的那个：``unit_seconds`` 是一包两档的并集上界，
+    # 旧锁值 2.0 的 15 秒记在 ``limits.duration_variants``（clip_limit 已按它收窄）。
+    # 只读 clip_limit 会把 route.pack 的包口径丢掉（minih3-15 说 15、clip_limit 兜底 30）；
+    # 只读 route_facts 会对 2.0 说 30，而 DP 按 15 分组——两头都是撒谎。
+    pack_max = facts.get("unit_max")
+    try:
+        numbers["unit_max"] = min(v for v in (numbers["unit_max"], pack_max) if v)
+    except ValueError:
+        numbers["unit_max"] = numbers["unit_max"] or pack_max
+    # 目标段长同理：三个来源里最小的那一个才是 DP 真正在凑的数。
+    candidates = [v for v in (facts.get("pack_target"), numbers["target"], numbers["unit_max"]) if v]
+    numbers["target"] = min(candidates) if candidates else None
+    # 段数下限照**生效上限**折算：锁值收窄（2.0 = 15）只会要更多段，不会更少。
+    # 直接抄 facts.min_units 会把「按并集 30 算的段数」念给模型听，与 DP 的分组对不上。
+    if numbers["unit_max"] and total:
+        try:
+            need = int(math.ceil(float(total) / float(numbers["unit_max"])))
+        except (TypeError, ValueError):
+            need = 0
+        numbers["min_units"] = max(int(numbers["min_units"] or 0), need) or None
+    return numbers
+
+
 def packing_plan_note(state):
     """Unit sums, the H3 scaffold, and exact spoken lines, known before the model runs."""
     runner = importlib.import_module("end.stage_runner")
@@ -151,13 +206,28 @@ def packing_plan_note(state):
     parts = []
     if groups:
         total = sum(sum(group) for group in groups)
-        lines = [
+        numbers = _packing_numbers(state)
+        target = numbers["target"] or numbers["unit_max"]
+        unit_max = numbers["unit_max"] or target
+        rule = [
             "分镜时长合计 %ss。可以合并镜头。总时长不得短于这个数，对白不得删。"
-            "每段尽量凑满 30 秒。超过 30 秒就拆成下一单元，并用前一段尾帧 first_frame 拼接。"
-            "单镜最长 30 秒，超过 30 秒就拆成下一单元，禁止钳成 30，也禁止留下短于 4 秒的段。"
             % runner.format_seconds(total),
-            "这些单元的 duration 已经算好，按这个写，不要自己另分组，也不要把时长写短：",
         ]
+        if target and unit_max:
+            rule.append(
+                "每段尽量凑满 %s 秒。超过 %s 秒就拆成下一单元，并用前一段尾帧 first_frame 拼接。"
+                "单镜最长 %s 秒，超过 %s 秒就拆成下一单元，禁止钳成 %s，也禁止留下短于 4 秒的段。"
+                % (target, unit_max, unit_max, unit_max, unit_max)
+            )
+        else:
+            # 路线包与 locks 都没给出可信秒数：宁可不写这句，也不发一个凭空的 30。
+            rule.append("每段的上限秒数见简报「本路线能力」那一节；超过上限就拆成下一单元，不要钳短。")
+        film = numbers["total_seconds"]
+        if numbers["min_units"] and numbers["min_units"] > 1 and film:
+            rule.append("本片 %ss 至少要 %s 段（单段上限 %s 秒装不下整片），别交一份一段稿。"
+                        % (runner.format_seconds(float(film)), numbers["min_units"], unit_max))
+        rule.append("这些单元的 duration 已经算好，按这个写，不要自己另分组，也不要把时长写短：")
+        lines = rule
         cursor = 1
         count = len(groups)
         skeleton = packing_shot_skeleton(state) if _h3_locked(state) else []
@@ -230,7 +300,7 @@ _SHOT_BOUNDARY = re.compile(r"(?=\[Shot\s+\d+\])")
 def correct_unit_durations(text, groups, h3=None):
     """Write the planned heading and duration onto every unit.
 
-    The sums are the packed groups (fill toward 30s on Wan 3.0). A draft that used a shot
+    The sums are the packed groups (fill toward this route's target, see ``_packing_numbers``). A draft that used a shot
     length, or that closed early as one unit, is rewritten to this count. A
     span over the clip limit is not clamped. This does not invent a different grouping. When ``h3`` is
     set, a rebuilt unit keeps the four field lines even if a body is empty.

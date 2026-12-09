@@ -193,7 +193,9 @@ def shot_duration_list(state):
 def packing_groups(state, limit=None):
     """The same packing the machine check uses. The model does not regroup.
 
-    Aim to fill toward 30 seconds on Wan 3.0; a span over 30 is split and stitched with first_frame. Hard range 4–30. Merge is allowed.
+    Fill toward the route pack's own target (``pack_limit``: 30s on wan3-30/seedance 2.5, 15s on
+    the 2.0 lock and on minih3-15); a span over that ceiling is split and stitched with
+    first_frame. The hard render cap is ``clip_limit`` — the same route number. Merge is allowed.
     D-lock marks do not exist yet, so they do not split a unit. A span over
     the pack target is split, not clamped. A leftover under 4 seconds is kept
     only when no legal merge exists.

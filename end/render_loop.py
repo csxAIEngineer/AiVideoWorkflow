@@ -386,7 +386,44 @@ def empty_state():
         "paused_by": "",
         "current_step": "",
         "steps": {},
+        # WS-3：单元划分的裁决来源（``packing_gate.packing_record`` 的三键形状）。
+        # 老 run_state.json 没这一格 → load_run_state 的 ``state.update(data)`` 天然补上。
+        "packing": {},
     }
+
+
+def record_packing(work_dir, record=None, *, merge=True):
+    """落 ``run_state.packing``（留痕第①处）。兜底必须可观测：非 model 一律 WARNING。
+
+    ``record`` 来自 ``end.packing_gate.packing_record``：``{source, repairs_used, reason}``。
+    ``source`` 只认 ``model`` / ``dp_fallback``（``docs/p2-packing-migration.md`` §7.2）；
+    其余取值（含空表 = 该路线 ``decider=dp`` 的老算法）不落盘、不告警。
+    """
+    data = record if isinstance(record, dict) else {}
+    source = str(data.get("source") or "").strip()
+    if source not in ("model", "dp_fallback"):
+        return None
+    entry = {
+        "source": source,
+        "repairs_used": int(data.get("repairs_used") or 0),
+        "reason": str(data.get("reason") or ""),
+    }
+    for key in ("pack_id", "units"):
+        if data.get(key) not in (None, ""):
+            entry[key] = data[key]
+    if source == "dp_fallback":
+        log.warning(
+            "单元划分走了 DP 应急兜底（source=dp_fallback，返修已用 %s 轮）：%s",
+            entry["repairs_used"],
+            entry["reason"] or "（未记录原因）",
+        )
+    folder = Path(work_dir)
+    with project_lock(_project_id_of_path(folder) or ""):
+        state = load_run_state(folder)
+        previous = state.get("packing") if isinstance(state.get("packing"), dict) else {}
+        state["packing"] = dict(previous, **entry) if merge else entry
+        save_run_state(folder, state)
+    return state["packing"]
 
 
 def blank_step(kind):

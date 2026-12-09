@@ -1387,6 +1387,71 @@ _SCRIPT_CHAIN = {
     "short-drama-director/references/dialogue-doctor-7d.md": "05-对白医生.md",
     "sd-script-engine/references/roundtable-review.md": "06-圆桌.md",
 }
+# 万相壳的 feed 指令。最后一刀的上限来自**本路线**：旧写法是模块级常量里一个不带 locks 的
+# 裸 ``pack_limit()``，于是无论哪条路线都恒 30（happywan-45 该 45、minih3-15 该 15）。
+# 现在它是个按锁值渲染的函数，``_INSTRUCTION["feed"]`` 保留为「默认路线的那一版」，
+# 老快照与读常量的消费方拿到的是同一串字面量。
+_FEED_LAST_CUT = (
+    "每个%s单独计时。分镜写成「分镜1（00:00.000-00:08.000）：」，起止秒在本单元内首尾相接，"
+    "最后一刀不超过 %s 秒。不要再写成 [Shot 1] 或 At 00:04.000。"
+    "下一段不要再从上一单元的时钟接着写。"
+)
+
+
+def effective_unit_max(locks=None):
+    """这一稿**生效**的单段上限（秒）= ``min(锁值档, 包口径)``，两个来源都不许单独胜出。
+
+    * ``locks.pack_limit`` 认得旧锁值的 ``duration_variants``（2.0 = 15），但认不出直接写
+      pack id 的新路线（``happywan-45`` 不在 ``alias_of`` 里，它只会回默认那一格 30）；
+    * 路线包 ``limits.unit_seconds[1]`` 反过来是「一包两档」的并集上界（seedance = 30）。
+
+    取小：既不承诺 DP 没执行的额度，也不给模型比机检更宽的数字。
+
+    TODO(P2-划分裁决)：这里的 ``lock_value`` 走的是 ``locks.clip_limit(锁值)``，而
+    ``clip_limit`` **只认 alias_of 里那几个旧锁值**——`locks.model = "happywan-45"` 这种
+    直接写 pack id 的路线它认不出来，只会回默认格 30。于是在 45 秒路线上现在这稿提示词是
+    「能力卡说 45、指令行说 30」——正是本轮刚给 2.0 档修掉的那个 bug 的新实例（那次是
+    note 说 30 而 DP 按 15 分组）。交接划分裁决时这一行必须改成只读
+    ``route_facts(pack_id, total)["unit_max"]``（并按 ``packing.decider`` 决定谁在分组），
+    同时让 ``locks.clip_limit`` 也吃 pack id；两边同源之后，``min()`` 与上面那段
+    「本包多档并集口径」的补注都可以删掉。
+    """
+    try:
+        lock_value = pack_limit(locks=locks or None)
+    except Exception:                                       # noqa: BLE001（包表读不到时锁值也没数）
+        lock_value = 0
+    try:
+        from locks import route_facts as _route_facts
+
+        pack_value = (_route_facts(route_pack(locks), (locks or {}).get("duration_seconds")) or {}).get("unit_max")
+    except Exception:                                       # noqa: BLE001
+        pack_value = None
+    values = [v for v in (lock_value, pack_value)
+              if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0]
+    return min(values) if values else lock_value
+
+
+def feed_last_cut_line(locks=None):
+    """本路线的「最后一刀不超过 N 秒」。N 只有一个来源：路线事实（见 ``effective_unit_max``）。"""
+    return _FEED_LAST_CUT % (UNIT_NAME, effective_unit_max(locks))
+
+
+def _feed_wan_instruction(locks=None):
+    return "\n".join((
+        "只写%s，放在 feed。feed 必须是字符串。" % DRAFT_NAME,
+        "%s。当前视频模型走万相 3.0，按万相官方公式写，不要再写成 H3 四段英文字段。" % HEADING_RULE,
+        "不要使用七段式栏名（【画幅风格】【场景资产】【核心人物】【站位声明】【时间轴分镜】【音效】【强制禁止项】）。",
+        "不要写 summary 或 retention_analysis。",
+        "字段名必须单独成行并带冒号，顺序固定：总体描述:、参考素材引用:、分镜:、台词:、音效 / BGM:、风格 / 情绪:、负向清单:。",
+        "不要改这些栏名，不要写回 subject_definitions、detailed_description、overall_soundscape、non_diegetic_music。",
+        "不要使用 <d> 或 [Chinese]。台词写成角色说：\"原文\"，无对白写无台词。不要把情绪或情节写进台词行。",
+        feed_last_cut_line(locks),
+        "负向清单只写官方已有的项，以及用户或锁已经提出的排除：不要字幕、不要水印、不要复杂文字。",
+        "参考素材必须对应 assets.md 里已经有的图。没有关键帧资产就不要编造。",
+        "不要写接口 JSON，不要写 segments 对象。画面写正面有什么。",
+    ))
+
+
 _INSTRUCTION = {
     "recon": "只写《对标情报卡》，放在 intel。这是来源，不是事实。不要写剧本。",
     "script": "只写剧本，放在 script。过程稿放在 internal。不要改锁。",
@@ -1403,27 +1468,25 @@ _INSTRUCTION = {
         "shot_id 必须原样照抄封装单元 id，形式是封装单元 N/M，例如封装单元 1/3。不要把多个单元收成更少的段，不要写成封装单元 1，不要改成 S01 或 1、2、3。",
         "不要改封装稿，不要改分镜正文。",
     )),
-    "feed": "\n".join((
-        "只写%s，放在 feed。feed 必须是字符串。" % DRAFT_NAME,
-        "%s。当前视频模型走万相 3.0，按万相官方公式写，不要再写成 H3 四段英文字段。" % HEADING_RULE,
-        "不要使用七段式栏名（【画幅风格】【场景资产】【核心人物】【站位声明】【时间轴分镜】【音效】【强制禁止项】）。",
-        "不要写 summary 或 retention_analysis。",
-        "字段名必须单独成行并带冒号，顺序固定：总体描述:、参考素材引用:、分镜:、台词:、音效 / BGM:、风格 / 情绪:、负向清单:。",
-        "不要改这些栏名，不要写回 subject_definitions、detailed_description、overall_soundscape、non_diegetic_music。",
-        "不要使用 <d> 或 [Chinese]。台词写成角色说：\"原文\"，无对白写无台词。不要把情绪或情节写进台词行。",
-        "每个%s单独计时。分镜写成「分镜1（00:00.000-00:08.000）：」，起止秒在本单元内首尾相接，最后一刀不超过 %s 秒。不要再写成 [Shot 1] 或 At 00:04.000。下一段不要再从上一单元的时钟接着写。" % (UNIT_NAME, pack_limit()),
-        "负向清单只写官方已有的项，以及用户或锁已经提出的排除：不要字幕、不要水印、不要复杂文字。",
-        "参考素材必须对应 assets.md 里已经有的图。没有关键帧资产就不要编造。",
-        "不要写接口 JSON，不要写 segments 对象。画面写正面有什么。",
-    )),
+    "feed": _feed_wan_instruction(),
 }
 
-_FEED_SEEDANCE = "\n".join((
+# 七段式壳（Seedance 路线）的 feed 指令。旧版第三行只说「不超过该模型上限」却不给数，
+# 模型只能猜；现在这句**指向同一份阶段指令里紧接着的能力卡**，数字仍然单源（卡）。
+_FEED_SEEDANCE_LINES = (
     "只写%s，放在 feed。feed 必须是字符串。" % DRAFT_NAME,
     "%s，下面写七段：【画幅风格】【场景资产】【核心人物】【站位声明】【时间轴分镜】【音效】【强制禁止项】。" % HEADING_RULE,
-    "每个%s单独计时，单段不超过该模型上限。" % UNIT_NAME,
-    "不要写接口 JSON，不要写 segments 对象。画面写正面有什么。",
-))
+)
+
+
+def _feed_seedance_instruction():
+    return "\n".join(_FEED_SEEDANCE_LINES + (
+        "每个%s单独计时，单段不得超过**本路线上限**——秒数就在下面「本路线能力」那一节。" % UNIT_NAME,
+        "不要写接口 JSON，不要写 segments 对象。画面写正面有什么。",
+    ))
+
+
+_FEED_SEEDANCE = _feed_seedance_instruction()
 
 
 def detect_only(text):
@@ -1534,9 +1597,14 @@ def mount_header(stage, locks, carried, only):
 
 
 def stage_instruction(stage, locks=None, known_ids=None):
-    """Wan 3.0 feed uses the official formula. Seedance keeps the seven-section sheet."""
+    """Wan 3.0 feed uses the official formula. Seedance keeps the seven-section sheet.
+
+    P2.5：P1/P3/P4 三个写作阶段的指令末尾挂一节**本路线能力卡**（``【本路线能力】`` 起、
+    空行止）。旧行为是路线数字直到 P4 才第一次进提示词，而且给的是不带 locks 的裸
+    ``pack_limit()``（恒 30）——剧本与分镜阶段只说「不超过该模型上限」却不给数。
+    """
     if stage == "storyboard":
-        return storyboard_instruction(known_ids)
+        return _with_capability_card(storyboard_instruction(known_ids), locks, stage)
     if stage == "asset":
         from locks import SCENE_LOCK_SENTENCES, normalize_scene_lock_mode
 
@@ -1552,10 +1620,130 @@ def stage_instruction(stage, locks=None, known_ids=None):
             ))
         return _INSTRUCTION["asset"]
     if stage != "feed":
-        return _INSTRUCTION.get(stage, "")
+        return _with_capability_card(_INSTRUCTION.get(stage, ""), locks, stage)
     model = str((locks or {}).get("model") or "h3").lower()
-    base = _INSTRUCTION["feed"] if model == "h3" else _FEED_SEEDANCE
-    return base + "\n" + _FEED_METADATA_GUARD
+    base = _feed_wan_instruction(locks) if model == "h3" else _feed_seedance_instruction()
+    return _with_capability_card(base + "\n" + _FEED_METADATA_GUARD, locks, stage)
+
+
+# ---------------------------------------------------------------- P2.5 · 本路线能力卡
+
+# 锚点：卡正文从这一行起，到下一个空行止。快照（tests/fixtures/prompts/）与以后删
+# 残留的 legacy 数字都按这个锚点对齐，所以它是**契约**而不是文案。
+CAPABILITY_ANCHOR = "【本路线能力】"
+# 注入落点：P1 剧本 / P3 分镜 / P4 封装。qc·recon·asset·seam 不在本批（数字对它们不是判据）。
+CARD_STAGES = ("script", "storyboard", "feed")
+
+
+def route_pack(locks=None):
+    """这条锁走的路线包：``locks.route.pack`` 优先，缺则由锁值翻包。
+
+    未登记的锁值落**默认包**（``locks.DEFAULT_PACK_LIMIT`` 同形的那一格），不新造数字：
+    默认包就是 wan3-30，与 ``clip_limit`` 的兜底同源。
+    """
+    locks = locks or {}
+    route = locks.get("route")
+    if isinstance(route, dict):
+        pack_id = str(route.get("pack") or "").strip().lower()
+        if pack_id:
+            return pack_id
+    try:
+        from locks import route_pack_id
+
+        pack_id = str(route_pack_id(locks=locks) or "").strip()
+    except Exception:                                       # noqa: BLE001（包表读不到≠没路线）
+        pack_id = ""
+    if pack_id:
+        return pack_id
+    import pack_resolver as pr
+
+    try:
+        return str(pr.pack_for_locks(locks))
+    except Exception:                                       # noqa: BLE001
+        return str(pr.pack_for_locks({}))                   # 默认包，与 clip_limit 的兜底同一格
+
+
+def capability_card(locks=None, stage="feed"):
+    """本路线能力卡正文（不含锚点）。内容由 ``pack_resolver.render_capability_card`` 出：
+    确定性、无模型名 token、按 stage 裁剪（P1/P3 给时长窗+配额+切分偏好，P4 起给全部）。"""
+    import pack_resolver as pr
+
+    body = str(pr.render_capability_card(
+        route_pack(locks),
+        total_seconds=(locks or {}).get("duration_seconds"),
+        stage=_STAGE_CODE.get(stage, "P4"),
+    ) or "").strip()
+    return body
+
+
+def route_card_block(locks=None, stage="feed"):
+    """带锚点的整节；拿不到内容就返回空串（宁可少一节，不许编数字）。"""
+    if stage not in CARD_STAGES:
+        return ""
+    body = capability_card(locks, stage)
+    if not body:
+        return ""
+    note = variant_narrowing_note(locks)
+    return "\n".join(part for part in ("%s\n%s" % (CAPABILITY_ANCHOR, body), note) if part)
+
+
+def variant_narrowing_note(locks=None):
+    """锁值把「一包两档」的包收窄时，卡的并集口径要在同一节里说清楚。
+
+    真实分歧只有一处：``seedance-prompts`` 的 ``limits.duration_variants`` 里 2.0 = 15 秒，
+    而 ``unit_seconds`` 记的是并集上界 30 秒——卡照包渲染成「2–30 秒 / 每段目标 30 秒」，
+    DP 与机检（``pack_limit(locks)``）却按 15 秒分组。不补这句，注入事实反而新造一次打脸。
+    同锁值同数就不写（wan3-30 / minih3-15 / happywan-45 没有变体表，恒不写）。
+    """
+    locks = locks or {}
+    key = str(locks.get("model") or "").strip().lower()
+    if not key:
+        return ""
+    try:
+        from locks import route_limits
+
+        variants = route_limits(route_pack(locks)).get("duration_variants")
+    except Exception:                                       # noqa: BLE001（没变体表 = 不收窄）
+        return ""
+    value = variants.get(key) if isinstance(variants, dict) else None
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return ""
+    facts = {}
+    try:
+        from locks import route_facts
+
+        facts = route_facts(route_pack(locks), locks.get("duration_seconds")) or {}
+    except Exception:                                       # noqa: BLE001
+        facts = {}
+    unit_max = facts.get("unit_max")
+    if unit_max is None or float(value) == float(unit_max):
+        return ""
+    target = facts.get("pack_target")
+    tail = "，每段目标也按 %s 秒算" % value if target and float(target) != float(value) else ""
+    units = ""
+    try:
+        total = float((locks or {}).get("duration_seconds") or 0)
+    except (TypeError, ValueError):
+        total = 0.0
+    if total and value:
+        need = int(math.ceil(total / float(value)))
+        got = facts.get("min_units")
+        if need > 1 and (got is None or need > int(got)):
+            units = "；本片 %s 秒因此至少 %s 段" % (_card_seconds_text(total), need)
+    return ("- 注意：上面那组「单段 %s 秒」是本包多档并集的口径；本锁值 %s 收窄到单段上限 %s 秒%s%s。"
+            "拆段、分镜最后一刀与机检 C1 一律按 %s 秒执行。" % (unit_max, key, value, tail, units, value))
+
+
+def _card_seconds_text(value):
+    number = float(value)
+    return str(int(number)) if number.is_integer() else ("%g" % number)
+
+
+def _with_capability_card(text, locks=None, stage="feed"):
+    """把能力卡作为独立小节挂在阶段指令末尾（空行分隔 = 节的结尾）。"""
+    card = route_card_block(locks, stage)
+    return "\n\n".join(part for part in (str(text or "").rstrip(), card) if part)
+
 
 
 _FEED_METADATA_GUARD = (
