@@ -14,6 +14,7 @@ const hookEl = document.querySelector("#hook");
 const modelEl = document.querySelector("#model");
 const qwenEnvEl = document.querySelector("#qwen-env");
 const minimaxVideoEl = document.querySelector("#minimax-video");
+const routeRequiredEl = document.querySelector("#route-required");
 const minimaxVideoLabel = document.querySelector("#minimax-video-label");
 const routeHintEl = document.querySelector("#route-hint");
 const templateEl = document.querySelector("#template");
@@ -86,7 +87,6 @@ let routePackDefault = "";
 const ROUTE_PLACEHOLDER_TEXT = "选出镜路线";   // 空值占位：select.value === "" 就是「还没选」
 const ROUTE_UNAVAILABLE_TEXT = "路线列表读不到";
 const ROUTE_UNRECORDED_TEXT = "立项时未记路线";
-const ROUTE_HINT_TEXT = "先选出镜路线，再发第一句";
 const ROUTE_REQUIRED_CODE = "ROUTE_PACK_REQUIRED";   // 后端 projects.create 的标记，只认 code 不认文案
 let routeProjectionError = "";   // 只在提示文案里露一次，不参与任何判定
 let routeProjectionTried = false; // video.packs.list 回过话没有（回话前是「读取中」，不是「读不到」）
@@ -6106,10 +6106,14 @@ function routeUnavailableLabel() {
 }
 
 function routeGateNote(state) {
+  // 「有得选却还没选」不再占一条提示——控件旁边那颗红色「必选」就是它，
+  // 而且那颗会在选上之后自己灭，比一句常驻文案更准。
+  // 「压根读不到投影」是另一回事，仍然必须显式说：那时用户看不到任何可选路线，
+  // 不说清楚只会以为是自己没选。
   if (state.unavailable) {
     return routeUnavailableLabel() + (routeProjectionError ? "（" + routeProjectionError + "）" : "") + "，发送先停住";
   }
-  return ROUTE_HINT_TEXT;
+  return "";
 }
 
 // 后端「这条立项没带出镜路线」的标记：判定**只看 error.data.code**（lead 2026-12-09 契约——
@@ -6134,6 +6138,14 @@ function resetRouteChoice() {
 // 画控件（选项 + 只读/禁用态），并把门禁状态原样交回调用方（syncComposer 用它决定 send.disabled）。
 function syncRouteControl(project) {
   const state = routeGateState(project);
+  // 红色「必选」：判据就是 `notChosen`（新建 + 投影有得选 + 还没选），在这里跟着门禁一起算。
+  // 落点选这个函数而不是 fillRouteOptions：后者只在控件指纹变化时重画，
+  // "选上了" 并不改变指纹（实测 chip 会一直亮着不灭）；也不放 syncComposer 主体，
+  // 因为投影就绪那一支由 loadRoutePacks 直接重画控件。
+  // 「压根读不到投影」不亮这颗——那时问题不是用户没点，而是没有可点的，由提示那条说明。
+  if (routeRequiredEl && routeRequiredEl.classList) {
+    routeRequiredEl.classList.toggle("hidden", !state.notChosen);
+  }
   const key = routePacks.map((row) => row.id).join(",") + "|" + (state.creating ? "new" : "live:" + state.chosen)
     + "|" + (state.packsReady ? "ready" : routeUnavailableLabel());   // 读取中→读不到要重画，别把「读取中」钉死在页上
   if (minimaxVideoEl) {

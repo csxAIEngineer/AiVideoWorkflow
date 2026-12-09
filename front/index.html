@@ -154,6 +154,11 @@
                    选项文字全部来自后端 video.packs.list 的投影（真源 config/route_packs.json）：
                    label + badge + 单段上限 + price_hint；页面不写包名、不写秒数、不显示 platform/host。 -->
               <label id="minimax-video-label" class="model-picker" title="出镜路线由后端 video.packs.list 投影（真源 config/route_packs.json）：可选哪几条、单段多久、几个参考位都来自包表，页面不写数字。">
+                <!-- 必选标记：只在「有得选却还没选」时亮，选上就消失。
+                     它取代了原先发送按钮旁那条常驻提示；门禁本身没动
+                     （发送按钮仍被按住、startBrief 仍拦空串），只是把说明收进控件旁边。 -->
+                <span id="route-required" class="route-required hidden"
+                      style="color:#ff5c5c;border:1px solid #ff5c5c;border-radius:3px;padding:0 4px;font-size:11px;line-height:16px;white-space:nowrap">必选</span>
                 <select id="minimax-video" aria-label="出镜路线"></select>
               </label>
               <span id="route-hint" class="debug-note hidden" role="status" aria-live="polite" style="margin:0;white-space:nowrap"></span>

@@ -241,7 +241,7 @@ const routeSource = [
   'const ROUTE_PLACEHOLDER_TEXT = "选出镜路线";',
   'const ROUTE_UNAVAILABLE_TEXT = "路线列表读不到";',
   'const ROUTE_UNRECORDED_TEXT = "立项时未记路线";',
-  'const ROUTE_HINT_TEXT = "先选出镜路线，再发第一句";',
+  'const routeRequiredEl = document.querySelector("#route-required");',
   'const ROUTE_REQUIRED_CODE = "ROUTE_PACK_REQUIRED";',
   'let routeProjectionError = "";',
   'let routeProjectionTried = false;',
@@ -271,6 +271,8 @@ function routeHarness() {
   const label = fakeElement("label");
   const hint = fakeElement("span");
   hint.className = "debug-note hidden";
+  const required = fakeElement("span");          // 红色「必选」chip
+  required.className = "route-required hidden";
   const send = fakeElement("button");
   const briefEl = fakeElement("div");
   const modelEl = fakeElement("select");
@@ -284,7 +286,10 @@ function routeHarness() {
     document: {
       createElement: (tag) => fakeElement(tag),
       createTextNode: (text) => fakeTextNode(text),
-      querySelector: () => null,
+      // 切片里那行 `const routeRequiredEl = document.querySelector("#route-required")`
+      // 会遮蔽 context 上的同名注入值，所以假 document 必须真的应答这个 id；
+      // 否则实现里的 `if (routeRequiredEl && ...)` 永远跳过，chip 看着像没生效。
+      querySelector: (sel) => (sel === "#route-required" ? required : null),
     },
     rpc: async (method, params) => {
       calls.push([method, params]);
@@ -298,6 +303,7 @@ function routeHarness() {
     minimaxVideoEl: select,
     minimaxVideoLabel: label,
     routeHintEl: hint,
+    routeRequiredEl: required,
     modelEl: modelEl,
     templateEl: templateEl,
     briefEl: briefEl,
@@ -330,6 +336,7 @@ function routeHarness() {
     calls: calls, durationCalls: durationCalls, alerts: alerts, box: box,
     optionTexts() { return select.children.map((item) => item.textContent); },
     optionTitles() { return select.children.map((item) => item.title || ""); },
+    required: required,
     createCalls() { return calls.filter((row) => row[0] === "projects.create"); },
     lastDuration() { return durationCalls[durationCalls.length - 1]; },
     hintShown() { return !hint.classList.contains("hidden") && !!hint.textContent; },
@@ -392,7 +399,10 @@ async function testRouteGate() {
   assert.ok(title.includes("云端标清 说明"), title);
   const blob = many.optionTexts().join("|") + "|" + many.label.title;
   assert.ok(!blob.includes("minimax") && !blob.includes("127.0.0.1"), "选项不许出现 platform/host 等内部字段");
-  assert.strictEqual(many.hint.textContent, "先选出镜路线，再发第一句");
+  // 投影就绪后必须重画一次：loadRoutePacks 只填 option，门禁与必选 chip 由 syncComposer 决定。
+  many.context.syncComposer();
+  assert.strictEqual(many.hint.textContent, "", "「有得选却没选」不再占一条提示");
+  assert.ok(!many.required.classList.contains("hidden"), "未选时红色「必选」必须亮着");
   await many.context.startBrief("做一条 30 秒的猫窝广告");
   assert.strictEqual(many.createCalls().length, 0, "没选路线时 startBrief 也过不去（不交空串给后端）");
   assert.ok(!many.alerts.length, "被门禁拦下时不弹 alert");
@@ -401,6 +411,7 @@ async function testRouteGate() {
   many.select.value = "pack-b";
   many.select.listeners.change();
   assert.strictEqual(many.context.selectedRoutePackId(), "pack-b");
+  assert.ok(many.required.classList.contains("hidden"), "选上之后红色「必选」要自己灭");
   assert.strictEqual(many.send.disabled, false, "选好路线就该放行");
   assert.ok(!many.hintShown(), "放行后提示条要收掉");
   assert.deepStrictEqual(many.lastDuration(), [[15, 30, 60], [2, 45]], "时长预设与单段上限跟着选定路线走");
@@ -466,7 +477,11 @@ async function testRouteGate() {
   await reject.context.startBrief("做一条 30 秒的猫窝广告");
   assert.strictEqual(reject.select.value, "", "命中 ROUTE_PACK_REQUIRED 就退回空占位");
   assert.strictEqual(reject.send.disabled, true, "退回后发送按钮重新按住");
-  assert.ok(reject.hintShown() && reject.hint.textContent.includes("先选出镜路线"));
+  // 撞回 ROUTE_PACK_REQUIRED 后：控件回到"未选"，由红色「必选」说明拦在哪一步
+  // （原先靠一条常驻提示文案，现在文案删了——两颗东西说同一件事就会互相过期）。
+  assert.strictEqual(reject.select.value, "", "被拒后必须回到未选，不能留着空串当已选");
+  reject.context.syncComposer();
+  assert.ok(!reject.required.classList.contains("hidden"), "被拒后红色「必选」要亮回来");
   assert.strictEqual(reject.alerts.length, 0, "这一路不弹服务端文案（会变），只在发送区提示");
   // 别的错误码保持原样 alert，不动下拉。
   const other = new Error("别的原因");

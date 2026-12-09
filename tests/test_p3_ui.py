@@ -14,6 +14,7 @@
 """
 
 import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -355,6 +356,9 @@ class FrontProjectionWiringTest(unittest.TestCase):
         html = INDEX_HTML.read_text(encoding="utf-8")
         app = APP.read_text(encoding="utf-8")
         block = html.split('id="minimax-video-label"', 1)[1].split("</label>", 1)[0]
+        # 先剥 HTML 注释：注释是给人读的说明，不该参与"控件上有没有 disabled 属性"的判定。
+        # 不剥的话，任何一句提到 disabled 的注释都会把这条打红（实测就撞上了）。
+        block = re.sub(r"<!--.*?-->", "", block, flags=re.S)
         self.assertNotIn("disabled", block, "出镜下拉还是 disabled 回显")
         self.assertNotIn("页面不能改", block, "出镜那一格还写着只读文案")
         self.assertNotIn("video_catalog.json 的 default_video", block)
