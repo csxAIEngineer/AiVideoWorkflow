@@ -497,7 +497,7 @@
         "_comment": "45 秒一次成片的路线，切分偏好就是「别切」：在合法切点里选段数最少的划分。target_override 不写 → derive 取 unit_max=45 作 packing_target。"
       },
       "protocol": {
-        "platform": "bailian",
+        "platform": "qwen",
         "model": "happywan-prime",
         "profiles": {
           "preview": "preview-480",

@@ -38,26 +38,45 @@
       "id": "MiniMax/MiniMax-H3",
       "duration_min": 4,
       "duration_max": 15,
-      "emit": ["resolution", "ratio", "duration", "watermark", "preset"]
+      "emit": [
+        "resolution",
+        "ratio",
+        "duration",
+        "watermark",
+        "preset"
+      ]
     },
     "wan3.0-video": {
       "id": "wan3.0-video",
       "duration_min": 2,
       "duration_max": 30,
-      "duration_extra": [-1],
+      "duration_extra": [
+        -1
+      ],
       "media_limits": {
         "reference_image": 9,
         "reference_video": 5,
         "reference_audio": 5
       },
-      "emit": ["resolution", "ratio", "duration", "prompt_extend"]
+      "emit": [
+        "resolution",
+        "ratio",
+        "duration",
+        "prompt_extend"
+      ]
     },
     "happywan-prime": {
       "id": "happywan-prime",
       "duration_min": 2,
       "duration_max": 45,
-      "duration_extra": [-1],
-      "resolutions": ["480P", "720P", "1080P"],
+      "duration_extra": [
+        -1
+      ],
+      "resolutions": [
+        "480P",
+        "720P",
+        "1080P"
+      ],
       "media_limits": {
         "reference_image": 50,
         "reference_video": 10,
@@ -65,14 +84,29 @@
         "reference_audio": 10,
         "reference_audio_seconds": 45
       },
-      "emit": ["resolution", "ratio", "duration", "reference_task_type", "audio", "return_last_frame", "output_format", "watermark"]
+      "emit": [
+        "resolution",
+        "ratio",
+        "duration",
+        "reference_task_type",
+        "audio",
+        "return_last_frame",
+        "output_format",
+        "watermark"
+      ]
     },
     "happywan": {
       "id": "happywan",
       "duration_min": 2,
       "duration_max": 45,
-      "duration_extra": [-1],
-      "resolutions": ["480P", "720P", "1080P"],
+      "duration_extra": [
+        -1
+      ],
+      "resolutions": [
+        "480P",
+        "720P",
+        "1080P"
+      ],
       "media_limits": {
         "reference_image": 50,
         "reference_video": 10,
@@ -80,7 +114,16 @@
         "reference_audio": 10,
         "reference_audio_seconds": 45
       },
-      "emit": ["resolution", "ratio", "duration", "reference_task_type", "audio", "return_last_frame", "output_format", "watermark"]
+      "emit": [
+        "resolution",
+        "ratio",
+        "duration",
+        "reference_task_type",
+        "audio",
+        "return_last_frame",
+        "output_format",
+        "watermark"
+      ]
     }
   },
   "profiles": {
@@ -112,7 +155,7 @@
     }
   },
   "routes": {
-    "_comment": "当前 preview 和 generate 都走 qwen + wan3.0-video（API Key），这条默认路线在 P3 不变：happywan 由 config/route_packs.json 的 happywan-45 包选（protocol.profiles 就指向 preview-480 / generate-720 这两个提交档，本表给它们绑 bailian + happywan-prime）。改回 token-plan：platform 写 token-plan。改回 MiniMax：platform 写 qwen 或 omniref，model 写 minimax-h3，参数档用 minimax，或把 preview/generate 的 resolution 改回 768P。preview-480 / generate-720 必须在这绑死：不绑的话它们会落进「route 没写 model 就用默认模型」的旧回退，把 happywan 的档静默发成 MiniMax/MiniMax-H3。",
+    "_comment": "当前 preview 和 generate 都走 qwen + wan3.0-video（API Key），这条默认路线在 P3 不变：happywan 由 config/route_packs.json 的 happywan-45 包选。**preview-480 / generate-720 也走 qwen 平台（maas.qianwenaiapi.com + QWEN_API_KEY）**——这是用户 2026-12-10 的决定：happywan 与 wan3 用同一个网关、同一把 Key，便于同一账号计费与运维。两个平台的 adapter/media/emit_local_defaults 完全一致，只差 host 与 auth，所以这次切换只动路由，不动请求体和素材规则。注意：厂商官方文档写的是 happywan 只认业务空间域名 {WorkspaceId}.{region}.maas.aliyuncs.com，所以这条链路成立的前提是 qwen 网关会转发到业务空间；`platforms.bailian` 因此**保留**（host/auth 解析与公共域名拒绝逻辑都在），一旦网关侧不认 happywan-prime，把这两条 route 的 platform 改回 bailian 即可，包与参数体都不用动。改回 MiniMax：platform 写 qwen 或 omniref，model 写 minimax-h3，参数档用 minimax。preview-480 / generate-720 必须在这绑死：不绑会落进「route 没写 model 就用默认模型」的旧回退，把 happywan 的档静默发成 MiniMax/MiniMax-H3。",
     "preview": {
       "platform": "qwen",
       "model": "wan3.0-video"
@@ -122,11 +165,11 @@
       "model": "wan3.0-video"
     },
     "preview-480": {
-      "platform": "bailian",
+      "platform": "qwen",
       "model": "happywan-prime"
     },
     "generate-720": {
-      "platform": "bailian",
+      "platform": "qwen",
       "model": "happywan-prime"
     }
   }

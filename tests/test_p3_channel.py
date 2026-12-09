@@ -1,4 +1,6 @@
-"""P3 通道：百炼（bailian）域名 + happywan 参数面 + 按路线的素材闸。
+"""P3 通道：happywan 参数面 + 按路线的素材闸 + 业务空间域名解析（备用通道）。
+
+> 路由现状：happywan 的 `preview-480` / `generate-720` 走 **qwen 平台**（`maas.qianwenaiapi.com` + `QWEN_API_KEY`），与 wan3-30 同网关同 Key，只差 `model` 字段——这是用户 2026-12-10 的决定。`platforms.bailian` 与业务空间域名解析、公共域名拒绝逻辑**全部保留**：厂商官方文档写的是只认 `{WorkspaceId}.{region}.maas.aliyuncs.com`，所以网关侧一旦不认 `happywan-prime`，把两条 route 的 platform 改回 `bailian` 即可，包、参数体、素材闸都不用动。
 
 覆盖四件事，全部离网（opener 只记录请求，不发）：
 1. DASHSCOPE 那项 base url 末尾的 /compatible-mode/v1 被剥掉后，合成与查询两条
@@ -54,7 +56,7 @@ QWEN_HOST = "https://maas.qianwenapi.test"
 # 这份快照跟着 `config/route_packs.json` 走：1637dae 把 happywan 的 generate 档
 # 从 generate-720 降到 preview-480（45 秒一发 40 元 → 20 元），改包就要改这里。
 PACK_PROTOCOL = {
-    "platform": "bailian",
+    "platform": "qwen",
     "model": "happywan-prime",
     "profiles": {"preview": "preview-480", "generate": "preview-480"},
 }
@@ -222,7 +224,9 @@ class ShippedCatalogTest(unittest.TestCase):
         self.assertEqual("qwen", table["generate"]["platform"])
         self.assertEqual("wan3.0-video", table["generate"]["model"])
         # 新开的两档才落百炼，且不能把 MiniMax 当回退模型带走。
-        self.assertEqual("bailian", table["preview-480"]["platform"])
+        # 用户 2026-12-10 决定：happywan 与 wan3 同网关同 Key，只差 model 字段。
+        # 原值是 "bailian"（业务空间域名），改回 bailian 只需动这两条 route。
+        self.assertEqual("qwen", table["preview-480"]["platform"])
         self.assertEqual("happywan-prime", table["generate-720"]["model"])
 
     def test_happywan_models_emit_the_real_parameter_surface_and_no_minimax_preset(self):
@@ -262,7 +266,14 @@ class HappyWanSubmitTest(unittest.TestCase):
         client = QwenVideoClient(client=inner, env_path=self.env_path)
         return captured, client
 
-    def test_generate_720_hits_the_workspace_domain_with_the_bailian_bearer(self):
+    def test_generate_720_shares_the_qwen_gateway_and_key_with_wan3(self):
+        """happywan 与 wan3 同网关同 Key（用户 2026-12-10 决定），请求体仍按 happywan 参数面。
+
+        原测试名/断言钉的是「业务空间域名 + bailian bearer」；路由改了之后那两条断言
+        必须翻过来，但**请求体的断言一条没动**——这次切换只该动 host/auth，
+        不该动参数面。这正是把 platform 的 adapter/media/emit_local_defaults
+        配成完全一致的原因。
+        """
         captured, client = self._client()
         with patch.dict(os.environ, _env()):
             task = client.submit_video(
@@ -272,8 +283,15 @@ class HappyWanSubmitTest(unittest.TestCase):
                 images=_images("reference_image", 3),
                 mode="generate-720",
             )
-        self.assertEqual(captured["url"], BAILIAN_HOST + VIDEO_PATH)
-        self.assertEqual(captured["authorization"], "Bearer sk-bailian-secret")
+        # 不写死 host：直接和 **wan3 那条路线**解析出来的端点比——"同网关同 Key"
+        # 就该这样钉，写死字符串的话以后改网关又会红一次。
+        with patch.dict(os.environ, _env()):
+            wan3 = resolve_plan("generate", local=False, fallback_url=QWEN_HOST,
+                                fallback_key="qwen-key", env_path=None)
+        self.assertEqual(wan3.base_url + VIDEO_PATH, captured["url"])
+        self.assertNotIn(WORKSPACE, captured["url"], "happywan 不该再走业务空间域名")
+        self.assertEqual("Bearer qwen-key", captured["authorization"])
+        self.assertEqual(wan3.api_key, "qwen-key")
         self.assertEqual(captured["async"], "enable")
         body = captured["body"]
         self.assertEqual("happywan-prime", body["model"])
@@ -288,9 +306,14 @@ class HappyWanSubmitTest(unittest.TestCase):
         self.assertNotIn("preset", body["parameters"])
         self.assertNotIn("prompt_extend", body["parameters"])
         self.assertEqual(3, len(body["input"]["media"]))
-        # 查询走同一个 host 的 /api/v1/tasks/{id}，poll_url 也是它。
-        self.assertEqual(task.poll_url, BAILIAN_HOST + TASK_PREFIX + "hw-1")
-        self.assertEqual("bailian", task.platform)
+        # 查询走**提交时那个 host** 的 /api/v1/tasks/{id}：路由改了 qwen 网关之后，
+        # poll_url 必须跟着换，否则任务查不到（下面那条显式 platform_name="bailian"
+        # 的仍解析到业务空间域名，证明 `platform_credentials` 这条路没坏）。
+        with patch.dict(os.environ, _env()):
+            _wan3 = resolve_plan("generate", local=False, fallback_url=QWEN_HOST,
+                                 fallback_key="qwen-key", env_path=None)
+        self.assertEqual(task.poll_url, _wan3.base_url + TASK_PREFIX + "hw-1")
+        self.assertEqual("qwen", task.platform)
         with patch.dict(os.environ, _env()):
             client.poll("hw-1", platform_name="bailian")
         self.assertEqual(captured["url"], BAILIAN_HOST + TASK_PREFIX + "hw-1")
@@ -433,18 +456,40 @@ class HappyWanSubmitTest(unittest.TestCase):
         self.assertEqual("extend", captured_ok["body"]["parameters"]["reference_task_type"])
         self.assertEqual("adaptive", captured_ok["body"]["parameters"]["ratio"])
 
-    def test_a_text_only_happywan_submit_still_routes_to_bailian(self):
+    def test_a_text_only_happywan_submit_routes_to_the_qwen_gateway(self):
         captured, client = self._client()
         with patch.dict(os.environ, _env()):
             client.submit_video("纯文生视频", duration=12, aspect_ratio="1:1", mode="preview-480")
-        self.assertEqual(captured["url"], BAILIAN_HOST + VIDEO_PATH)
+        with patch.dict(os.environ, _env()):
+            wan3 = resolve_plan("generate", local=False, fallback_url=QWEN_HOST,
+                                fallback_key="qwen-key", env_path=None)
+        self.assertEqual(wan3.base_url + VIDEO_PATH, captured["url"], "与 wan3 同网关")
         self.assertNotIn("media", captured["body"]["input"])
         self.assertEqual("auto", captured["body"]["parameters"]["reference_task_type"])
+
+    def test_rollback_to_bailian_needs_only_the_route_platform(self):
+        """把 route 的 platform 改回 `bailian` 就能切回业务空间域名——不用动包/参数体。
+
+        这条是**回滚安全网**：厂商官方文档写的是 happywan 只认
+        `{WorkspaceId}.{region}.maas.aliyuncs.com`。现在走 qwen 网关是用户决定，
+        前提是该网关会转发。一旦网关侧不认 `happywan-prime`，只改
+        `config/video_catalog.json` 里两条 route 的 platform 就得能回去，
+        `config/route_packs.json`、参数体、素材闸都不该跟着改。
+        """
+        fake_routes = {"preview-480": {"platform": "bailian", "model": "happywan-prime"}}
+        with patch.dict(os.environ, _env()), \
+                patch("AI.qwen_api.video_catalog.routes", return_value=fake_routes):
+            plan = resolve_plan("preview-480", local=False, fallback_url=QWEN_HOST,
+                                fallback_key="qwen-key", env_path=None)
+        self.assertEqual("bailian", plan.platform)
+        self.assertEqual(BAILIAN_HOST, plan.base_url)
+        self.assertEqual("sk-bailian-secret", plan.api_key)
+        self.assertEqual("happywan-prime", plan.model_id)
 
     def test_the_bailian_plan_never_leaks_a_minimax_preset(self):
         with patch.dict(os.environ, _env()):
             plan = resolve_plan("generate-720", local=False, fallback_url=QWEN_HOST, fallback_key="qwen-key")
-            self.assertEqual("bailian", plan.platform)
+            self.assertEqual("qwen", plan.platform)
             self.assertFalse(plan.emit_local_defaults)
             body = wire_parameters(
                 plan.parameters,
