@@ -418,8 +418,8 @@
       "status": "active",
       "inherits": "base",
       "label": {
-        "zh": "一次成片 · 45 秒",
-        "desc": "整片一条出，24fps，最多 70 个参考素材位；段缝门不适用。"
+        "zh": "HappyWan · 单段 ≤45 秒",
+        "desc": "单段最长 45 秒：45 秒内的片子一次出，更长自动分段（60 秒 2 段、5 分钟 7 段）。24fps，出片 480P。"
       },
       "_comment": "§9 Day-1 表第 1 行。protocol 的 bailian / happywan-prime 尚未注册进 config/video_catalog.json（P3 补，lint(check_catalog=True) 会点名）。P4 用 replace + prepend overlay，等价现状 h3 分支的「清单收缩 + adapter 置首」。frames_vs_reference_mutex=true 官方文档同样如此规定（首尾帧与参考素材不能同请求），与客户端全局硬拒（见顶部 _comment 第 15 条）同向。 generate 档已降到 preview-480（480P，0.45元/秒）：45 秒一发约 20 元；720P 档（generate-720，0.9元/秒，约 40 元/发）保留在 catalog 里但暂不挂，等质量对比后再定。",
       "alias_of": null,
@@ -520,12 +520,13 @@
           60
         ],
         "ref_slots": {
-          "image": 20,
+          "image": 8,
           "video": 3,
           "audio": 2
         },
-        "price_hint": "480P 0.45元/秒（preview 与 generate 同档）",
-        "badge": "高速"
+        "price_hint": "480P 0.45元/秒",
+        "badge": "高速",
+        "_ref_note": "image 写的是**当前交付能力**（MAX_SHOT_REFERENCES=8），不是厂商天花板（limits.ref.image=50）。S4 素材链路改造前不许把 50 露到界面上——机检与上传都按 8 判，写 50 就是让用户选一条兑现不了配额的路。"
       },
       "cost": {
         "per_second": {
@@ -603,7 +604,7 @@
       "inherits": "base",
       "label": {
         "zh": "万相 3.0 · 30 秒",
-        "desc": "= 今天的 h3 锁语义（出片走 Wan 3.0，壳用 wan7）。"
+        "desc": "单段最长 30 秒：30 秒内一次出，更长自动分段。与改造前的 h3 锁语义等价（出片走 Wan 3.0，壳用 wan7）。"
       },
       "_comment": "§9 Day-1 表第 2 行。frames_vs_reference_mutex 由 false 改 true：现网 AI/qwen_api/video.py:347-348 对所有走该客户端的路线全局硬拒「首尾帧 + 参考素材同请求」，end/seam_ledger.py:336-344 的 _first_frame() 也把 images 写死为空，原 false 是数据错（详见顶部 _comment 第 15 条）。alias_of 把旧锁值 h3 与空串映射到本包：pack_for_locks({\"model\": \"h3\"}) == \"wan3-30\"。limits.unit_seconds 与 config/video_catalog.json models.wan3.0-video 的 duration_min/max=2/30（含 duration_extra [-1]）同源。",
       "alias_of": {
@@ -697,7 +698,7 @@
           30
         ],
         "ref_slots": {
-          "image": 9,
+          "image": 8,
           "video": 5,
           "audio": 5
         },

@@ -51,9 +51,12 @@ class SubmitProfileTest(unittest.TestCase):
         from end.render_loop import normalize_video_submit_mode as mode
 
         happy = {"route": {"pack": "happywan-45"}}
-        self.assertEqual("generate-720", mode("generate", happy))
+        # 1637dae 把 happywan 的 generate 档从 generate-720 降到 preview-480
+        # （prime 720P 0.9元/秒 → 45 秒一发约 40 元；480P 0.45元/秒 → 约 20 元）。
+        # 两档现在同指 480P；`generate-720` 仍留在 catalog 里但没包挂它。
+        self.assertEqual("preview-480", mode("generate", happy))
         self.assertEqual("preview-480", mode("preview", happy))
-        self.assertEqual("generate-720", mode("draft", happy), "非法语义档仍落 generate 语义")
+        self.assertEqual("preview-480", mode("draft", happy), "非法语义档仍落 generate 语义")
         plain = {"route": {"pack": "wan3-30"}}
         self.assertEqual(("generate", "preview"), (mode("generate", plain), mode("preview", plain)))
         # 没有 locks / 没有包 → 语义档原样；非法语义档（"junk"）落 generate
