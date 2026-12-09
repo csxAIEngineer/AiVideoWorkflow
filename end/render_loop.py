@@ -370,12 +370,23 @@ def wait_rpc_exit(project_id, timeout=10.0):
     return True
 
 
-def normalize_video_submit_mode(value):
-    """Parameter profile for a clip submit. Retouch uses preview; a full render uses generate."""
+def normalize_video_submit_mode(value, locks=None):
+    """提交参数档。`preview`/`generate` 是**语义档**，真正发出去的档名由路线包决定。
+
+    P3 补的断链：`config/route_packs.json` 的 `protocol.profiles` 写着这条包用哪个
+    `config/video_catalog.json` 参数档（happywan-45 → `preview-480` / `generate-720`，
+    绑 bailian + happywan-prime），而这里过去只认两个字面，所以包选了、发出去还是 wan3。
+    包没登记特殊档 → 按原语义档走（是"这条包没有特殊档"，不是猜）。
+    """
     text = str(value or "").strip().lower()
-    if text in ("preview", "generate"):
-        return text
-    return "generate"
+    kind = text if text in ("preview", "generate") else "generate"
+    try:
+        from end.locks import route_submit_profile
+
+        profile = route_submit_profile(locks, kind)
+    except Exception:          # 包表读不到：退回语义档，行为与改前一致（不是拿常数冒充路线）
+        profile = ""
+    return str(profile or "").strip() or kind
 
 
 def empty_state():
@@ -1372,11 +1383,14 @@ class RenderContext(object):
         template=None,
         aspect="",
         video_submit_mode="generate",
+        locks=None,
     ):
         self.work_dir = Path(work_dir)
         self.template = template
         self.aspect = aspect or ""
-        self.video_submit_mode = normalize_video_submit_mode(video_submit_mode)
+        # locks 进来是为了让路线包决定档名（happywan-45 → generate-720），见 normalize_video_submit_mode
+        self.locks = locks if isinstance(locks, dict) else {}
+        self.video_submit_mode = normalize_video_submit_mode(video_submit_mode, self.locks)
         self.on_progress = on_progress
         self.project_id = project_id or ""
         self.icreat = icreat
@@ -2660,7 +2674,8 @@ def run_local_pipeline(
     """
     from end.locks import read_locks
 
-    assets, shots = collect_steps(spec, locks=read_locks(work_dir) if work_dir else None)
+    project_locks = read_locks(work_dir) if work_dir else {}
+    assets, shots = collect_steps(spec, locks=project_locks)
     from end.seam_ledger import seam_blocks_render
 
     blocked = seam_blocks_render(spec, shots)
@@ -2705,6 +2720,7 @@ def run_local_pipeline(
         template=template,
         aspect=aspect,
         video_submit_mode=video_submit_mode,
+        locks=project_locks,
     )
     if project_id:
         register_thread(project_id)

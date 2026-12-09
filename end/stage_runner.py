@@ -1399,36 +1399,33 @@ _FEED_LAST_CUT = (
 
 
 def effective_unit_max(locks=None):
-    """这一稿**生效**的单段上限（秒）= ``min(锁值档, 包口径)``，两个来源都不许单独胜出。
+    """这一稿**生效**的单段上限（秒）。只有一个来源：路线事实 ``locks.route_unit_max``。
 
-    * ``locks.pack_limit`` 认得旧锁值的 ``duration_variants``（2.0 = 15），但认不出直接写
-      pack id 的新路线（``happywan-45`` 不在 ``alias_of`` 里，它只会回默认那一格 30）；
-    * 路线包 ``limits.unit_seconds[1]`` 反过来是「一包两档」的并集上界（seedance = 30）。
+    P3 起 pack id 是 ``clip_limit`` / ``pack_limit`` / ``segment_limit`` 的一等身份（查表序
+    先 ``pack_index()``、命中即按包，否则走 ``pack_for_locks`` 的 ``alias_of`` 翻译，都不中才落
+    fallback），于是旧写法里「锁值档 × 包口径取小」那两套并存的来源合成了一格：
+    ``{"model": "happywan-45"}`` 与 ``{"route": {"pack": "happywan-45"}}`` 都回 45（旧行为回 30，
+    而同一节能力卡照包写 45 —— 就是「2.0 档提示词说 30 而 DP 按 15 分组」那个 bug 的新实例），
+    旧锁值 ``2.0`` 的 ``duration_variants`` 收窄档（15）也从同一格出。
 
-    取小：既不承诺 DP 没执行的额度，也不给模型比机检更宽的数字。
-
-    TODO(P2-划分裁决)：这里的 ``lock_value`` 走的是 ``locks.clip_limit(锁值)``，而
-    ``clip_limit`` **只认 alias_of 里那几个旧锁值**——`locks.model = "happywan-45"` 这种
-    直接写 pack id 的路线它认不出来，只会回默认格 30。于是在 45 秒路线上现在这稿提示词是
-    「能力卡说 45、指令行说 30」——正是本轮刚给 2.0 档修掉的那个 bug 的新实例（那次是
-    note 说 30 而 DP 按 15 分组）。交接划分裁决时这一行必须改成只读
-    ``route_facts(pack_id, total)["unit_max"]``（并按 ``packing.decider`` 决定谁在分组），
-    同时让 ``locks.clip_limit`` 也吃 pack id；两边同源之后，``min()`` 与上面那段
-    「本包多档并集口径」的补注都可以删掉。
+    认不出路线（未登记锁值 / 空槽 / 包表读不到）→ 回 ``pack_limit`` 那一格：那里是默认包的
+    unit ceiling（``DEFAULT_PACK_LIMIT``），与能力卡用的默认包同源，不是本文件新编的数字。
+    两侧的数一旦各说各话，``stage_instruction`` 的注入点直接抛 ``RouteNumberConflict``
+    （见 :func:`assert_card_matches_instruction`），不再静默发给模型。
     """
+    locks = locks or {}
     try:
-        lock_value = pack_limit(locks=locks or None)
-    except Exception:                                       # noqa: BLE001（包表读不到时锁值也没数）
-        lock_value = 0
-    try:
-        from locks import route_facts as _route_facts
+        from locks import route_unit_max
 
-        pack_value = (_route_facts(route_pack(locks), (locks or {}).get("duration_seconds")) or {}).get("unit_max")
+        value = route_unit_max(locks, locks.get("duration_seconds"))
+    except Exception:                                       # noqa: BLE001（包表读不到≠没上限）
+        value = 0
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
+        return value
+    try:
+        return pack_limit(locks=locks or None)
     except Exception:                                       # noqa: BLE001
-        pack_value = None
-    values = [v for v in (lock_value, pack_value)
-              if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0]
-    return min(values) if values else lock_value
+        return 0
 
 
 def feed_last_cut_line(locks=None):
@@ -1740,9 +1737,79 @@ def _card_seconds_text(value):
 
 
 def _with_capability_card(text, locks=None, stage="feed"):
-    """把能力卡作为独立小节挂在阶段指令末尾（空行分隔 = 节的结尾）。"""
+    """把能力卡作为独立小节挂在阶段指令末尾（空行分隔 = 节的结尾）。
+
+    注入点是**本轮的核心防回归**：同一节里的「最后一刀不超过 N 秒」与能力卡的单段上限必须
+    是同一个数。对不上就抛 ``RouteNumberConflict``——宁可这一稿发不出去，也不许再让模型同时
+    读到两个数（P2 的 2.0 档、P3 的 happywan-45 都是这么静默打脸的）。
+    """
     card = route_card_block(locks, stage)
-    return "\n\n".join(part for part in (str(text or "").rstrip(), card) if part)
+    out = "\n\n".join(part for part in (str(text or "").rstrip(), card) if part)
+    if card:
+        assert_card_matches_instruction(locks, out, card)
+    return out
+
+
+# 注入点自检读的就是我们**自己渲染的那两句**：文案一改正则就该红，正是要逼改措辞的人来看这条
+# 断言（不是通用中文数字解析）。``单段上限 N 秒`` 在卡里出现两次（段数那句 + 尾段那句），在
+# 收窄补注里出现第三次并排在最后 —— 取最后一个就是「本稿生效的那个数」。
+_LAST_CUT_SECONDS = re.compile(r"最后一刀不超过\s*(\d+(?:\.\d+)?)\s*秒")
+_CARD_UNIT_CAP = re.compile(r"单段上限\s*(\d+(?:\.\d+)?)\s*秒")
+_CARD_UNIT_WINDOW = re.compile(r"单段时长窗\s*\d+(?:\.\d+)?\s*[–—-]\s*(\d+(?:\.\d+)?)\s*秒")
+
+
+class RouteNumberConflict(ValueError):
+    """同一份提示词里路线数字打架（指令行 vs 能力卡）。抛，不静默发给了模型再让机检打脸。"""
+
+
+def card_unit_max(card_text=None):
+    """能力卡小节（含 ``duration_variants`` 收窄补注）**生效**的单段上限；卡没给数 → None。"""
+    text = str(card_text or "")
+    if not text:
+        return None
+    caps = _CARD_UNIT_CAP.findall(text) or _CARD_UNIT_WINDOW.findall(text)
+    if not caps:
+        return None
+    try:
+        return float(caps[-1])
+    except (TypeError, ValueError):
+        return None
+
+
+def assert_card_matches_instruction(locks=None, text="", card=""):
+    """断言指令行的秒数 == 同一 total 下能力卡里的 ``unit_max``；不一致 → ``RouteNumberConflict``。
+
+    三级取数，越靠前越硬：
+      1. 文里有「最后一刀不超过 N 秒」→ 比 **N**（``feed_last_cut_line`` 渲出来的那一格）；
+      2. 没有指令行的阶段（P1 剧本 / P3 分镜）→ 比 ``effective_unit_max(locks)``，也就是
+         机检与 DP 实际用的那一格；
+      3. 卡里压根没声明单段上限（包没写 ``limits.unit_seconds``、或没挂卡）→ 没得比，放行。
+    """
+    cap = card_unit_max(card)
+    if cap is None:
+        return None
+    found = _LAST_CUT_SECONDS.findall(str(text or ""))
+    source = "指令行「最后一刀不超过 N 秒」"
+    if not found:
+        value = effective_unit_max(locks)
+        if not isinstance(value, (int, float)) or isinstance(value, bool) or value <= 0:
+            return None
+        found = [value]
+        source = "effective_unit_max（机检/DP 实际生效的那一格）"
+    try:
+        got = float(found[-1])
+    except (TypeError, ValueError):
+        return None
+    if got == cap:
+        return got
+    raise RouteNumberConflict(
+        "路线数字打架：%s 写 %s 秒，同一稿的能力卡写 %s 秒（locks=%r）。"
+        "两边都必须只读路线包的 unit_max——改提示词数字请改 config/route_packs.json 与槽位，"
+        "不要在这一侧就地补一个常数。" % (
+            source, _card_seconds_text(got), _card_seconds_text(cap),
+            {k: (locks or {}).get(k) for k in ("model", "route", "duration_seconds")}
+            if isinstance(locks, dict) else locks)
+    )
 
 
 

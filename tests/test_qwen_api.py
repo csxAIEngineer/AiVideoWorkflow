@@ -1043,7 +1043,9 @@ class QwenMediaTest(unittest.TestCase):
         images = [{"role": "reference_image", "url": "https://cdn.example/ref.png"}]
         with patch.dict(os.environ, {"QWEN_API_KEY": "qwen-key", "TOKE_PLAN_QWEN_API_KEY": "plan-key"}):
             registry = video_registry()
-            self.assertEqual(set(registry["platforms"]), {"qwen", "omniref", "token-plan"})
+            # P3：百炼业务空间通道注册进来（happywan-45 包 protocol.platform=bailian）。
+            # 这条断言是「平台集合不许漂移」的钉，不是「只许有三个」的上限——扩平台就得同步这一行。
+            self.assertEqual(set(registry["platforms"]), {"qwen", "omniref", "token-plan", "bailian"})
             self.assertEqual(registry["models"]["minimax-h3"]["id"], "MiniMax/MiniMax-H3")
             self.assertEqual(registry["models"]["wan3.0-video"]["id"], "wan3.0-video")
             self.assertEqual(registry["profiles"]["minimax"]["resolution"], "768P")

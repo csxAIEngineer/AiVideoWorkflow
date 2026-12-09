@@ -2267,11 +2267,15 @@ def _lint_catalog(index: Dict[str, Any]) -> List[str]:
     return problems
 
 
-def lint(path: Optional[str] = None, check_catalog: bool = False, index_check: bool = True) -> List[str]:
+def lint(path: Optional[str] = None, check_catalog: bool = True, index_check: bool = True) -> List[str]:
     """问题清单，空 = 通过（风格照 ``extensibility.validate_capabilities``：只收集不抛）。
 
-    ``check_catalog=True`` 打开 §8 规则 3（协议键是否已注册进 ``config/video_catalog.json``
-    且 ``duration_*`` 与 ``limits.unit_seconds`` 同源）——P3 上 ``happywan-45`` 时再开。
+    ``check_catalog`` **默认开**（P3）：§8 规则 3 —— ``protocol.platform`` / ``protocol.model`` /
+    ``protocol.profiles.*`` 必须已注册进 ``config/video_catalog.json``，且该 model 的
+    ``duration_min/max`` 与包 ``limits.unit_seconds`` 同源。这条互校是「只改一边」老病的唯一
+    闸口：只改 catalog → 包还按 30 打包；只改包 → 提交被 API 拒。
+    ``False`` 是**显式逃生门**，只留给 catalog 不在盘上的打包形态（``_lint_catalog`` 在默认路径
+    下撞不到文件会报「缺 config/video_catalog.json」，而不是静默放行）。
     ``index_check`` 内部使用：``render_index`` 渲染时关掉它以避免自递归。
     """
     problems: List[str] = []
@@ -2621,8 +2625,11 @@ def _summary_row(pid: str, merged: Dict[str, Any]) -> str:
 def render_index(path: Optional[str] = None, problems: Optional[List[str]] = None) -> str:
     """``docs/schema/pack-skill-index.md`` 全文。
 
-    ``problems`` 为 None 时自行调用 ``lint(path, index_check=False)``——索引里的 lint 段
-    永远不含「索引过期」这一条自身，``lint()`` 的 index_check 因此可以稳定比对。
+    ``problems`` 为 None 时自行调用 ``lint(path, index_check=False, check_catalog=False)``：
+    索引里的 lint 段永远不含「索引过期」这一条自身（否则自递归），也不含 catalog 互校项——
+    ``lint()`` 的 index_check 是**在 extend catalog 之前**渲染期望全文比对的（见 :func:`lint`
+    末尾两段顺序），生成物若把这些条目写进去就会与期望永远不同步，变成「改了 catalog 就既红
+    互校又红索引」的死循环。盘上没有 catalog 的那条打包形态同理：索引只报数据形状。
     """
     packs = load_packs(path)
     index = pack_index(path)
@@ -2630,7 +2637,7 @@ def render_index(path: Optional[str] = None, problems: Optional[List[str]] = Non
     edges = binding_edges(path)
     reverse = reverse_index(path)
     if problems is None:
-        problems = lint(path, index_check=False)
+        problems = lint(path, index_check=False, check_catalog=False)
 
     lines: List[str] = []
     lines.append("<!-- PACK-SKILL-Index:START（生成物，勿手改 · scripts/gen_pack_skill_index.py）-->")

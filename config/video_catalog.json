@@ -1,8 +1,8 @@
 {
-  "_comment": "出镜正式配置，随仓库提交。进程默认读这一份。preview 和 generate 都走 qwen 上的 wan3.0-video、480P。default_video 是路线没写 platform 时的回退：cloud 用 qwen，local 用 omniref。MiniMax-H3、qwen、omniref 和 minimax 参数档都还在。密钥放 .env，不要写进这个文件。以 _ 开头的键只是说明。",
+  "_comment": "出镜正式配置，随仓库提交。进程默认读这一份。preview 和 generate 都走 qwen 上的 wan3.0-video、480P。default_video 是路线没写 platform 时的回退：cloud 用 qwen，local 用 omniref。MiniMax-H3、qwen、omniref、minimax 参数档、百炼（bailian）和 happywan 两条模型都在这份表里。密钥放 .env，不要写进这个文件。以 _ 开头的键只是说明。",
   "default_video": "cloud",
   "platforms": {
-    "_comment": "qwen 用 QWEN_API_KEY 和 config/qwen.json 的主机（当前是测试主机 https://maas.qianwenaiapi.com）。token-plan 仍保留，用 TOKE_PLAN_QWEN_API_KEY。omniref 是本地 MiniMax。",
+    "_comment": "qwen 用 QWEN_API_KEY 和 config/qwen.json 的主机（当前是测试主机 https://maas.qianwenaiapi.com）。token-plan 仍保留，用 TOKE_PLAN_QWEN_API_KEY。omniref 是本地 MiniMax。bailian 是阿里云百炼的业务空间通道：协议仍是 dashscope async video-synthesis，换的是域名和密钥——host 读 DASHSCOPE_BASE_URL，没配就用 HAPPYWAN_WORKSPACE_ID + HAPPYWAN_REGION 拼 https://{workspace}.{region}.maas.aliyuncs.com/compatible-mode/v1 再剥后缀；两者缺一律报错，不回落公共 dashscope（官方不支持，模型/Endpoint/Key 还必须同地域）。auth 读 DASHSCOPE_API_KEY。",
     "qwen": {
       "adapter": "dashscope",
       "host": "qwen",
@@ -23,10 +23,17 @@
       "auth": "token-plan",
       "media": "open",
       "emit_local_defaults": false
+    },
+    "bailian": {
+      "adapter": "dashscope",
+      "host": "bailian",
+      "auth": "dashscope",
+      "media": "open",
+      "emit_local_defaults": false
     }
   },
   "models": {
-    "_comment": "wan3.0-video 是当前 preview/generate 用的模型。minimax-h3 仍保留。duration_* 和 emit 不进请求体。wan3 不发送 watermark 和 preset。prompt_extend 只有参数档写了才发送。",
+    "_comment": "wan3.0-video 是当前 preview/generate 用的模型。minimax-h3 仍保留。happywan-prime 是 happywan-45 路线包（config/route_packs.json）的模型，45 秒一次成片；happywan 是同窗口的标准版。duration_* / resolutions / media_limits / emit 都不进请求体，它们是客户端的校验与发送面。wan3 不发送 watermark 和 preset；happywan 不发送 MiniMax 专用的 preset。prompt_extend 只有参数档写了才发送。",
     "minimax-h3": {
       "id": "MiniMax/MiniMax-H3",
       "duration_min": 4,
@@ -38,16 +45,65 @@
       "duration_min": 2,
       "duration_max": 30,
       "duration_extra": [-1],
+      "media_limits": {
+        "reference_image": 9,
+        "reference_video": 5,
+        "reference_audio": 5
+      },
       "emit": ["resolution", "ratio", "duration", "prompt_extend"]
+    },
+    "happywan-prime": {
+      "id": "happywan-prime",
+      "duration_min": 2,
+      "duration_max": 45,
+      "duration_extra": [-1],
+      "resolutions": ["480P", "720P", "1080P"],
+      "media_limits": {
+        "reference_image": 50,
+        "reference_video": 10,
+        "reference_video_seconds": 45,
+        "reference_audio": 10,
+        "reference_audio_seconds": 45
+      },
+      "emit": ["resolution", "ratio", "duration", "reference_task_type", "audio", "return_last_frame", "output_format", "watermark"]
+    },
+    "happywan": {
+      "id": "happywan",
+      "duration_min": 2,
+      "duration_max": 45,
+      "duration_extra": [-1],
+      "resolutions": ["480P", "720P", "1080P"],
+      "media_limits": {
+        "reference_image": 50,
+        "reference_video": 10,
+        "reference_video_seconds": 45,
+        "reference_audio": 10,
+        "reference_audio_seconds": 45
+      },
+      "emit": ["resolution", "ratio", "duration", "reference_task_type", "audio", "return_last_frame", "output_format", "watermark"]
     }
   },
   "profiles": {
-    "_comment": "preview / generate 是 wan3 的分辨率。minimax 保留原来的 768P 参数档。ratio、duration 不写就用这一镜；带图时调用方传入空画幅，客户端写成 adaptive。",
+    "_comment": "preview / generate 是 wan3 的分辨率。minimax 保留原来的 768P 参数档。ratio、duration 不写就用这一镜；带图时调用方传入空画幅，客户端写成 adaptive。preview-480 / generate-720 是 happywan-45 专用的两档，必须单开：45 秒 720P 一次成片是按秒计费的正式出片，480P 只是省成本的预览/校色档，两者共用一个 profile 会让预览把 45 秒 720P 的钱花掉；reference_task_type 不在这里写死，由提交侧按本次素材组成定（auto=文生/图生，reference=参考生视频），edit 与 extend 是成本决策、只能由调用方显式传。",
     "preview": {
       "resolution": "480P"
     },
     "generate": {
       "resolution": "480P"
+    },
+    "preview-480": {
+      "resolution": "480P",
+      "audio": true,
+      "return_last_frame": false,
+      "output_format": "mp4",
+      "watermark": false
+    },
+    "generate-720": {
+      "resolution": "720P",
+      "audio": true,
+      "return_last_frame": true,
+      "output_format": "mp4",
+      "watermark": false
     },
     "minimax": {
       "resolution": "768P",
@@ -56,7 +112,7 @@
     }
   },
   "routes": {
-    "_comment": "当前 preview 和 generate 都走 qwen + wan3.0-video（API Key）。改回 token-plan：platform 写 token-plan。改回 MiniMax：platform 写 qwen 或 omniref，model 写 minimax-h3，参数档用 minimax，或把 preview/generate 的 resolution 改回 768P。",
+    "_comment": "当前 preview 和 generate 都走 qwen + wan3.0-video（API Key），这条默认路线在 P3 不变：happywan 由 config/route_packs.json 的 happywan-45 包选（protocol.profiles 就指向 preview-480 / generate-720 这两个提交档，本表给它们绑 bailian + happywan-prime）。改回 token-plan：platform 写 token-plan。改回 MiniMax：platform 写 qwen 或 omniref，model 写 minimax-h3，参数档用 minimax，或把 preview/generate 的 resolution 改回 768P。preview-480 / generate-720 必须在这绑死：不绑的话它们会落进「route 没写 model 就用默认模型」的旧回退，把 happywan 的档静默发成 MiniMax/MiniMax-H3。",
     "preview": {
       "platform": "qwen",
       "model": "wan3.0-video"
@@ -64,6 +120,14 @@
     "generate": {
       "platform": "qwen",
       "model": "wan3.0-video"
+    },
+    "preview-480": {
+      "platform": "bailian",
+      "model": "happywan-prime"
+    },
+    "generate-720": {
+      "platform": "bailian",
+      "model": "happywan-prime"
     }
   }
 }

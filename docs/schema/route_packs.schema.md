@@ -85,7 +85,7 @@ P0 边界：**只新增不接线**。`slice_context.py` / `registry.py` / `end/*
 | `status` | `base\|new\|active\|deprecated\|removed` | 必填 | `base` = 只供 `inherits`，不可被选（`resolve_*` 直接抛）；`removed` 不得留 `clients` |
 | `inherits` | str\|null | null | 父包 id。成环 / 指向未知包 → `PackError` |
 | `label` | `{zh, desc}` | `{}` | `deprecated` 包必须写 `label.desc`（留着的技术理由） |
-| `alias_of` | `{旧锁值: pack_id}` | `{}` | 兼容层，`pack_for_locks()` 消费。旧值 `h3`/`""` → `wan3-30`；`2.5`/`2.0` → `seedance-prompts` |
+| `alias_of` | `{旧锁值: pack_id}` | `{}` | 兼容层，`pack_for_locks()` 消费。旧值 `h3`/`""` → `wan3-30`；`2.5`/`2.0` → `seedance-prompts`。**它只是"旧标签怎么落到包上"，不是"哪些包可被读到"**：P3 起 `locks.clip_limit` / `pack_limit` / `segment_limit` / `route_unit_max` 先查 `pack_index()`（身份直接是 pack id 就按包），再走 `alias_of`，都不中才落 fallback——所以没有 `alias_of` 条目的 `happywan-45` / `minih3-15` 也拿得到自己的 45 / 15，不再恒回默认格 30 |
 | `clients` | `[basic\|pro\|mini]` | `[]` | 出现在哪些端 |
 | `tier` | str | "" | 套餐闸门占位（仓库暂无分层） |
 | `limits` | obj | `{}` | ① 数值能力，唯一数字源（见 §2.1） |
@@ -335,9 +335,9 @@ lint 侧还欠两条红（§9 规则 20，**待落**）：`when.task` 取 `asset
 | `resolve_slots(pack_id, stage="P4", path=None, task=None)` | dict | 见 §5.3；派生值里**只有 `seam_gate` 进槽表**（§7 约束 4）。**不对称要记**：本函数与 `render_capability_card` 的 `stage` 缺省**仍是 `"P4"`**（只有 `resolve_files` 改成了 `None`），P1 接线时槽表调用方一律显式传 `stage=` |
 | `derive_pack_facts(pack_id, total_seconds=None, path=None)` | dict | §7 的 **8 个键**，顺序稳定；`total_seconds` 缺失/≤0 **不抛**，依赖总时长的项给保守值 |
 | `render_capability_card(pack_id, total_seconds=None, stage="P4", path=None)` | str | 数字只来自 `limits` + `derive_pack_facts` + `packing`；无模型名、无残留占位符、缺 total 时相关句子整条不写 |
-| `pack_for_locks(locks)` | str | 旧锁值 → pack id（走 `alias_of`，可传 dict 的 `route.pack`/`pack`/`model`） |
+| `pack_for_locks(locks)` | str | 旧锁值 → pack id（走 `alias_of`，可传 dict 的 `route.pack`/`pack`/`model`）。**给数请走 locks 侧的对偶入口 `locks.route_unit_max(pack_id_or_lock, total_seconds)`**：它接同一个身份（pack id 与旧锁值平级、`route.pack` 优先），返回该路线该总时长下的有效单段上限，认不出路线给 `0`（不拿兜底常数冒充路线上限）；`end/stage_runner.effective_unit_max` 只读它 |
 | `reverse_index(path=None)` | dict | `{skill_id: [pack_id,...]}`，含继承来的边 |
-| `lint(path=None)` | `[str]` | 空 = 通过；额外 kwarg：`check_catalog`（§9 规则 11）、`index_check` |
+| `lint(path=None)` | `[str]` | 空 = 通过；额外 kwarg：`check_catalog`（**默认 `True`** = catalog 互校在默认口径里就查，`False` 只留给 catalog 不在盘上的打包形态；§9 规则 11）、`index_check` |
 | `render_index(path=None)` | str | `docs/schema/pack-skill-index.md` 全文 |
 | `digest(pack)` | str | `sha256(version+bindings+limits+caps)`，`sort_keys` 规范化；`_` 前缀键剔除（[`digest`](../../pack_resolver.py)）。**已知口子：`packing` 不在 digest 输入里**——改裁决契约不翻摘要，而 `locks.json.route.digest` 是快照复现的抓手（设计稿 §6），要么把 `packing` 并入摘要输入，要么在 §6 说明"digest 不复现裁决口径"；现状是前者未做、也无人写明，别当它不存在 |
 | `gap_report(path=None)` / `lint_hints(path=None)` | dict / list | 缺口与提示，不进 lint 失败清单 |
@@ -366,7 +366,7 @@ lint 侧还欠两条红（§9 规则 20，**待落**）：`when.task` 取 `asset
 8. 原文级壳缺口必须登记（§6）。
 9. md 正文的 `{{slot}}` 占位符都要有槽来源（P0 实测 0 处命中）。
 10. `docs/schema/pack-skill-index.md` 与数据一致（过期即红）。
-11. 可选 `check_catalog=True`：`protocol.platform/model/profiles` 已注册进 `config/video_catalog.json`，且 `duration_min/max` 与 `limits.unit_seconds` 同源。
+11. **`check_catalog` 默认 `True`（P3 起不再"可选开"）**：逐包校四条键——`protocol.platform` ∈ `catalog.platforms`、`protocol.model` ∈ `catalog.models`、该 model 的 `duration_min/max` 与包 `limits.unit_seconds` **同源**（`[0]↔duration_min`、`[1]↔duration_max`）、`protocol.profiles.*` 的每个档名 ∈ `catalog.profiles`。这一条是"只改一边"老病的唯一闸口：只改 catalog → 包还按旧上界打包（45 被拆成 30+15），只改包 → 提交被 API 拒。判点 [`_lint_catalog`](../../pack_resolver.py)。**`check_catalog=False` 是留给"catalog 不在盘上"的打包形态的显式逃生门**（不是默认）：默认口径下 catalog 缺失 = 一条红项 `缺 config/video_catalog.json`，绝不静默放行。真实数据现状：默认口径 0 红（`bailian` / `happywan-prime` / `preview-480` / `generate-720` 已注册），反向证据（删任一条键必须逐条点名）钉在 `tests/test_p3_packid.py::LintCatalogByDefaultTest`。
 12. **派生量残留 = 红**：**数据键** `caps.seam_gate`、`caps.unit_is_film`、`limits.pack_target`、`ui.duration_presets` 出现即红（[`REMOVED_DERIVED_FIELDS`](../../pack_resolver.py)），扫 pack 正文与 `pack.slots`。唯一的产地是 `derive_pack_facts`（§7）。**引用不算残留**：`requires` / `slots[*].from` 写 `facts.seam_gate` 或裸别名 `seam_gate` 是正路（§5.2）。
 13. **`packing` 契约**（§2.3）：每条包（含 `base`）必给该块、**六个键齐**（`prefer`/`decider`/`fallback`/`max_repair`/`escalate_to`/`target_override`）；`prefer ∈ {fewest_units, fill_target, short_cuts}`、`decider ∈ {model, dp}`、`fallback ∈ {dp, none}`、`escalate_to ∈ {storyboard, feed, none}`，越枚举红；`decider=model` 时 `fallback` 越域红（`none` 合法 = 无算术兜底、L3 直接 escalate）；`max_repair` 必须是 `{fast, refine}` 两个 `0..5` 的整数，`fast > fast-stage-revise.budget.model`（现 1）或 `refine > REPAIR_LIMIT`（现 3）红（"不得超过"，不是"必须等于"）。**`dp + dp` 红（自己兜自己）与 `decider=model` 但 `caps.frames_vs_reference_mutex ≠ true` 红（互斥是客户端全局硬拒，见 [AI/qwen_api/video.py:347-348](../../AI/qwen_api/video.py#L347-L348)）均已落 `_lint_packing`**，由测试 `L⑦`/`L⑧` 反向钉住（§2.3 规则 2）。
 14. **能力卡自检**：每条**可选**包 × `total ∈ {None, 45, 60}` 渲染一遍（[`_lint_capability_cards`](../../pack_resolver.py)），产物含模型名（沿用设计稿 §8 规则 7 的禁词表）或残留 `{{` / `}}` 即红；**渲染抛 `PackError` 同样红**——卡必须在无项目上下文下渲染得出，所以 `derive_pack_facts` 对缺 total 的情形是**返回保守值而不是抛错**（§7 约束 1），不许把渲染路径炸掉。

@@ -22,6 +22,12 @@ omniref are platforms. MiniMax/MiniMax-H3 is a model id. A route binds
 one profile to one platform and one model. Omitting the profile selects
 generate. An empty route keeps this client's host and MiniMax/MiniMax-H3.
 
+bailian 是第三个平台：同一套 DashScope async video-synthesis 协议，换的是
+域名（百炼业务空间专属域名，AI.qwen_api.client.resolve_bailian_host）和密钥
+（DASHSCOPE_API_KEY），以及 happywan 那条模型的参数面——reference_task_type /
+audio / return_last_frame / output_format 发，MiniMax 专用的 preset 绝不发。
+参考素材的条数与总时长按模型的 media_limits 在发出前拦。
+
 The shipped routes are config/video_catalog.json. A missing field keeps
 the built-in value. API keys stay in .env.
 """
@@ -44,6 +50,8 @@ from AI.qwen_api.video_catalog import (
     DASH_SCOPE_SUBMIT_PATH,
     describe_profile,
     enforce_media,
+    enforce_media_limits,
+    media_role,
     platform_credentials,
     resolve_model_id,
     resolve_plan,
@@ -164,8 +172,12 @@ def video_duration(duration, model=None):
     """Shot length for the selected model.
 
     A model record may set duration_min, duration_max, and duration_extra
-    (wan3.0-video uses 2–30 or -1). Missing bounds default to the Wan 2–30
-    window. MiniMax stays 4–15 when that record is selected.
+    (wan3.0-video is 2–30 or -1, happywan-prime is 2–45 or -1). MiniMax stays
+    4–15 when that record is selected.
+
+    没登记 duration_* 的模型（裸 model id）落 2–30 的收口，但文案不再冒充某条
+    Wan 区间：它写清楚「未登记」，否则报错会把人引到 config/video_catalog.json
+    里根本没写过的那条路线上。已登记的新模型一律带自己的边界，走不到这里。
     """
     record = model or {}
     has_bounds = "duration_min" in record or "duration_max" in record
@@ -186,7 +198,11 @@ def video_duration(duration, model=None):
     else:
         message = "duration 必须是 %s 到 %s 的整数" % (lo, hi)
     if not has_bounds and not extra:
-        message = "duration 必须是 2 到 30 的整数"
+        name = str(record.get("id") or "").strip() or "未登记模型"
+        message = (
+            "%s 没有登记 duration 区间，先按 2 到 30 的整数收口"
+            "（请在 config/video_catalog.json 的 models 里补 duration_min / duration_max）" % name
+        )
         lo, hi = 2, 30
     try:
         seconds = int(duration)
@@ -267,7 +283,105 @@ def build_video_parameters(mode, aspect_ratio, duration, local, env_path=None):
 
 
 # Keys the model emit list can turn on or off. Other profile fields still pass through.
-_EMIT_KEYS = frozenset(("resolution", "ratio", "duration", "watermark", "preset", "prompt_extend"))
+# 后四个是 HappyWan 的参数面：模型 emit 没写就绝不能进请求体（MiniMax / wan3 都不认）。
+_EMIT_KEYS = frozenset((
+    "resolution",
+    "ratio",
+    "duration",
+    "watermark",
+    "preset",
+    "prompt_extend",
+    "reference_task_type",
+    "audio",
+    "return_last_frame",
+    "output_format",
+))
+# HappyWan 的 reference_task_type 四态（官方表）。
+REFERENCE_TASK_TYPES = ("auto", "reference", "edit", "extend")
+OUTPUT_FORMATS = ("mp4", "mov")
+# 只收布尔的 HappyWan 参数。写 1/0 之外的字符串按「参数写错了」报，不静默转真。
+_BOOLEAN_EMIT_KEYS = frozenset(("audio", "return_last_frame"))
+
+
+def _flag(field, value):
+    if isinstance(value, bool):
+        return value
+    if value in (0, 1):
+        return bool(value)
+    text = str(value).strip().lower()
+    if text in ("false", "0", "no", "off"):
+        return False
+    if text in ("true", "1", "yes", "on"):
+        return True
+    raise QwenError("parameters.%s 必须是布尔值（实测 %r）" % (field, value))
+
+
+def _media_types(media):
+    """素材类名列表。原始 role 与规范化后的 type 都认，两条调用路径共用。"""
+    return [media_role(item) for item in media or [] if isinstance(item, dict)]
+
+
+def resolve_reference_task_type(media=None, requested=None):
+    """谁定 reference_task_type：调用方显式给就用，没给就按本次 media 组成推。
+
+    官方四态里 auto 只管文生 / 图生视频，参考生视频必须写 reference——所以
+    「带不带 reference_*」就能把两者分开，不需要在参数档里替每条路线写死。
+    edit / extend 是成本与输入形态的决定，属于上层（段缝账 / P4）的授权，
+    只能由调用方显式传，这里不替它推。
+    """
+    text = str(requested or "").strip().lower()
+    if text:
+        if text not in REFERENCE_TASK_TYPES:
+            raise QwenError(
+                "parameters.reference_task_type 只能是 auto、reference、edit、extend（实测 %r）" % (requested,)
+            )
+        return text
+    return "reference" if REFERENCE_ROLES.intersection(_media_types(media)) else "auto"
+
+
+def enforce_reference_task_type(task_type, parameters, media=None, model_id=None):
+    """四态各自的硬约束，发出前判（官方：edit 锁 adaptive/-1，extend 只吃 reference_video）。"""
+    name = str(model_id or "该模型").strip() or "该模型"
+    types = _media_types(media)
+    if task_type == "edit":
+        if parameters.get("ratio") != "adaptive" or parameters.get("duration") != -1:
+            raise QwenError(
+                "%s 的 reference_task_type=edit 必须 ratio=adaptive 且 duration=-1，"
+                "实测 ratio=%r、duration=%r" % (name, parameters.get("ratio"), parameters.get("duration"))
+            )
+        return task_type
+    if task_type == "extend":
+        if parameters.get("ratio") != "adaptive":
+            raise QwenError(
+                "%s 的 reference_task_type=extend 必须 ratio=adaptive，实测 ratio=%r"
+                % (name, parameters.get("ratio"))
+            )
+        extra = sorted(set(types) - {"reference_video"})
+        if not types or extra:
+            shown = "、".join(sorted(set(types))) if types else "（无素材）"
+            raise QwenError(
+                "%s 的 reference_task_type=extend 只能带 reference_video，实测 %s" % (name, shown)
+            )
+        return task_type
+    if task_type == "auto":
+        mixed = sorted(set(types) & set(REFERENCE_ROLES))
+        if mixed:
+            raise QwenError(
+                "%s 的 reference_task_type=auto 只用于文生 / 图生视频，实测带了 %s，应改 reference"
+                % (name, "、".join(mixed))
+            )
+    return task_type
+
+
+def _check_resolution_tier(resolution, model):
+    """模型登记了 resolutions 就按它拦；没登记 = 不检查（沿用旧行为）。"""
+    tiers = (model or {}).get("resolutions")
+    if not tiers:
+        return resolution
+    allowed = [str(item) for item in tiers]
+    if resolution not in allowed:
+        raise QwenError("resolution 只能是 %s 之一，实测 %s" % ("/".join(allowed), resolution))
+    return resolution
 
 
 def _allows(allowed, key):
@@ -276,12 +390,14 @@ def _allows(allowed, key):
     return key not in _EMIT_KEYS
 
 
-def wire_parameters(spec, emit_local_defaults, aspect_ratio, duration, allowed=None, model=None):
+def wire_parameters(spec, emit_local_defaults, aspect_ratio, duration, allowed=None, model=None, media=None):
     """Fill ratio and duration from the shot. Route fields never enter the body.
 
     allowed is the model emit list. MiniMax sends watermark and, on OmniRef,
     preset. wan3.0-video sends resolution, ratio, duration, and prompt_extend
-    only when that field is present on the profile.
+    only when that field is present on the profile. HappyWan sends its own
+    surface (reference_task_type / audio / return_last_frame / output_format /
+    watermark) and never preset.
     """
     if spec.get("ratio") is None:
         ratio = video_ratio(aspect_ratio)
@@ -293,7 +409,10 @@ def wire_parameters(spec, emit_local_defaults, aspect_ratio, duration, allowed=N
         seconds = video_duration(spec.get("duration"), model)
     parameters = {}
     if _allows(allowed, "resolution"):
-        parameters["resolution"] = _text_parameter("resolution", spec.get("resolution"))
+        parameters["resolution"] = _check_resolution_tier(
+            _text_parameter("resolution", spec.get("resolution")),
+            model,
+        )
     if _allows(allowed, "ratio"):
         parameters["ratio"] = ratio
     if _allows(allowed, "duration"):
@@ -308,8 +427,28 @@ def wire_parameters(spec, emit_local_defaults, aspect_ratio, duration, allowed=N
             continue
         if not _allows(allowed, key):
             continue
+        if key == "output_format":
+            parameters[key] = _output_format(value)
+            continue
+        if key in _BOOLEAN_EMIT_KEYS:
+            parameters[key] = _flag(key, value)
+            continue
+        if key == "reference_task_type":
+            continue          # 由本次 media 组成统一定，见下
         parameters[key] = value
+    if allowed is not None and "reference_task_type" in allowed:
+        task_type = resolve_reference_task_type(media, spec.get("reference_task_type"))
+        parameters["reference_task_type"] = task_type
+        if media is not None:
+            enforce_reference_task_type(task_type, parameters, media, (model or {}).get("id"))
     return parameters
+
+
+def _output_format(value):
+    text = str(value or "").strip().lower()
+    if text not in OUTPUT_FORMATS:
+        raise QwenError("parameters.output_format 只能是 mp4 或 mov（实测 %r）" % (value,))
+    return text
 
 
 class VideoTask(object):
@@ -383,11 +522,17 @@ class QwenVideoClient(object):
         idempotency_key=None,
         timeout=180,
         mode=None,
+        parameters=None,
     ):
         """Submit one clip. mode selects a parameter profile. Omitted mode is generate.
 
         The caller model is ignored. The route supplies the model id and the
         platform supplies the host, bearer, and protocol.
+
+        ``parameters`` is the per-submit override channel: only the keys the
+        selected model emits survive, so it cannot smuggle MiniMax's preset
+        into a HappyWan body. reference_task_type 走这里显式指定（edit / extend
+        是成本决策，必须由上层授权，程序不替它推）。
         """
         del model, idempotency_key
         prompt = str(text or "").strip()
@@ -401,7 +546,24 @@ class QwenVideoClient(object):
             fallback_key=self.client.api_key,
             env_path=self.env_path,
         )
+        if parameters:
+            if not isinstance(parameters, dict):
+                raise QwenError("parameters 覆盖必须是对象")
+            # 覆盖通道只走这条模型 emit 过的键。参数档的自定义字段照旧透传，
+            # 但一次调用不该能把 MiniMax 的 preset 塞进 happywan 的请求体。
+            emit = [str(item) for item in (plan.model.get("emit") or [])]
+            foreign = [str(key) for key in parameters if str(key) not in emit]
+            if foreign:
+                raise QwenError(
+                    "%s 不接受参数 %s（这条模型只发 %s）"
+                    % (plan.model_id, "、".join(foreign), "、".join(emit) or "无")
+                )
+            plan.parameters = dict(plan.parameters)
+            plan.parameters.update(parameters)
         enforce_media(media, plan.media)
+        # 条数 / 总时长按这条路线的 media_limits 判。传原始素材表：_media() 只留
+        # type 和 url，本地知道的素材时长（reference_video 的秒数）进不了请求体。
+        enforce_media_limits(images, plan.model.get("media_limits"), plan.model_id)
         parameters = wire_parameters(
             plan.parameters,
             plan.emit_local_defaults,
@@ -409,6 +571,7 @@ class QwenVideoClient(object):
             duration,
             allowed=plan.model.get("emit"),
             model=plan.model,
+            media=media,
         )
         body = {
             "model": plan.model_id,

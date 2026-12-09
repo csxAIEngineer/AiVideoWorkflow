@@ -1,4 +1,10 @@
-"""Shared Qwen HTTP client. Test uses QWEN_API_KEY. Token Plan uses TOKE_PLAN_QWEN_API_KEY."""
+"""Shared Qwen HTTP client. Test uses QWEN_API_KEY. Token Plan uses TOKE_PLAN_QWEN_API_KEY.
+
+The 百炼 (bailian) channel reuses this client on a different host and bearer:
+resolve_bailian_host reads DASHSCOPE_BASE_URL, or builds the required
+workspace domain from HAPPYWAN_WORKSPACE_ID + HAPPYWAN_REGION. It never
+falls back to the public dashscope host, which does not serve video jobs.
+"""
 
 import json
 import os
@@ -45,6 +51,17 @@ QWEN_KEY_VARS = {
     "prod": "TOKE_PLAN_QWEN_API_KEY",
 }
 _HOST_SUFFIXES = ("/compatible-mode/v1", "/api/v1")
+# 百炼（bailian）业务空间通道。官方只认 {WorkspaceId}.{region}.maas.aliyuncs.com
+# 这一种域名：公共 dashscope.aliyuncs.com 不支持出镜模型，且模型 / Endpoint /
+# API Key 必须同地域。所以这里宁可乐观报错，也不回落到公共域名。
+BAILIAN_API_KEY_VAR = "DASHSCOPE_API_KEY"
+BAILIAN_BASE_URL_VAR = "DASHSCOPE_BASE_URL"
+BAILIAN_WORKSPACE_VAR = "HAPPYWAN_WORKSPACE_ID"
+BAILIAN_REGION_VAR = "HAPPYWAN_REGION"
+BAILIAN_DOMAIN_TEMPLATE = "https://%s.%s.maas.aliyuncs.com"
+BAILIAN_CHAT_SUFFIX = "/compatible-mode/v1"
+# 公共域名（含国际站）一律拒绝：它们看起来能用，实际会在提交时被拒。
+BAILIAN_PUBLIC_HOSTS = ("dashscope.aliyuncs.com", "dashscope-intl.aliyuncs.com")
 _ENV_ALIASES = {
     "test": "test",
     "testing": "test",
@@ -169,6 +186,87 @@ def describe_qwen_target(env_path=None):
     labels = {"test": "测试", "prod": "生产", "custom": "自定义"}
     name = active_qwen_env(env_path)
     return "千问 %s %s/compatible-mode/v1" % (labels.get(name, name), resolve_qwen_host(env_path))
+
+
+def bailian_workspace_host(workspace, region):
+    """业务空间专属域名（不含后缀）。两个值任一为空就报错，不猜公共域名。"""
+    space = str(workspace or "").strip().rstrip("/")
+    zone = str(region or "").strip().rstrip("/")
+    missing = []
+    if not space:
+        missing.append(BAILIAN_WORKSPACE_VAR)
+    if not zone:
+        missing.append(BAILIAN_REGION_VAR)
+    if missing:
+        raise QwenError(
+            "百炼出镜缺业务空间信息：%s 未配置。配好这两个变量，或直接写 "
+            "%s=https://<{workspaceId}>.<{region}>.maas.aliyuncs.com%s。"
+            "公共 dashscope.aliyuncs.com 不出 happywan 的片，所以不会回落。"
+            % (
+                "、".join(missing),
+                BAILIAN_BASE_URL_VAR,
+                BAILIAN_CHAT_SUFFIX,
+            )
+        )
+    for name, value in ((BAILIAN_WORKSPACE_VAR, space), (BAILIAN_REGION_VAR, zone)):
+        if any(ch in value for ch in ("/", " ", "@", ":")):
+            raise QwenError("%s 只能是业务空间 ID 或地域名本身，不要带协议和路径（实测 %r）" % (name, value))
+    return BAILIAN_DOMAIN_TEMPLATE % (space.lower(), zone.lower())
+
+
+def _is_public_bailian_host(host):
+    lowered = str(host or "").strip().lower()
+    authority = lowered.split("://")[-1].split("/")[0]
+    return any(
+        authority == public or authority.endswith("." + public)
+        for public in BAILIAN_PUBLIC_HOSTS
+    )
+
+
+def resolve_bailian_host(env_path=None):
+    """百炼主机（host only）。DASHSCOPE_BASE_URL 优先，其次业务空间 ID + 地域拼域名。
+
+    与 resolve_qwen_host 同一套剥后缀规则（normalize_host 剥掉
+    /compatible-mode/v1 与 /api/v1），调用方再拼 /api/v1/services/... 与
+    /api/v1/tasks/{id}，两条路径共用一个 host。读不到配置就报错：
+    公共域名不出片，回落到它只会把失败推迟到厂商侧。
+    """
+    del env_path
+    explicit = str(os.environ.get(BAILIAN_BASE_URL_VAR) or "").strip()
+    if explicit:
+        if _is_public_bailian_host(explicit):
+            raise QwenError(
+                "%s 指向了公共域名（%s）。百炼出镜只认业务空间专属域名 "
+                "https://<{workspaceId}>.<{region}>.maas.aliyuncs.com%s，"
+                "且 API Key 必须与它同地域。"
+                % (BAILIAN_BASE_URL_VAR, explicit, BAILIAN_CHAT_SUFFIX)
+            )
+        host = normalize_host(explicit)
+        if host == DEFAULT_BASE_URL and DEFAULT_BASE_URL not in explicit:
+            raise QwenError(
+                "%s 只写了路径后缀，没有域名（实测 %r）。要写完整的业务空间地址。"
+                % (BAILIAN_BASE_URL_VAR, explicit)
+            )
+        if _is_public_bailian_host(host):
+            raise QwenError("%s 指向了公共域名（%s），换掉它。" % (BAILIAN_BASE_URL_VAR, host))
+        return host
+    return bailian_workspace_host(
+        os.environ.get(BAILIAN_WORKSPACE_VAR),
+        os.environ.get(BAILIAN_REGION_VAR),
+    )
+
+
+def describe_bailian_target(env_path=None):
+    """人话版百炼落点，与 describe_qwen_target 同形。"""
+    return "百炼 %s%s" % (resolve_bailian_host(env_path), BAILIAN_CHAT_SUFFIX)
+
+
+def dashscope_api_key(env_path=None, api_key=None):
+    """百炼出镜的密钥与它读的变量名。del env_path: 与 qwen_api_key 一样只读进程环境。"""
+    del env_path
+    if api_key is not None:
+        return str(api_key).strip(), BAILIAN_API_KEY_VAR
+    return str(os.environ.get(BAILIAN_API_KEY_VAR) or "").strip(), BAILIAN_API_KEY_VAR
 
 
 def qwen_key_var(env_path=None):
