@@ -3157,6 +3157,12 @@ def run_local_pipeline(
                 candidate, _candidate_relative = output_paths(ctx.work_dir, previous_shot.get("id"), "video")
                 if _clip_on_disk(candidate):
                     previous = candidate
+            # 提交截断要看这条路线：身份在这里算一次，交给 assemble_shot_media
+            # （`effective_ref_image_cap` 内部 = min(包 limits.ref.image, MAX_SHOT_REFERENCES)）。
+            from end.locks import route_pack_id as _route_pack_id
+
+            submit_pack_id = _route_pack_id(locks=project_locks)
+
             def url_for(asset_id):
                 info = images.get(asset_id) or _saved_image(ctx, asset_id)
                 if not info:
@@ -3205,7 +3211,8 @@ def run_local_pipeline(
                 mode = "reference"
                 continuity = "extend"
                 if list(current.get("images") or []):
-                    _aspect, media = assemble_shot_media(current, "reference", url_for, "")
+                    _aspect, media = assemble_shot_media(current, "reference", url_for, "",
+                                                       pack_id=submit_pack_id)
                 else:
                     media = []
                 media.append({"role": "reference_video", "url": ref_tail_url})
@@ -3221,7 +3228,8 @@ def run_local_pipeline(
                 effective = dict(current)
                 effective["video_mode"] = "first_frame"
                 effective["first_frame_source"] = "previous_tail"
-                _aspect, media = assemble_shot_media(effective, "first_frame", url_for, tail_url)
+                _aspect, media = assemble_shot_media(effective, "first_frame", url_for, tail_url,
+                                                       pack_id=submit_pack_id)
             else:
                 # reference_video / images-only：沿用镜头写定的 mode 与尾帧首帧路径。
                 mode = written_mode
@@ -3233,7 +3241,8 @@ def run_local_pipeline(
                     )
                     if tail_url:
                         tail_url = get_image_store().refresh_url(tail_url) or tail_url
-                _aspect, media = assemble_shot_media(current, mode, url_for, tail_url)
+                _aspect, media = assemble_shot_media(current, mode, url_for, tail_url,
+                                                       pack_id=submit_pack_id)
                 if ref_tail_url:
                     media.append({"role": "reference_video", "url": ref_tail_url})
             text = authorize_video_submit(

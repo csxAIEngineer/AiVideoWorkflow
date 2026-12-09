@@ -532,7 +532,7 @@ def _resolve_first_frame(shot, url_for, tail_url):
     return url, path
 
 
-def assemble_shot_media(shot, mode, url_for, tail_url=None):
+def assemble_shot_media(shot, mode, url_for, tail_url=None, pack_id=None):
     """Roles and aspect for one H3 request. The previous clip's mp4 is never sent.
 
     Reference mode sends only this shot's stills. The previous clip's tail is
@@ -560,7 +560,24 @@ def assemble_shot_media(shot, mode, url_for, tail_url=None):
         raise RuntimeError("未知的 video_mode：%s" % mode)
     # 截断按**当前路线包的厂商天花板**（limits.ref.image，wan3-30 = 9）；素材链路的有效值
     # 是 8，走 effective_ref_image_cap()。包表读不到 → 落 H3_MAX_REFERENCE_IMAGES 常数（同为 9）。
-    images = images[:int(ref_image_limit() or H3_MAX_REFERENCE_IMAGES)]
+    # 暗渠第四处（前三处：parse_route 反推、stage 装配、机检 caps）。
+    # 旧写法 `ref_image_limit()` 不带身份 → 永远拿**默认包**（wan3-30）的厂商天花板 9，
+    # 于是 happywan-45（limits.ref.image=50）在这里被按 9 截断：数字既不是这条路线的
+    # 天花板，也不是现网有效值，是"另一条路线的天花板"冒充。
+    # 这里用**本路线的厂商天花板**（`ref_image_limit(pack_id)`），不是
+    # `effective_ref_image_cap`（= min(天花板, 素材链路 8)）。理由有实测：
+    # 真实盘上 9 个项目的镜头挂着 9 张参考图，而 wan3-30 的天花板正好是 9 ——
+    # 换成有效值会把它们静默压成 8，等于"修 bug 顺手丢素材"，与之前拒绝把
+    # `--max-refs` 夹到 8 是同一条纪律。交付能力那道墙留在素材链路自己那一层
+    # （`MAX_SHOT_REFERENCES` / `cap_reference_ids`），S4 改造时改那一处，不改这里。
+    ceiling = int(ref_image_limit(pack_id) or 0)
+    if not ceiling:
+        # 认不出这条路线 / 包没登记这一格 → 报错，不拿某个常数冒充本路线上限。
+        raise ValueError(
+            "路线 %s 没有登记 limits.ref.image，不能确定提交时的参考图上限"
+            % (pack_id or "(未选定)")
+        )
+    images = images[:ceiling]
     media = []
     for asset_id in images:
         url, _path = url_for(asset_id)

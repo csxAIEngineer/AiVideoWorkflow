@@ -99,5 +99,45 @@ class RealProjectRegressionTest(unittest.TestCase):
                          "封装稿引用了 5 张，提交单位就必须带 5 张（空的历史记录不许抹掉它）")
 
 
+class SubmitCapRouteAwareTest(unittest.TestCase):
+    """提交截断必须读**这条路线**的厂商天花板，不是默认包的。
+
+    旧写法 `ref_image_limit()`（无身份）对 happywan-45 也返回 wan3-30 的 9：
+    那个数既不是这条路线的天花板（50），也不是现网交付能力（8），
+    而是"另一条路线的天花板"冒充本路线事实——暗渠的第四处实例。
+    """
+
+    def _media(self, count, pack_id):
+        from end.render.prompts import assemble_shot_media
+
+        shot = {"id": "S01", "images": ["图%d" % i for i in range(1, count + 1)]}
+
+        def url_for(asset_id):
+            return "https://signed.invalid/%s" % asset_id, None
+
+        _aspect, media = assemble_shot_media(shot, "reference", url_for, pack_id=pack_id)
+        return [m["url"] for m in media]
+
+    def test_f_existing_nine_image_shots_lose_nothing(self):
+        """真实盘上有 9 张挂图的镜头，wan3-30 天花板也是 9 —— 一个都不许被静默压掉。
+
+        这一条故意反对"顺手改成 effective_ref_image_cap(=8)"：那等于修 bug 时丢素材，
+        与之前拒绝把 `--max-refs` 夹到 8 是同一条纪律。交付能力那道墙留在素材链路
+        （`MAX_SHOT_REFERENCES` / `cap_reference_ids`）自己那一层。
+        """
+        self.assertEqual(9, len(self._media(9, "wan3-30")))
+        self.assertEqual(9, len(self._media(9, "happywan-45")))
+
+    def test_g_the_route_value_is_actually_consulted(self):
+        """两条路线必须给出**不同**答案——否则说明根本没读包值，只是又一个常数。"""
+        self.assertEqual(50, len(self._media(55, "happywan-45")), "happywan 厂商天花板 50")
+        self.assertEqual(9, len(self._media(55, "wan3-30")), "wan3 厂商天花板 9")
+
+    def test_h_unknown_route_does_not_silently_use_a_number(self):
+        """包表里没有这条路线 → 报错，不拿某个常数冒充本路线上限。"""
+        with self.assertRaises(ValueError):
+            self._media(9, "no-such-pack")
+
+
 if __name__ == "__main__":
     unittest.main()
