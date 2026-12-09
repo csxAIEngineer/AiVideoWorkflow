@@ -12,182 +12,458 @@
       "id": "base",
       "version": 2,
       "status": "base",
-      "label": { "zh": "通用底座（不可选）", "desc": "slice_context.py STAGE_FILES/COMBAT_FILES 与轴规则的逐条等价翻译，只用于继承，不作为用户可选项。" },
+      "label": {
+        "zh": "通用底座（不可选）",
+        "desc": "slice_context.py STAGE_FILES/COMBAT_FILES 与轴规则的逐条等价翻译，只用于继承，不作为用户可选项。"
+      },
       "_comment": "等价基准：AI/skills/manju-laoli-skill/short-drama-director/scripts/slice_context.py:23-103（STAGE_FILES/COMBAT_FILES）与 :112-139（source/track/combat/previs 四条轴规则）。order 10..60 = P0..P5 的阶段基础清单，70 = 与路线无关的轴边（必须排在 55 的 replace 之后，等价于 slice_context 先收缩 P4 清单再 extend 的次序），75/80..85 = **不走 stage 的 task 边**（route 75、lock 80-81、script 82-84、board 85；每条都带 when.task，stage 调用一律不命中，见顶部 _comment 第 9 条的语义陷阱），90 = prepend。version 2 = 新增这些 task 边（转录 registry 的 LOCK/SCRIPT/BOARD 三张清单，逐位顺序与 registry 一致）。",
       "alias_of": null,
       "clients": [],
       "tier": "internal",
       "limits": {},
       "caps": {},
-      "packing": { "prefer": "fill_target", "decider": "model", "fallback": "dp", "max_repair": { "fast": 1, "refine": 3 },
-                   "escalate_to": "storyboard", "target_override": null,
-                   "_comment": "切分裁决的继承默认：模型裁决（decider=model）、DP 只做应急旁路（fallback=dp，另一合法值是 none）、返修上限按端分档 max_repair={fast:1, refine:3}——fast 对齐 config/gate_policy.json 的 fast-stage-revise.budget.model=1（快出通道只容一次自动返修，超了直接转有界错误卡），refine 对齐 end/stage_runner.py:1352 的 REPAIR_LIMIT=3（只有精修路径成立）；写一个两端通用的数字就是给 Basic 一个纸面预算。超限才 escalate_to=storyboard 回炉分镜。子包只覆写 prefer（happywan-45=fewest_units、minih3-15=整块换 dp）。target_override 为空时 derive 的 packing_target 取 unit_max。" },
-      "slots": { "char_soft": 1900, "char_hard": 2000, "file_char_max": 4500, "body_char_max": 500 },
+      "packing": {
+        "prefer": "fill_target",
+        "decider": "model",
+        "fallback": "dp",
+        "max_repair": {
+          "fast": 1,
+          "refine": 3
+        },
+        "escalate_to": "storyboard",
+        "target_override": null,
+        "_comment": "切分裁决的继承默认：模型裁决（decider=model）、DP 只做应急旁路（fallback=dp，另一合法值是 none）、返修上限按端分档 max_repair={fast:1, refine:3}——fast 对齐 config/gate_policy.json 的 fast-stage-revise.budget.model=1（快出通道只容一次自动返修，超了直接转有界错误卡），refine 对齐 end/stage_runner.py:1352 的 REPAIR_LIMIT=3（只有精修路径成立）；写一个两端通用的数字就是给 Basic 一个纸面预算。超限才 escalate_to=storyboard 回炉分镜。子包只覆写 prefer（happywan-45=fewest_units、minih3-15=整块换 dp）。target_override 为空时 derive 的 packing_target 取 unit_max。"
+      },
+      "slots": {
+        "char_soft": 1900,
+        "char_hard": 2000,
+        "file_char_max": 4500,
+        "body_char_max": 500
+      },
       "_slots_comment": "槽名一律取自各门 SKILL.json.slots，不自创：char_soft/char_hard=现状 gate_check.py:540 非 2.5 档（1900/2000）、file_char_max=machine-check-manual.md:56 C4 单文件 4500、body_char_max=render-adapters.md:135 时间轴分镜 500 字/组。base 无 limits，故 unit_*/ref_* 留给具体路线填；这些键随 inherits 浅合并进子包，子包可覆写。",
       "bindings": [
-        { "skill": "short-drama-director", "order": 10, "when": { "stage": "P0" }, "files": [
-          "short-drama-director/references/track-routing.md",
-          "short-drama-director/references/asset-first-pipeline.md",
-          "short-drama-director/references/asset-delivery-modes.md",
-          "short-drama-director/references/aspect-ratio-adaptation.md"
-        ] },
-        { "skill": "sd-decision-engine", "order": 10, "when": { "stage": "P0" }, "files": [
-          "sd-decision-engine/SKILL.md",
-          "sd-decision-engine/references/context-mapping.md",
-          "sd-decision-engine/references/emotion-anchor-table.md",
-          "sd-decision-engine/references/forbidden-zone-whitelist.md"
-        ] },
-
-        { "skill": "sd-script-engine", "order": 20, "when": { "stage": "P1" }, "files": [
-          "sd-script-engine/SKILL.md",
-          "sd-script-engine/references/six-stage-pipeline.md",
-          "sd-script-engine/references/dialogue-naturalization.md"
-        ] },
-        { "skill": "short-drama-director", "order": 20, "when": { "stage": "P1" }, "files": [
-          "short-drama-director/references/dialogue-doctor-7d.md"
-        ] },
-
-        { "skill": "sd-asset-engine", "order": 30, "when": { "stage": "P2" }, "files": [
-          "sd-asset-engine/SKILL.md",
-          "sd-asset-engine/references/three-list-extraction.md",
-          "sd-asset-engine/references/scene-grid-template.md",
-          "sd-asset-engine/references/character-portrait-templates.md",
-          "sd-asset-engine/references/prop-template.md"
-        ] },
-        { "skill": "short-drama-director", "order": 30, "when": { "stage": "P2" }, "files": [
-          "short-drama-director/references/asset-spatial-ledger.md",
-          "short-drama-director/references/asset-delivery-modes.md"
-        ] },
-
-        { "skill": "short-drama-director", "order": 40, "when": { "stage": "P3" }, "files": [
-          "short-drama-director/references/acting-direction.md",
-          "short-drama-director/references/blocking-direction.md"
-        ] },
-        { "skill": "sd-storyboard-engine", "order": 40, "when": { "stage": "P3" }, "files": [
-          "sd-storyboard-engine/SKILL.md",
-          "sd-storyboard-engine/references/short-drama-camera-system.md",
-          "sd-storyboard-engine/references/shot-economy-and-acting.md",
-          "sd-storyboard-engine/references/storyboard-sheet-template.md",
-          "sd-storyboard-engine/references/plot-deduction-grid.md"
-        ] },
-
-        { "skill": "sd-feed-engine", "order": 50, "when": { "stage": "P4" }, "files": [
-          "sd-feed-engine/SKILL.md",
-          "sd-feed-engine/references/feed-mode-and-gates.md",
-          "sd-feed-engine/references/asset-mapping-and-rules.md"
-        ] },
-        { "skill": "short-drama-director", "order": 50, "when": { "stage": "P4" }, "files": [
-          "short-drama-director/references/model-adapters.md",
-          "short-drama-director/references/segment-splicing.md",
-          "short-drama-director/references/prompt-feeding-checklist.md"
-        ] },
-
-        { "skill": "sd-qc-engine", "order": 60, "when": { "stage": "P5" }, "files": [
-          "sd-qc-engine/SKILL.md",
-          "sd-qc-engine/references/machine-check-manual.md",
-          "sd-qc-engine/references/continuity-ledger.md"
-        ] },
-        { "skill": "short-drama-director", "order": 60, "when": { "stage": "P5" }, "files": [
-          "short-drama-director/references/quality-gate-review.md",
-          "short-drama-director/references/storyboard-board-lite.md"
-        ] },
-
-        { "skill": "sd-recon-engine", "order": 70, "when": { "source": ["3", "4"], "stage": ["P0", "P1"] }, "files": [
-          "sd-recon-engine/SKILL.md",
-          "sd-recon-engine/references/source-ladder.md",
-          "sd-recon-engine/references/recon-evidence.md",
-          "sd-recon-engine/references/intel-card.md"
-        ] },
-        { "skill": "sd-overseas-engine", "order": 70, "when": { "track": "2", "stage": ["P0", "P1", "P4"] }, "files": [
-          "sd-overseas-engine/SKILL.md",
-          "sd-overseas-engine/references/language-contract.md",
-          "sd-overseas-engine/references/north-american-english.md"
-        ] },
-        { "skill": "sd-jieshuo-engine", "order": 70, "when": { "track": "3", "stage": ["P0", "P1", "P3", "P4", "P5"] }, "files": [
-          "sd-jieshuo-engine/SKILL.md",
-          "sd-jieshuo-engine/references/narration-vo-script.md",
-          "sd-jieshuo-engine/references/history-visual-style.md",
-          "sd-jieshuo-engine/references/explainer-formulas.md"
-        ] },
-        { "skill": "sd-real-engine", "order": 70, "when": { "combat": "R1", "stage": ["P3", "P4"] }, "files": [
-          "sd-real-engine/SKILL.md",
-          "sd-real-engine/references/r1-combat-core.md",
-          "sd-real-engine/references/kinetic-chain-11.md",
-          "sd-real-engine/references/defense-evasion-rules.md",
-          "sd-real-engine/references/impact-physics.md",
-          "sd-real-engine/references/camera-action-specs.md",
-          "sd-real-engine/references/render-adapters.md"
-        ] },
-        { "skill": "sd-combat-engine", "order": 70, "when": { "combat": "R2", "stage": ["P3", "P4"] }, "files": [
-          "sd-combat-engine/SKILL.md",
-          "sd-combat-engine/references/combat-iron-laws.md",
-          "sd-combat-engine/references/combat-construction.md",
-          "sd-combat-engine/references/eight-sentence-masters.md",
-          "sd-combat-engine/references/combat-intensity-guardrails.md",
-          "sd-combat-engine/references/combat-rhythm-and-load-guardrails.md",
-          "sd-combat-engine/references/tier-and-finisher-system.md"
-        ] },
-        { "skill": "sd-xuanhuan-engine", "order": 70, "when": { "combat": "R3", "stage": ["P3", "P4"] }, "files": [
-          "sd-xuanhuan-engine/SKILL.md",
-          "sd-xuanhuan-engine/references/core-combat-laws.md",
-          "sd-xuanhuan-engine/references/xuanhuan-elements-vfx.md",
-          "sd-xuanhuan-engine/references/grand-scale-domains.md",
-          "sd-xuanhuan-engine/references/camera-specs-15modes.md"
-        ] },
-        { "skill": "sd-combat-engine", "order": 70, "when": { "combat": "R3", "stage": ["P3", "P4"] }, "files": [
-          "sd-combat-engine/references/combat-intensity-guardrails.md",
-          "sd-combat-engine/references/combat-rhythm-and-load-guardrails.md"
-        ] },
-        { "skill": "sd-storyboard-engine", "order": 70, "when": { "previs": true }, "files": [
-          "sd-storyboard-engine/references/p45-previs-storyboard.md"
-        ] },
-        { "skill": "sd-route-engine", "order": 75, "when": { "task": "route" }, "files": [
-          "sd-route-engine/SKILL.md"
-        ], "_comment": "registry.py:568-569 的 task=route 路径——不走 stage，所以只在显式 task=\"route\" 时命中；stage 派生的 task（asset/storyboard/feed/qc）不会带上它。" },
-
-        { "order": 80, "mode": "prepend", "files": [], "when": { "task": "lock" },
-          "overlay": ["@host/意图分析.md", "@host/意图补充.md"],
-          "_comment": "registry.LOCK_FILES:403-404 的前两条，转录为 overlay 而不是 skill 边：这两份是**对话侧稿**（host 目录下的问锁话术与补充规则），不是可独立挂载的写作/质检纪律门——没有 SKILL.json、不参与壳匹配与 requires，所以按修订 2 只出 overlay。`mode: prepend` 照 LOCK_FILES 的原顺序（它们排在清单最前，先问锁再读决策引擎）。路径带 `@host/` 根前缀：实体在 AI/skills/short-drama-director/host/，不在 SKILL_ROOT 下，这正是顶层 roots 表存在的理由（设计稿 §12 第 1 条）。`registry.LOCK_FILES` 的第三条 `host/成稿.md` 不在本清单里（它由 `locks.py` 侧单独读，不进 suite_files），故不转录。" },
-        { "skill": "sd-decision-engine", "order": 81, "when": { "task": "lock" },
-          "files": ["core", "context_mapping", "emotion_anchor_table", "forbidden_zone"],
-          "_comment": "registry.LOCK_FILES:405-408 四条原文 = LOCK_FILES 里 SKILL_ROOT 下的那四条；写 manifest 键名（P1 正写），四个键都真实存在于 sd-decision-engine/SKILL.json 且与那四条字面路径同值。与 base 的 P0 边（order 10）取同一批原文，所以 task=lock 与 stage=P0 同时给时不会新增/改变任何东西（去重保序）。" },
-
-        { "skill": "sd-script-engine", "order": 82, "when": { "task": "script" },
-          "files": ["formal_script", "dialogue_naturalization"],
-          "_comment": "registry.SCRIPT_FILES 的四条按**逐位顺序**转录（:417 formal-script、:418 dialogue-naturalization、:419 dialogue-doctor-7d、:420 roundtable-review）。顺序不是审美问题：`registry.pack_cohorts()` 按路径首段分组、清单顺序直接决定哪几份原文进同一次模型调用，所以「一个门一条边」必须让位给现网等价——同一个门的键被拆到 order 82 与 84 两条边，中间夹上 short-drama-director 的 :419。`registry.py:412-415` 的注释写明 roundtable-review-protocol.md（五席审核机制）仅由 script_step_pack(\"6\") 挂载、不在 SCRIPT_FILES 里，所以 :420 挂的是 roundtable_review 而不是 protocol。" },
-        { "skill": "short-drama-director", "order": 83, "when": { "task": "script" },
-          "files": ["dialogue_doctor"],
-          "_comment": "registry.SCRIPT_FILES:419 的 short-drama-director/references/dialogue-doctor-7d.md。它同时是 base P1 边（order 20）里的字面路径：键名与字面路径在 resolver 里等价（tests A 组已钉），两条边并存只会在 task=script 与 stage=P1 同时给出时去重成一份。" },
-        { "skill": "sd-script-engine", "order": 84, "when": { "task": "script" },
-          "files": ["roundtable_review"],
-          "_comment": "SCRIPT_FILES 的第四条（:420），与 order 82 那条同属 sd-script-engine——拆边的唯一理由是保 registry 的逐位顺序（见 82 那条的说明）。Q3 数据面按集合比对（同一门的多条边合并），这条拆分不会被判成「键挂错门」。" },
-
-        { "skill": "short-drama-director", "order": 85, "when": { "task": "board" },
-          "files": ["board_lite"],
-          "_comment": "registry.BOARD_FILES:422 的唯一一条 = short-drama-director/references/storyboard-board-lite.md（键 board_lite）。它也是 base P5 边（order 60）的一项，同样靠去重保序不产生第二份。" }
+        {
+          "skill": "short-drama-director",
+          "order": 10,
+          "when": {
+            "stage": "P0"
+          },
+          "files": [
+            "short-drama-director/references/track-routing.md",
+            "short-drama-director/references/asset-first-pipeline.md",
+            "short-drama-director/references/asset-delivery-modes.md",
+            "short-drama-director/references/aspect-ratio-adaptation.md"
+          ]
+        },
+        {
+          "skill": "sd-decision-engine",
+          "order": 10,
+          "when": {
+            "stage": "P0"
+          },
+          "files": [
+            "sd-decision-engine/SKILL.md",
+            "sd-decision-engine/references/context-mapping.md",
+            "sd-decision-engine/references/emotion-anchor-table.md",
+            "sd-decision-engine/references/forbidden-zone-whitelist.md"
+          ]
+        },
+        {
+          "skill": "sd-script-engine",
+          "order": 20,
+          "when": {
+            "stage": "P1"
+          },
+          "files": [
+            "sd-script-engine/SKILL.md",
+            "sd-script-engine/references/six-stage-pipeline.md",
+            "sd-script-engine/references/dialogue-naturalization.md"
+          ]
+        },
+        {
+          "skill": "short-drama-director",
+          "order": 20,
+          "when": {
+            "stage": "P1"
+          },
+          "files": [
+            "short-drama-director/references/dialogue-doctor-7d.md"
+          ]
+        },
+        {
+          "skill": "sd-asset-engine",
+          "order": 30,
+          "when": {
+            "stage": "P2"
+          },
+          "files": [
+            "sd-asset-engine/SKILL.md",
+            "sd-asset-engine/references/three-list-extraction.md",
+            "sd-asset-engine/references/scene-grid-template.md",
+            "sd-asset-engine/references/character-portrait-templates.md",
+            "sd-asset-engine/references/prop-template.md"
+          ]
+        },
+        {
+          "skill": "short-drama-director",
+          "order": 30,
+          "when": {
+            "stage": "P2"
+          },
+          "files": [
+            "short-drama-director/references/asset-spatial-ledger.md",
+            "short-drama-director/references/asset-delivery-modes.md"
+          ]
+        },
+        {
+          "skill": "short-drama-director",
+          "order": 40,
+          "when": {
+            "stage": "P3"
+          },
+          "files": [
+            "short-drama-director/references/acting-direction.md",
+            "short-drama-director/references/blocking-direction.md"
+          ]
+        },
+        {
+          "skill": "sd-storyboard-engine",
+          "order": 40,
+          "when": {
+            "stage": "P3"
+          },
+          "files": [
+            "sd-storyboard-engine/SKILL.md",
+            "sd-storyboard-engine/references/short-drama-camera-system.md",
+            "sd-storyboard-engine/references/shot-economy-and-acting.md",
+            "sd-storyboard-engine/references/storyboard-sheet-template.md",
+            "sd-storyboard-engine/references/plot-deduction-grid.md"
+          ]
+        },
+        {
+          "skill": "sd-feed-engine",
+          "order": 50,
+          "when": {
+            "stage": "P4"
+          },
+          "files": [
+            "sd-feed-engine/SKILL.md",
+            "sd-feed-engine/references/feed-mode-and-gates.md",
+            "sd-feed-engine/references/asset-mapping-and-rules.md"
+          ]
+        },
+        {
+          "skill": "short-drama-director",
+          "order": 50,
+          "when": {
+            "stage": "P4"
+          },
+          "files": [
+            "short-drama-director/references/model-adapters.md",
+            "short-drama-director/references/segment-splicing.md",
+            "short-drama-director/references/prompt-feeding-checklist.md"
+          ]
+        },
+        {
+          "skill": "sd-qc-engine",
+          "order": 60,
+          "when": {
+            "stage": "P5"
+          },
+          "files": [
+            "sd-qc-engine/SKILL.md",
+            "sd-qc-engine/references/machine-check-manual.md",
+            "sd-qc-engine/references/continuity-ledger.md"
+          ]
+        },
+        {
+          "skill": "short-drama-director",
+          "order": 60,
+          "when": {
+            "stage": "P5"
+          },
+          "files": [
+            "short-drama-director/references/quality-gate-review.md",
+            "short-drama-director/references/storyboard-board-lite.md"
+          ]
+        },
+        {
+          "skill": "sd-recon-engine",
+          "order": 70,
+          "when": {
+            "source": [
+              "3",
+              "4"
+            ],
+            "stage": [
+              "P0",
+              "P1"
+            ]
+          },
+          "files": [
+            "sd-recon-engine/SKILL.md",
+            "sd-recon-engine/references/source-ladder.md",
+            "sd-recon-engine/references/recon-evidence.md",
+            "sd-recon-engine/references/intel-card.md"
+          ]
+        },
+        {
+          "skill": "sd-overseas-engine",
+          "order": 70,
+          "when": {
+            "track": "2",
+            "stage": [
+              "P0",
+              "P1",
+              "P4"
+            ]
+          },
+          "files": [
+            "sd-overseas-engine/SKILL.md",
+            "sd-overseas-engine/references/language-contract.md",
+            "sd-overseas-engine/references/north-american-english.md"
+          ]
+        },
+        {
+          "skill": "sd-jieshuo-engine",
+          "order": 70,
+          "when": {
+            "track": "3",
+            "stage": [
+              "P0",
+              "P1",
+              "P3",
+              "P4",
+              "P5"
+            ]
+          },
+          "files": [
+            "sd-jieshuo-engine/SKILL.md",
+            "sd-jieshuo-engine/references/narration-vo-script.md",
+            "sd-jieshuo-engine/references/history-visual-style.md",
+            "sd-jieshuo-engine/references/explainer-formulas.md"
+          ]
+        },
+        {
+          "skill": "sd-real-engine",
+          "order": 70,
+          "when": {
+            "combat": "R1",
+            "stage": [
+              "P3",
+              "P4"
+            ]
+          },
+          "files": [
+            "sd-real-engine/SKILL.md",
+            "sd-real-engine/references/r1-combat-core.md",
+            "sd-real-engine/references/kinetic-chain-11.md",
+            "sd-real-engine/references/defense-evasion-rules.md",
+            "sd-real-engine/references/impact-physics.md",
+            "sd-real-engine/references/camera-action-specs.md",
+            "sd-real-engine/references/render-adapters.md"
+          ]
+        },
+        {
+          "skill": "sd-combat-engine",
+          "order": 70,
+          "when": {
+            "combat": "R2",
+            "stage": [
+              "P3",
+              "P4"
+            ]
+          },
+          "files": [
+            "sd-combat-engine/SKILL.md",
+            "sd-combat-engine/references/combat-iron-laws.md",
+            "sd-combat-engine/references/combat-construction.md",
+            "sd-combat-engine/references/eight-sentence-masters.md",
+            "sd-combat-engine/references/combat-intensity-guardrails.md",
+            "sd-combat-engine/references/combat-rhythm-and-load-guardrails.md",
+            "sd-combat-engine/references/tier-and-finisher-system.md"
+          ]
+        },
+        {
+          "skill": "sd-xuanhuan-engine",
+          "order": 70,
+          "when": {
+            "combat": "R3",
+            "stage": [
+              "P3",
+              "P4"
+            ]
+          },
+          "files": [
+            "sd-xuanhuan-engine/SKILL.md",
+            "sd-xuanhuan-engine/references/core-combat-laws.md",
+            "sd-xuanhuan-engine/references/xuanhuan-elements-vfx.md",
+            "sd-xuanhuan-engine/references/grand-scale-domains.md",
+            "sd-xuanhuan-engine/references/camera-specs-15modes.md"
+          ]
+        },
+        {
+          "skill": "sd-combat-engine",
+          "order": 70,
+          "when": {
+            "combat": "R3",
+            "stage": [
+              "P3",
+              "P4"
+            ]
+          },
+          "files": [
+            "sd-combat-engine/references/combat-intensity-guardrails.md",
+            "sd-combat-engine/references/combat-rhythm-and-load-guardrails.md"
+          ]
+        },
+        {
+          "skill": "sd-storyboard-engine",
+          "order": 70,
+          "when": {
+            "previs": true
+          },
+          "files": [
+            "sd-storyboard-engine/references/p45-previs-storyboard.md"
+          ]
+        },
+        {
+          "skill": "sd-route-engine",
+          "order": 75,
+          "when": {
+            "task": "route"
+          },
+          "files": [
+            "sd-route-engine/SKILL.md"
+          ],
+          "_comment": "registry.py:568-569 的 task=route 路径——不走 stage，所以只在显式 task=\"route\" 时命中；stage 派生的 task（asset/storyboard/feed/qc）不会带上它。"
+        },
+        {
+          "order": 80,
+          "mode": "prepend",
+          "files": [],
+          "when": {
+            "task": "lock"
+          },
+          "overlay": [
+            "@host/意图分析.md",
+            "@host/意图补充.md"
+          ],
+          "_comment": "registry.LOCK_FILES:403-404 的前两条，转录为 overlay 而不是 skill 边：这两份是**对话侧稿**（host 目录下的问锁话术与补充规则），不是可独立挂载的写作/质检纪律门——没有 SKILL.json、不参与壳匹配与 requires，所以按修订 2 只出 overlay。`mode: prepend` 照 LOCK_FILES 的原顺序（它们排在清单最前，先问锁再读决策引擎）。路径带 `@host/` 根前缀：实体在 AI/skills/short-drama-director/host/，不在 SKILL_ROOT 下，这正是顶层 roots 表存在的理由（设计稿 §12 第 1 条）。`registry.LOCK_FILES` 的第三条 `host/成稿.md` 不在本清单里（它由 `locks.py` 侧单独读，不进 suite_files），故不转录。"
+        },
+        {
+          "skill": "sd-decision-engine",
+          "order": 81,
+          "when": {
+            "task": "lock"
+          },
+          "files": [
+            "core",
+            "context_mapping",
+            "emotion_anchor_table",
+            "forbidden_zone"
+          ],
+          "_comment": "registry.LOCK_FILES:405-408 四条原文 = LOCK_FILES 里 SKILL_ROOT 下的那四条；写 manifest 键名（P1 正写），四个键都真实存在于 sd-decision-engine/SKILL.json 且与那四条字面路径同值。与 base 的 P0 边（order 10）取同一批原文，所以 task=lock 与 stage=P0 同时给时不会新增/改变任何东西（去重保序）。"
+        },
+        {
+          "skill": "sd-script-engine",
+          "order": 82,
+          "when": {
+            "task": "script"
+          },
+          "files": [
+            "formal_script",
+            "dialogue_naturalization"
+          ],
+          "_comment": "registry.SCRIPT_FILES 的四条按**逐位顺序**转录（:417 formal-script、:418 dialogue-naturalization、:419 dialogue-doctor-7d、:420 roundtable-review）。顺序不是审美问题：`registry.pack_cohorts()` 按路径首段分组、清单顺序直接决定哪几份原文进同一次模型调用，所以「一个门一条边」必须让位给现网等价——同一个门的键被拆到 order 82 与 84 两条边，中间夹上 short-drama-director 的 :419。`registry.py:412-415` 的注释写明 roundtable-review-protocol.md（五席审核机制）仅由 script_step_pack(\"6\") 挂载、不在 SCRIPT_FILES 里，所以 :420 挂的是 roundtable_review 而不是 protocol。"
+        },
+        {
+          "skill": "short-drama-director",
+          "order": 83,
+          "when": {
+            "task": "script"
+          },
+          "files": [
+            "dialogue_doctor"
+          ],
+          "_comment": "registry.SCRIPT_FILES:419 的 short-drama-director/references/dialogue-doctor-7d.md。它同时是 base P1 边（order 20）里的字面路径：键名与字面路径在 resolver 里等价（tests A 组已钉），两条边并存只会在 task=script 与 stage=P1 同时给出时去重成一份。"
+        },
+        {
+          "skill": "sd-script-engine",
+          "order": 84,
+          "when": {
+            "task": "script"
+          },
+          "files": [
+            "roundtable_review"
+          ],
+          "_comment": "SCRIPT_FILES 的第四条（:420），与 order 82 那条同属 sd-script-engine——拆边的唯一理由是保 registry 的逐位顺序（见 82 那条的说明）。Q3 数据面按集合比对（同一门的多条边合并），这条拆分不会被判成「键挂错门」。"
+        },
+        {
+          "skill": "short-drama-director",
+          "order": 85,
+          "when": {
+            "task": "board"
+          },
+          "files": [
+            "board_lite"
+          ],
+          "_comment": "registry.BOARD_FILES:422 的唯一一条 = short-drama-director/references/storyboard-board-lite.md（键 board_lite）。它也是 base P5 边（order 60）的一项，同样靠去重保序不产生第二份。"
+        }
       ]
     },
-
     {
       "id": "happywan-45",
       "version": 1,
       "status": "active",
       "inherits": "base",
-      "label": { "zh": "一次成片 · 45 秒", "desc": "整片一条出，24fps，最多 70 个参考素材位；段缝门不适用。" },
-      "_comment": "§9 Day-1 表第 1 行。protocol 的 bailian / happywan-prime 尚未注册进 config/video_catalog.json（P3 补，lint(check_catalog=True) 会点名）。P4 用 replace + prepend overlay，等价现状 h3 分支的「清单收缩 + adapter 置首」。frames_vs_reference_mutex=true 官方文档同样如此规定（首尾帧与参考素材不能同请求），与客户端全局硬拒（见顶部 _comment 第 15 条）同向。",
+      "label": {
+        "zh": "一次成片 · 45 秒",
+        "desc": "整片一条出，24fps，最多 70 个参考素材位；段缝门不适用。"
+      },
+      "_comment": "§9 Day-1 表第 1 行。protocol 的 bailian / happywan-prime 尚未注册进 config/video_catalog.json（P3 补，lint(check_catalog=True) 会点名）。P4 用 replace + prepend overlay，等价现状 h3 分支的「清单收缩 + adapter 置首」。frames_vs_reference_mutex=true 官方文档同样如此规定（首尾帧与参考素材不能同请求），与客户端全局硬拒（见顶部 _comment 第 15 条）同向。 generate 档已降到 preview-480（480P，0.45元/秒）：45 秒一发约 20 元；720P 档（generate-720，0.9元/秒，约 40 元/发）保留在 catalog 里但暂不挂，等质量对比后再定。",
       "alias_of": null,
-      "clients": ["basic", "pro"],
+      "clients": [
+        "basic",
+        "pro"
+      ],
       "tier": "paid",
       "limits": {
-        "unit_seconds": [2, 45],
+        "unit_seconds": [
+          2,
+          45
+        ],
         "smart_duration": true,
-        "ref": { "image": 50, "video": 10, "audio": 10,
-                 "video_total_s": 45, "audio_total_s": 45,
-                 "video_file_mb": 200, "video_fps_min": 24, "video_fps_max": 60, "audio_file_mb": 15 },
-        "resolutions": ["480P", "720P", "1080P"],
-        "ratios": ["21:9", "16:9", "4:3", "1:1", "3:4", "9:16", "adaptive"],
+        "ref": {
+          "image": 50,
+          "video": 10,
+          "audio": 10,
+          "video_total_s": 45,
+          "audio_total_s": 45,
+          "video_file_mb": 200,
+          "video_fps_min": 24,
+          "video_fps_max": 60,
+          "audio_file_mb": 15
+        },
+        "resolutions": [
+          "480P",
+          "720P",
+          "1080P"
+        ],
+        "ratios": [
+          "21:9",
+          "16:9",
+          "4:3",
+          "1:1",
+          "3:4",
+          "9:16",
+          "adaptive"
+        ],
         "fps": 24,
-        "char_budget": [2800, 3000],
+        "char_budget": [
+          2800,
+          3000
+        ],
         "prompt_max_chars": 25000,
         "poll_interval_s": 15,
         "result_url_ttl_h": 24
@@ -196,189 +472,507 @@
         "shell": "wan7",
         "subtitle_anchor": "shot",
         "tail_source": "return_last_frame",
-        "continuity": { "extend": "protocol_extend", "reference_video": true, "first_frame": true },
+        "continuity": {
+          "extend": "protocol_extend",
+          "reference_video": true,
+          "first_frame": true
+        },
         "frames_vs_reference_mutex": true,
         "render_allowed": true,
         "deliver_prompts_only": false,
         "style_lock_required": true,
         "skeleton_gate_required": true
       },
-      "packing": { "prefer": "fewest_units", "decider": "model", "fallback": "dp", "max_repair": { "fast": 1, "refine": 3 },
-                   "escalate_to": "storyboard", "target_override": null,
-                   "_comment": "45 秒一次成片的路线，切分偏好就是「别切」：在合法切点里选段数最少的划分。target_override 不写 → derive 取 unit_max=45 作 packing_target。" },
-      "protocol": { "platform": "bailian", "model": "happywan-prime",
-                    "profiles": { "preview": "preview-480", "generate": "generate-720" } },
-      "validator": { "key": "wan7", "cli": "validate_prompt.py",
-                     "args": { "min_seconds": "{{limits.unit_seconds[0]}}", "max_seconds": "{{limits.unit_seconds[1]}}",
-                               "ref_image_max": "{{limits.ref.image}}", "shell": "{{validator.key}}" } },
-      "ui": { "total_presets": [30, 45, 60], "ref_slots": { "image": 20, "video": 3, "audio": 2 },
-              "price_hint": "720P 0.9元/秒", "badge": "高速" },
-      "cost": { "per_second": { "480P": 0.45, "720P": 0.9, "1080P": 1.8 }, "counts_input_video": true },
-      "slots": { "unit_min_seconds": 2, "char_soft": 2800, "char_hard": 3000,
-                 "first_frame_supported": "{{caps.continuity.first_frame}}",
-                 "_comment": "unit_max_seconds / ref_image_max 不在这里重复写：门 manifest 的 slots[*].from 已经指向 limits.unit_seconds[1] / limits.ref.image，由 pack_resolver.resolve_slots 真解析（数值单源）。seam_gate / unit_is_film / pack_target 已从数据里删除——它们是「单段上限 × 成片总时长」的派生量，现由 derive_pack_facts 现推，seam_gate 槽的 from 走 facts.seam_gate（同一套点路径解析，见 _comment 第 12 条）。first_frame_supported 写成 **模板引用**而不是复制布尔值——`{{caps.continuity.first_frame}}` 由解析器就地取值，改 caps 即改槽，不会两头漂。pack.slots 只留 manifest 给不出的值：unit_min_seconds（sd-feed/sd-qc 声明了该槽但既无 from 又无 default）、char_soft/char_hard（路线全档一致，P4 边上的同值覆写只是把落点写明）。" },
+      "packing": {
+        "prefer": "fewest_units",
+        "decider": "model",
+        "fallback": "dp",
+        "max_repair": {
+          "fast": 1,
+          "refine": 3
+        },
+        "escalate_to": "storyboard",
+        "target_override": null,
+        "_comment": "45 秒一次成片的路线，切分偏好就是「别切」：在合法切点里选段数最少的划分。target_override 不写 → derive 取 unit_max=45 作 packing_target。"
+      },
+      "protocol": {
+        "platform": "bailian",
+        "model": "happywan-prime",
+        "profiles": {
+          "preview": "preview-480",
+          "generate": "preview-480"
+        }
+      },
+      "validator": {
+        "key": "wan7",
+        "cli": "validate_prompt.py",
+        "args": {
+          "min_seconds": "{{limits.unit_seconds[0]}}",
+          "max_seconds": "{{limits.unit_seconds[1]}}",
+          "ref_image_max": "{{limits.ref.image}}",
+          "shell": "{{validator.key}}"
+        }
+      },
+      "ui": {
+        "total_presets": [
+          30,
+          45,
+          60
+        ],
+        "ref_slots": {
+          "image": 20,
+          "video": 3,
+          "audio": 2
+        },
+        "price_hint": "480P 0.45元/秒（preview 与 generate 同档）",
+        "badge": "高速"
+      },
+      "cost": {
+        "per_second": {
+          "480P": 0.45,
+          "720P": 0.9,
+          "1080P": 1.8
+        },
+        "counts_input_video": true
+      },
+      "slots": {
+        "unit_min_seconds": 2,
+        "char_soft": 2800,
+        "char_hard": 3000,
+        "first_frame_supported": "{{caps.continuity.first_frame}}",
+        "_comment": "unit_max_seconds / ref_image_max 不在这里重复写：门 manifest 的 slots[*].from 已经指向 limits.unit_seconds[1] / limits.ref.image，由 pack_resolver.resolve_slots 真解析（数值单源）。seam_gate / unit_is_film / pack_target 已从数据里删除——它们是「单段上限 × 成片总时长」的派生量，现由 derive_pack_facts 现推，seam_gate 槽的 from 走 facts.seam_gate（同一套点路径解析，见 _comment 第 12 条）。first_frame_supported 写成 **模板引用**而不是复制布尔值——`{{caps.continuity.first_frame}}` 由解析器就地取值，改 caps 即改槽，不会两头漂。pack.slots 只留 manifest 给不出的值：unit_min_seconds（sd-feed/sd-qc 声明了该槽但既无 from 又无 default）、char_soft/char_hard（路线全档一致，P4 边上的同值覆写只是把落点写明）。"
+      },
       "gaps": [
-        { "skill": "sd-qc-engine", "file": "sd-qc-engine/references/machine-check-manual.md", "stage": "P5",
+        {
+          "skill": "sd-qc-engine",
+          "file": "sd-qc-engine/references/machine-check-manual.md",
+          "stage": "P5",
           "kind": "shell_uncovered",
-          "note": "万相稿当前无机检判据：end/gates.py:243-246 噪声分支后直接 return 0；P0 保持等价挂载，缺口待补" },
-        { "skill": "sd-real-engine", "file": "sd-real-engine/references/render-adapters.md", "stage": ["P3", "P4"],
+          "note": "万相稿当前无机检判据：end/gates.py:243-246 噪声分支后直接 return 0；P0 保持等价挂载，缺口待补"
+        },
+        {
+          "skill": "sd-real-engine",
+          "file": "sd-real-engine/references/render-adapters.md",
+          "stage": [
+            "P3",
+            "P4"
+          ],
           "kind": "shell_uncovered",
-          "note": "整册是 Seedance 2.5/2.0 投喂封装（该门 SKILL.json 的 render 键自述 shells=[seedance7]）；现状 slice_context.py:132-133 对任意 model 都挂 R1 全清单，P0 保持等价。P1 候选修法：wan7 路线只挂 core+r1-core+kinetic-chain+defense+impact+camera，封装口径交给 overlay。" }
+          "note": "整册是 Seedance 2.5/2.0 投喂封装（该门 SKILL.json 的 render 键自述 shells=[seedance7]）；现状 slice_context.py:132-133 对任意 model 都挂 R1 全清单，P0 保持等价。P1 候选修法：wan7 路线只挂 core+r1-core+kinetic-chain+defense+impact+camera，封装口径交给 overlay。"
+        }
       ],
       "bindings": [
-        { "skill": "sd-feed-engine", "order": 55, "mode": "replace", "when": { "stage": "P4" },
-          "files": ["sd-feed-engine/SKILL.md"],
-          "slots": { "char_soft": 2800, "char_hard": 3000 },
-          "_comment": "等价 slice_context.py:108-111 —— 时长/镜骨架/资产行/D 锁由程序侧供给，P4 只留引擎 SKILL。字数档 2800/3000 是按 45/30 对现档 1900/2000（≤30s 标定）线性外推的结果，P3 期用真实 45s 稿复核后定档；官方 prompt 上限 25000 字符远不构成约束，真正的约束是我们自己的字数闸门（sd-feed-engine/scripts/gate_check.py:540 现为硬 2000），所以这个槽在 P2 必须被 gate_check 消费，否则 pack 里写了也不生效。" },
-        { "order": 90, "mode": "prepend", "files": [],
-          "when": { "stage": ["P4", "P5"] },
-          "overlay": ["short-drama-director/references/happywan-adapter.md",
-                      "short-drama-director/references/wan-adapter.md"],
-          "_comment": "等价 slice_context.py:134-137 的 insert(0, adapter)；顺序是**先差异、后本体**。本体 wan-adapter.md 必须挂：万相七栏输出壳的公式只存在于那份原文，缺了它这条路线根本没有壳可写（happywan-adapter.md 只写 45s 一次成片的差异，不复述纪律）。挂上之后 wan-adapter.md:35 的「万相单段时长 2–30 秒」与本包 limits.unit_seconds=[2,45] 冲突 → 由 lint 的 stale_number 点名；这是有意保留的可见债务，P4 期改槽位、P3 上线前必须清零。wan-adapter.md 在 short-drama-director manifest 里标 shells=[wan7]，overlay 也按路径继承该标注，所以对本包（壳=wan7）**不该**报 shell_gap。修订 2：本边不带 skill。" }
+        {
+          "skill": "sd-feed-engine",
+          "order": 55,
+          "mode": "replace",
+          "when": {
+            "stage": "P4"
+          },
+          "files": [
+            "sd-feed-engine/SKILL.md"
+          ],
+          "slots": {
+            "char_soft": 2800,
+            "char_hard": 3000
+          },
+          "_comment": "等价 slice_context.py:108-111 —— 时长/镜骨架/资产行/D 锁由程序侧供给，P4 只留引擎 SKILL。字数档 2800/3000 是按 45/30 对现档 1900/2000（≤30s 标定）线性外推的结果，P3 期用真实 45s 稿复核后定档；官方 prompt 上限 25000 字符远不构成约束，真正的约束是我们自己的字数闸门（sd-feed-engine/scripts/gate_check.py:540 现为硬 2000），所以这个槽在 P2 必须被 gate_check 消费，否则 pack 里写了也不生效。"
+        },
+        {
+          "order": 90,
+          "mode": "prepend",
+          "files": [],
+          "when": {
+            "stage": [
+              "P4",
+              "P5"
+            ]
+          },
+          "overlay": [
+            "short-drama-director/references/happywan-adapter.md",
+            "short-drama-director/references/wan-adapter.md"
+          ],
+          "_comment": "等价 slice_context.py:134-137 的 insert(0, adapter)；顺序是**先差异、后本体**。本体 wan-adapter.md 必须挂：万相七栏输出壳的公式只存在于那份原文，缺了它这条路线根本没有壳可写（happywan-adapter.md 只写 45s 一次成片的差异，不复述纪律）。挂上之后 wan-adapter.md:35 的「万相单段时长 2–30 秒」与本包 limits.unit_seconds=[2,45] 冲突 → 由 lint 的 stale_number 点名；这是有意保留的可见债务，P4 期改槽位、P3 上线前必须清零。wan-adapter.md 在 short-drama-director manifest 里标 shells=[wan7]，overlay 也按路径继承该标注，所以对本包（壳=wan7）**不该**报 shell_gap。修订 2：本边不带 skill。"
+        }
       ]
     },
-
     {
       "id": "wan3-30",
       "version": 1,
       "status": "active",
       "inherits": "base",
-      "label": { "zh": "万相 3.0 · 30 秒", "desc": "= 今天的 h3 锁语义（出片走 Wan 3.0，壳用 wan7）。" },
+      "label": {
+        "zh": "万相 3.0 · 30 秒",
+        "desc": "= 今天的 h3 锁语义（出片走 Wan 3.0，壳用 wan7）。"
+      },
       "_comment": "§9 Day-1 表第 2 行。frames_vs_reference_mutex 由 false 改 true：现网 AI/qwen_api/video.py:347-348 对所有走该客户端的路线全局硬拒「首尾帧 + 参考素材同请求」，end/seam_ledger.py:336-344 的 _first_frame() 也把 images 写死为空，原 false 是数据错（详见顶部 _comment 第 15 条）。alias_of 把旧锁值 h3 与空串映射到本包：pack_for_locks({\"model\": \"h3\"}) == \"wan3-30\"。limits.unit_seconds 与 config/video_catalog.json models.wan3.0-video 的 duration_min/max=2/30（含 duration_extra [-1]）同源。",
-      "alias_of": { "h3": "wan3-30", "": "wan3-30", "wan3": "wan3-30", "wan": "wan3-30" },
-      "clients": ["basic", "pro", "mini"],
+      "alias_of": {
+        "h3": "wan3-30",
+        "": "wan3-30",
+        "wan3": "wan3-30",
+        "wan": "wan3-30"
+      },
+      "clients": [
+        "basic",
+        "pro",
+        "mini"
+      ],
       "tier": "paid",
       "limits": {
-        "unit_seconds": [2, 30],
+        "unit_seconds": [
+          2,
+          30
+        ],
         "smart_duration": true,
-        "ref": { "image": 9, "video": 5, "audio": 5 },
-        "resolutions": ["480P", "720P", "1080P"],
-        "ratios": ["16:9", "9:16", "1:1", "adaptive"],
+        "ref": {
+          "image": 9,
+          "video": 5,
+          "audio": 5
+        },
+        "resolutions": [
+          "480P",
+          "720P",
+          "1080P"
+        ],
+        "ratios": [
+          "16:9",
+          "9:16",
+          "1:1",
+          "adaptive"
+        ],
         "fps": 30,
-        "char_budget": [1900, 2000]
+        "char_budget": [
+          1900,
+          2000
+        ]
       },
       "caps": {
         "shell": "wan7",
         "subtitle_anchor": "unit",
         "tail_source": "ffmpeg_extract",
-        "continuity": { "extend": "tail_hint", "reference_video": true, "first_frame": true },
+        "continuity": {
+          "extend": "tail_hint",
+          "reference_video": true,
+          "first_frame": true
+        },
         "frames_vs_reference_mutex": true,
         "render_allowed": true,
         "deliver_prompts_only": false,
         "style_lock_required": true,
         "skeleton_gate_required": true
       },
-      "packing": { "prefer": "fill_target", "decider": "model", "fallback": "dp", "max_repair": { "fast": 1, "refine": 3 },
-                   "escalate_to": "storyboard", "target_override": null,
-                   "_comment": "30 秒档的现网语义就是「往满里装」（locks.py 的 pack_limit=30 填满、超出即拆），与 base 同值；seam_gate 不在这里写：≤30 秒的项目 derive 给 none，>30 给 multi——旧数据写死 multi 与 locks.py:257-262 冲突（见顶部 _comment 第 12 条）。" },
-      "protocol": { "platform": "qwen", "model": "wan3.0-video",
-                    "profiles": { "preview": "preview", "generate": "generate" } },
-      "validator": { "key": "wan7", "cli": "validate_prompt.py",
-                     "args": { "min_seconds": "{{limits.unit_seconds[0]}}", "max_seconds": "{{limits.unit_seconds[1]}}",
-                               "ref_image_max": "{{limits.ref.image}}", "shell": "{{validator.key}}" } },
-      "ui": { "total_presets": [15, 30], "ref_slots": { "image": 9, "video": 5, "audio": 5 },
-              "price_hint": "480P 现网档", "badge": "默认" },
-      "cost": { "per_second": {}, "counts_input_video": false },
-      "slots": { "unit_min_seconds": 2, "first_frame_supported": "{{caps.continuity.first_frame}}",
-                 "_comment": "同 happywan-45：unit_max_seconds/ref_image_max 由 manifest 的 from 指向 limits 解析，seam_gate 由 derive 现推（facts.seam_gate），first_frame_supported 用模板引用 caps 位而不是复制值。" },
+      "packing": {
+        "prefer": "fill_target",
+        "decider": "model",
+        "fallback": "dp",
+        "max_repair": {
+          "fast": 1,
+          "refine": 3
+        },
+        "escalate_to": "storyboard",
+        "target_override": null,
+        "_comment": "30 秒档的现网语义就是「往满里装」（locks.py 的 pack_limit=30 填满、超出即拆），与 base 同值；seam_gate 不在这里写：≤30 秒的项目 derive 给 none，>30 给 multi——旧数据写死 multi 与 locks.py:257-262 冲突（见顶部 _comment 第 12 条）。"
+      },
+      "protocol": {
+        "platform": "qwen",
+        "model": "wan3.0-video",
+        "profiles": {
+          "preview": "preview",
+          "generate": "generate"
+        }
+      },
+      "validator": {
+        "key": "wan7",
+        "cli": "validate_prompt.py",
+        "args": {
+          "min_seconds": "{{limits.unit_seconds[0]}}",
+          "max_seconds": "{{limits.unit_seconds[1]}}",
+          "ref_image_max": "{{limits.ref.image}}",
+          "shell": "{{validator.key}}"
+        }
+      },
+      "ui": {
+        "total_presets": [
+          15,
+          30
+        ],
+        "ref_slots": {
+          "image": 9,
+          "video": 5,
+          "audio": 5
+        },
+        "price_hint": "480P 现网档",
+        "badge": "默认"
+      },
+      "cost": {
+        "per_second": {},
+        "counts_input_video": false
+      },
+      "slots": {
+        "unit_min_seconds": 2,
+        "first_frame_supported": "{{caps.continuity.first_frame}}",
+        "_comment": "同 happywan-45：unit_max_seconds/ref_image_max 由 manifest 的 from 指向 limits 解析，seam_gate 由 derive 现推（facts.seam_gate），first_frame_supported 用模板引用 caps 位而不是复制值。"
+      },
       "gaps": [
-        { "skill": "sd-qc-engine", "file": "sd-qc-engine/references/machine-check-manual.md", "stage": "P5",
+        {
+          "skill": "sd-qc-engine",
+          "file": "sd-qc-engine/references/machine-check-manual.md",
+          "stage": "P5",
           "kind": "shell_uncovered",
-          "note": "万相稿当前无机检判据：end/gates.py:243-246 噪声分支后直接 return 0；P0 保持等价挂载，缺口待补" },
-        { "skill": "sd-real-engine", "file": "sd-real-engine/references/render-adapters.md", "stage": ["P3", "P4"],
+          "note": "万相稿当前无机检判据：end/gates.py:243-246 噪声分支后直接 return 0；P0 保持等价挂载，缺口待补"
+        },
+        {
+          "skill": "sd-real-engine",
+          "file": "sd-real-engine/references/render-adapters.md",
+          "stage": [
+            "P3",
+            "P4"
+          ],
           "kind": "shell_uncovered",
-          "note": "render-adapters.md 整册 Seedance 专属（该门 render 键自述 shells=[seedance7]）；现状 slice_context.py:132-133 对 h3 也挂全清单，P0 保持等价，P1 再收窄键集。" }
+          "note": "render-adapters.md 整册 Seedance 专属（该门 render 键自述 shells=[seedance7]）；现状 slice_context.py:132-133 对 h3 也挂全清单，P0 保持等价，P1 再收窄键集。"
+        }
       ],
       "bindings": [
-        { "skill": "sd-feed-engine", "order": 55, "mode": "replace", "when": { "stage": "P4" },
-          "files": ["sd-feed-engine/SKILL.md"],
-          "slots": { "char_soft": 1900, "char_hard": 2000 },
-          "_comment": "现状 h3 + P4：清单收缩成 1 份（slice_context.py:108-111）。字数档 = gate_check.py:540 的非 2.5 档 1900/2000，与 base.slots 同值，显式写在这里是为了让「这条路线的 P4 闸门」在路线包内可读。" },
-        { "order": 90, "mode": "prepend", "files": [],
-          "when": { "stage": ["P4", "P5"] },
-          "overlay": ["short-drama-director/references/wan-adapter.md"],
-          "_comment": "现状 h3 + P4/P5：wan-adapter 置首（slice_context.py:134-137）。修订 2：adapter 不是门，本边不带 skill。" }
+        {
+          "skill": "sd-feed-engine",
+          "order": 55,
+          "mode": "replace",
+          "when": {
+            "stage": "P4"
+          },
+          "files": [
+            "sd-feed-engine/SKILL.md"
+          ],
+          "slots": {
+            "char_soft": 1900,
+            "char_hard": 2000
+          },
+          "_comment": "现状 h3 + P4：清单收缩成 1 份（slice_context.py:108-111）。字数档 = gate_check.py:540 的非 2.5 档 1900/2000，与 base.slots 同值，显式写在这里是为了让「这条路线的 P4 闸门」在路线包内可读。"
+        },
+        {
+          "order": 90,
+          "mode": "prepend",
+          "files": [],
+          "when": {
+            "stage": [
+              "P4",
+              "P5"
+            ]
+          },
+          "overlay": [
+            "short-drama-director/references/wan-adapter.md"
+          ],
+          "_comment": "现状 h3 + P4/P5：wan-adapter 置首（slice_context.py:134-137）。修订 2：adapter 不是门，本边不带 skill。"
+        }
       ]
     },
-
     {
       "id": "minih3-15",
       "version": 1,
       "status": "deprecated",
       "inherits": "base",
-      "label": { "zh": "MiniMax H3 · 15 秒（已弃用）", "desc": "OmniRef 本地档；unit 4–15，壳 h3_en4，无协议级续写。" },
+      "label": {
+        "zh": "MiniMax H3 · 15 秒（已弃用）",
+        "desc": "OmniRef 本地档；unit 4–15，壳 h3_en4，无协议级续写。"
+      },
       "_comment": "§9 Day-1 表第 3 行 + §9 末段：frames_vs_reference_mutex 同样按客户端全局硬拒置 true（video.py:347-348），本路线 continuity.extend=none，跨段一致只剩「首帧」或「参考素材」二选一，这条互斥对它比对其他路线更硬。它是 shell=h3_en4 与 caps.continuity.extend=none 的唯一活体反例，P5 才单独立项删。现存 H3 格式原文没有独立 adapter 文件——short-drama-director/references/h3-adapter.md 是 32 处悬空引用之一（machine-check-manual.md:8、:252 都指它），所以 overlay 只指确实存在的 sd-qc-engine/references/machine-check-manual.md（H1~H12 门禁清单）。limits.unit_seconds 与 config/video_catalog.json models.minimax-h3 的 duration_min/max=4/15 同源。",
       "alias_of": null,
-      "clients": ["pro"],
+      "clients": [
+        "pro"
+      ],
       "tier": "paid",
       "limits": {
-        "unit_seconds": [4, 15],
+        "unit_seconds": [
+          4,
+          15
+        ],
         "smart_duration": false,
-        "ref": { "image": 9, "video": 1, "audio": 1 },
-        "resolutions": ["768P"],
-        "char_budget": [1900, 2000]
+        "ref": {
+          "image": 9,
+          "video": 1,
+          "audio": 1
+        },
+        "resolutions": [
+          "768P"
+        ],
+        "char_budget": [
+          1900,
+          2000
+        ]
       },
       "caps": {
         "shell": "h3_en4",
         "subtitle_anchor": "unit",
         "tail_source": "ffmpeg_extract",
-        "continuity": { "extend": "none", "reference_video": false, "first_frame": true },
+        "continuity": {
+          "extend": "none",
+          "reference_video": false,
+          "first_frame": true
+        },
         "frames_vs_reference_mutex": true,
         "render_allowed": true,
         "deliver_prompts_only": false,
         "style_lock_required": true,
         "skeleton_gate_required": false
       },
-      "packing": { "prefer": "short_cuts", "decider": "dp", "fallback": "none", "max_repair": { "fast": 0, "refine": 0 },
-                   "escalate_to": "none", "target_override": null,
-                   "_comment": "本路线即将下线（P5 单独立项删），**不改它的裁决路径**：decider=dp 就是「继续用老算法」的显式表达，因此 fallback=none（没有第二道兜底）、max_repair 两端都是 0（模型不参与裁决，就没有返修可言）、escalate_to=none。它同时是 prefer=short_cuts 与 decider=dp 两个枚举值的唯一活体样本，删了这两条取值就成了死字段。" },
-      "protocol": { "platform": "omniref", "model": "minimax-h3",
-                    "profiles": { "preview": "minimax", "generate": "minimax" } },
-      "validator": { "key": "h3_en4", "cli": "validate_prompt.py",
-                     "args": { "min_seconds": "{{limits.unit_seconds[0]}}", "max_seconds": "{{limits.unit_seconds[1]}}",
-                               "ref_image_max": "{{limits.ref.image}}", "shell": "{{validator.key}}" } },
-      "ui": { "total_presets": [10, 15], "ref_slots": { "image": 9, "video": 1, "audio": 1 },
-              "price_hint": "本地档", "badge": "即将下线" },
-      "cost": { "per_second": {}, "counts_input_video": false },
-      "slots": { "unit_min_seconds": 4, "first_frame_supported": "{{caps.continuity.first_frame}}",
-                 "_comment": "unit_max_seconds=15 / ref_image_max=9 由 manifest 的 from 指向 limits.unit_seconds[1] 与 limits.ref.image 解析得到；seam_gate 由 derive 现推。" },
+      "packing": {
+        "prefer": "short_cuts",
+        "decider": "dp",
+        "fallback": "none",
+        "max_repair": {
+          "fast": 0,
+          "refine": 0
+        },
+        "escalate_to": "none",
+        "target_override": null,
+        "_comment": "本路线即将下线（P5 单独立项删），**不改它的裁决路径**：decider=dp 就是「继续用老算法」的显式表达，因此 fallback=none（没有第二道兜底）、max_repair 两端都是 0（模型不参与裁决，就没有返修可言）、escalate_to=none。它同时是 prefer=short_cuts 与 decider=dp 两个枚举值的唯一活体样本，删了这两条取值就成了死字段。"
+      },
+      "protocol": {
+        "platform": "omniref",
+        "model": "minimax-h3",
+        "profiles": {
+          "preview": "minimax",
+          "generate": "minimax"
+        }
+      },
+      "validator": {
+        "key": "h3_en4",
+        "cli": "validate_prompt.py",
+        "args": {
+          "min_seconds": "{{limits.unit_seconds[0]}}",
+          "max_seconds": "{{limits.unit_seconds[1]}}",
+          "ref_image_max": "{{limits.ref.image}}",
+          "shell": "{{validator.key}}"
+        }
+      },
+      "ui": {
+        "total_presets": [
+          10,
+          15
+        ],
+        "ref_slots": {
+          "image": 9,
+          "video": 1,
+          "audio": 1
+        },
+        "price_hint": "本地档",
+        "badge": "即将下线"
+      },
+      "cost": {
+        "per_second": {},
+        "counts_input_video": false
+      },
+      "slots": {
+        "unit_min_seconds": 4,
+        "first_frame_supported": "{{caps.continuity.first_frame}}",
+        "_comment": "unit_max_seconds=15 / ref_image_max=9 由 manifest 的 from 指向 limits.unit_seconds[1] 与 limits.ref.image 解析得到；seam_gate 由 derive 现推。"
+      },
       "gaps": [
-        { "skill": "sd-real-engine", "file": "sd-real-engine/references/render-adapters.md", "stage": ["P3", "P4"],
+        {
+          "skill": "sd-real-engine",
+          "file": "sd-real-engine/references/render-adapters.md",
+          "stage": [
+            "P3",
+            "P4"
+          ],
           "kind": "shell_uncovered",
-          "note": "render 键自述 shells=[seedance7]，本路线壳 h3_en4 无对应封装章节；现状 slice_context 对任意 model 都挂 R1 全清单，P0 保持等价。" }
+          "note": "render 键自述 shells=[seedance7]，本路线壳 h3_en4 无对应封装章节；现状 slice_context 对任意 model 都挂 R1 全清单，P0 保持等价。"
+        }
       ],
       "bindings": [
-        { "skill": "sd-feed-engine", "order": 55, "mode": "replace", "when": { "stage": "P4" },
-          "files": ["sd-feed-engine/SKILL.md"],
-          "slots": { "char_soft": 1900, "char_hard": 2000 },
-          "_comment": "与 wan3-30 同一收缩口径：P4 只留引擎 SKILL，H3 英文壳判据由 validator.key=h3_en4 与下面的 manual 边承担。" },
-        { "skill": "sd-qc-engine", "order": 90, "mode": "prepend", "files": ["sd-qc-engine/references/machine-check-manual.md"],
-          "when": { "stage": ["P4", "P5"] },
+        {
+          "skill": "sd-feed-engine",
+          "order": 55,
+          "mode": "replace",
+          "when": {
+            "stage": "P4"
+          },
+          "files": [
+            "sd-feed-engine/SKILL.md"
+          ],
+          "slots": {
+            "char_soft": 1900,
+            "char_hard": 2000
+          },
+          "_comment": "与 wan3-30 同一收缩口径：P4 只留引擎 SKILL，H3 英文壳判据由 validator.key=h3_en4 与下面的 manual 边承担。"
+        },
+        {
+          "skill": "sd-qc-engine",
+          "order": 90,
+          "mode": "prepend",
+          "files": [
+            "sd-qc-engine/references/machine-check-manual.md"
+          ],
+          "when": {
+            "stage": [
+              "P4",
+              "P5"
+            ]
+          },
           "coverage": "只取 §三 H1~H12 门禁清单（machine-check-manual.md:235 起）与 :217 的形态预检；H3 转换规程原文 short-drama-director/references/h3-adapter.md 在仓库里不存在（sd-feed-engine/SKILL.md:26、manual:8/:252/:254 都指它，属悬空引用），待 lead 拍板是补文件还是删引用。",
-          "_comment": "写路径而不是 manifest 键 manual：缺 manifest 时本包照样装得出来（P0 的降级要求），而原文级 shells 由解析器按路径反查 manifest 得到（[seedance7,h3_en4] 覆盖本路线壳 h3_en4，故不产生缺口）。P1 若全面改用键名，改这一处即可。" }
+          "_comment": "写路径而不是 manifest 键 manual：缺 manifest 时本包照样装得出来（P0 的降级要求），而原文级 shells 由解析器按路径反查 manifest 得到（[seedance7,h3_en4] 覆盖本路线壳 h3_en4，故不产生缺口）。P1 若全面改用键名，改这一处即可。"
+        }
       ]
     },
-
     {
       "id": "seedance-prompts",
       "version": 1,
       "status": "active",
       "inherits": "base",
-      "label": { "zh": "即梦 Seedance · 只交付提示词", "desc": "render_allowed=false：不出片，交付投喂稿与机检报告。" },
+      "label": {
+        "zh": "即梦 Seedance · 只交付提示词",
+        "desc": "render_allowed=false：不出片，交付投喂稿与机检报告。"
+      },
       "_comment": "§9 Day-1 表第 4 行，也是 §11 待拍板第 2 条的对象。frames_vs_reference_mutex 置 true：只交付提示词也得按客户端真能提交的样子写（video.py:347-348 的全局硬拒），否则交付出去的稿子用户一投就报错（见顶部 _comment 第 15 条）。（去留未定，本包的价值是给 caps.render_allowed 一个第一天就为 false 的真样本）。alias_of 把旧锁值 2.5 / 2.0 映射到本包；两者的时长差（2.5=30s、2.0=15s）写在 limits.duration_variants 与 notes，不做成两条包（§11 第 1 条倾向：粒度按「模型×玩法」，端差异走 ui）。protocol 缺席是有意的——只交付提示词的路线没有出片协议。",
-      "alias_of": { "2.5": "seedance-prompts", "2.0": "seedance-prompts" },
-      "clients": ["pro"],
+      "alias_of": {
+        "2.5": "seedance-prompts",
+        "2.0": "seedance-prompts"
+      },
+      "clients": [
+        "pro"
+      ],
       "tier": "paid",
       "limits": {
-        "unit_seconds": [2, 30],
-        "duration_variants": { "2.5": 30, "2.0": 15 },
+        "unit_seconds": [
+          2,
+          30
+        ],
+        "duration_variants": {
+          "2.5": 30,
+          "2.0": 15
+        },
         "smart_duration": false,
-        "ref": { "image": 9, "video": 0, "audio": 0 },
-        "resolutions": ["720P", "1080P"],
-        "char_budget": [1900, 2000],
-        "ref_image_variants": { "2.5": 30, "2.0": 9 },
-        "char_variants": { "2.5": [2600, 3000], "2.0": [1900, 2000] },
-        "first_frame_variants": { "2.5": true, "2.0": false },
+        "ref": {
+          "image": 9,
+          "video": 0,
+          "audio": 0
+        },
+        "resolutions": [
+          "720P",
+          "1080P"
+        ],
+        "char_budget": [
+          1900,
+          2000
+        ],
+        "ref_image_variants": {
+          "2.5": 30,
+          "2.0": 9
+        },
+        "char_variants": {
+          "2.5": [
+            2600,
+            3000
+          ],
+          "2.0": [
+            1900,
+            2000
+          ]
+        },
+        "first_frame_variants": {
+          "2.5": true,
+          "2.0": false
+        },
         "_first_frame_comment": "caps.continuity.first_frame 取 2.5 档（现状 --model 默认 2.5）；2.0 禁首尾帧，出处 sd-real-engine/references/render-adapters.md:116 与 model-adapters.md §4「仅 Seedance 2.5 首尾帧模式②适用」。拆包（seedance-15）落地时该位应为 false。",
         "notes": "旧锁值 2.0 的单段上限是 15s（不是 30s）；unit_seconds 取并集上界 [2,30] 供基础装配，机检与预算侧应按 alias_of 命中的旧锁值读 duration_variants / ref_image_variants / char_variants 收窄（三张变体表同源，出处：sd-feed-engine/scripts/gate_check.py:48 IMG_LIMIT_BY_MODEL 与 :540 字数分档、feed-mode-and-gates.md:46/:98-110/:139-154/:168）。P2 换判据时需要 lead 确认是「一包两档 limits」还是「拆成 seedance-15」。"
       },
@@ -386,30 +980,75 @@
         "shell": "seedance7",
         "subtitle_anchor": "unit",
         "tail_source": "ffmpeg_extract",
-        "continuity": { "extend": "tail_hint", "reference_video": false, "first_frame": true },
+        "continuity": {
+          "extend": "tail_hint",
+          "reference_video": false,
+          "first_frame": true
+        },
         "frames_vs_reference_mutex": true,
         "render_allowed": false,
         "deliver_prompts_only": true,
         "style_lock_required": false,
         "skeleton_gate_required": false
       },
-      "packing": { "prefer": "fill_target", "decider": "model", "fallback": "dp", "max_repair": { "fast": 1, "refine": 3 },
-                   "escalate_to": "storyboard", "target_override": null,
-                   "_comment": "只交付提示词、不出片，但切分裁决同样交给写稿模型（稿子的段数就是交付物的一部分）；derive 的 packing_target 取 unit_max=30，旧锁值 2.0 的 15 秒档见 limits.duration_variants，收窄与否待 P2 定。" },
+      "packing": {
+        "prefer": "fill_target",
+        "decider": "model",
+        "fallback": "dp",
+        "max_repair": {
+          "fast": 1,
+          "refine": 3
+        },
+        "escalate_to": "storyboard",
+        "target_override": null,
+        "_comment": "只交付提示词、不出片，但切分裁决同样交给写稿模型（稿子的段数就是交付物的一部分）；derive 的 packing_target 取 unit_max=30，旧锁值 2.0 的 15 秒档见 limits.duration_variants，收窄与否待 P2 定。"
+      },
       "protocol": null,
-      "validator": { "key": "seedance7", "cli": "validate_prompt.py",
-                     "args": { "min_seconds": "{{limits.unit_seconds[0]}}", "max_seconds": "{{limits.unit_seconds[1]}}",
-                               "ref_image_max": "{{limits.ref.image}}", "shell": "{{validator.key}}" } },
-      "ui": { "total_presets": [15, 30, 60], "ref_slots": { "image": 9 }, "price_hint": "不计费（无渲染）", "badge": "仅提示词" },
-      "cost": { "per_second": {}, "counts_input_video": false },
-      "slots": { "unit_min_seconds": 2, "first_frame_supported": "{{caps.continuity.first_frame}}",
-                 "_comment": "ref_image_max 走 manifest from → limits.ref.image=9（现状机检对 h3/2.0/jimeng 的口径）；2.5 档的 30 见 limits.ref_image_variants，P2 换判据时按旧锁值收窄。char_soft/char_hard 用 base 的 1900/2000（gate_check.py:540 非 2.5 档），2.5 档 2600/3000 见 limits.char_variants。first_frame_supported 取 caps 位（=2.5 档 true），2.0 档见 limits.first_frame_variants。seam_gate 不在这里写：由 derive 按总时长现推。" },
+      "validator": {
+        "key": "seedance7",
+        "cli": "validate_prompt.py",
+        "args": {
+          "min_seconds": "{{limits.unit_seconds[0]}}",
+          "max_seconds": "{{limits.unit_seconds[1]}}",
+          "ref_image_max": "{{limits.ref.image}}",
+          "shell": "{{validator.key}}"
+        }
+      },
+      "ui": {
+        "total_presets": [
+          15,
+          30,
+          60
+        ],
+        "ref_slots": {
+          "image": 9
+        },
+        "price_hint": "不计费（无渲染）",
+        "badge": "仅提示词"
+      },
+      "cost": {
+        "per_second": {},
+        "counts_input_video": false
+      },
+      "slots": {
+        "unit_min_seconds": 2,
+        "first_frame_supported": "{{caps.continuity.first_frame}}",
+        "_comment": "ref_image_max 走 manifest from → limits.ref.image=9（现状机检对 h3/2.0/jimeng 的口径）；2.5 档的 30 见 limits.ref_image_variants，P2 换判据时按旧锁值收窄。char_soft/char_hard 用 base 的 1900/2000（gate_check.py:540 非 2.5 档），2.5 档 2600/3000 见 limits.char_variants。first_frame_supported 取 caps 位（=2.5 档 true），2.0 档见 limits.first_frame_variants。seam_gate 不在这里写：由 derive 按总时长现推。"
+      },
       "gaps": [],
       "bindings": [
-        { "order": 90, "mode": "append", "files": [],
-          "when": { "stage": "P4" },
-          "overlay": ["short-drama-director/references/model-adapters.md"],
-          "_comment": "C 系判据与三层解耦范式原文就在 model-adapters.md，base 的 P4 边已含它。两个刻意的写法差异：(a) 用 **append 而不是 prepend**——现状 2.5/2.0 的 P4 清单里它已在位，置顶会改变切片顺序，破坏 P0 的等价要求（去重后本边不新增任何东西，只是把「本路线权威在适配层」写成数据）；(b) **只写 P4 不写 P5**——P5 的现状清单里没有它，若在 P5 也挂就会新增原文、与 slice_context(2.5) 不等价。P1 若要置顶或扩到 P5，需先确认切片顺序与 coverage 报告的影响。修订 2：本边不带 skill。" }
+        {
+          "order": 90,
+          "mode": "append",
+          "files": [],
+          "when": {
+            "stage": "P4"
+          },
+          "overlay": [
+            "short-drama-director/references/model-adapters.md"
+          ],
+          "_comment": "C 系判据与三层解耦范式原文就在 model-adapters.md，base 的 P4 边已含它。两个刻意的写法差异：(a) 用 **append 而不是 prepend**——现状 2.5/2.0 的 P4 清单里它已在位，置顶会改变切片顺序，破坏 P0 的等价要求（去重后本边不新增任何东西，只是把「本路线权威在适配层」写成数据）；(b) **只写 P4 不写 P5**——P5 的现状清单里没有它，若在 P5 也挂就会新增原文、与 slice_context(2.5) 不等价。P1 若要置顶或扩到 P5，需先确认切片顺序与 coverage 报告的影响。修订 2：本边不带 skill。"
+        }
       ]
     }
   ]
