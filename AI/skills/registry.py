@@ -736,6 +736,7 @@ def load_skill_pack(template=None, context="", stage="P4"):
         model=str(route["model"]),
         source=str(route["source"]),
         previs=bool(route["previs"]),
+        pack=str(route.get("pack") or ""),
     )
     only = str(route["only"] or "")
     if only:
@@ -1011,6 +1012,7 @@ def suite_files(task, brief=""):
         model=str(route["model"]),
         source=str(route["source"]),
         previs=bool(route["previs"]),
+        pack=str(route.get("pack") or ""),
     )
     only = str(route["only"] or "")
     if only:

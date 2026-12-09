@@ -94,5 +94,33 @@ class RouteAxisTest(unittest.TestCase):
                                 "至少该有 5 行真的带槽，否则这条断言是空的（实测 %d 行）" % checked)
 
 
+
+class StageAssemblyTest(unittest.TestCase):
+    """同一根轴必须管到 **stage 文件装配**，不只管 parse_route。
+
+    第一版只修了 `parse_route`，而 `slice_context.resolve_files()` 内部仍走
+    `pack_for_model(model)`（model 是 legacy 锁值 "h3"）→ happywan-45 被翻成 wan3-30，
+    包里那条 `happywan-adapter.md` 的 overlay 边从来没被加载过。
+    """
+
+    def test_stage_files_follow_the_declared_pack(self):
+        for stage, needle in (("P4", "happywan-adapter.md"), ("P5", "happywan-adapter.md")):
+            locks = {"model": "h3", "route": "happywan-45", "duration_seconds": 45, "track": "1"}
+            route = registry.parse_route(_context(locks, stage), stage=stage)
+            files = [str(x).split("/")[-1] for x in registry._slice_module().resolve_files(
+                route["stage"], track=str(route["track"]), combat=str(route["combat"]),
+                model=str(route["model"]), source=str(route["source"]),
+                previs=bool(route.get("previs", False)), pack=str(route.get("pack") or ""))]
+            self.assertIn(needle, files, "%s 没加载 %s（装配又退回 legacy 包了）" % (stage, needle))
+            self.assertIn("wan-adapter.md", files,
+                          "%s 的万相壳本体必须一起挂：差异说明不复述纪律，缺壳就没壳可写" % stage)
+
+    def test_legacy_call_shape_still_works(self):
+        """位置参数老形态不能破（`test_slice_stability.py` 与包内脚本都这么调）。"""
+        sc = registry._slice_module()
+        self.assertTrue(sc.resolve_files("P0"))
+        self.assertTrue(sc.resolve_files("P4", model="h3"))
+        self.assertTrue(sc.resolve_files("P4", source="1", previs=True))
+
 if __name__ == "__main__":
     unittest.main()

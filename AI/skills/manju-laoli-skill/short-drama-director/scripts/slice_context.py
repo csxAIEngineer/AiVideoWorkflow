@@ -283,14 +283,23 @@ def resolve_files_from_pack(pack, stage, track="1", combat="none", source="1", p
     return pr.to_suite_refs(refs)
 
 
-def resolve_files(stage, track="1", combat="none", model="2.5", source="1", previs=False):
+def resolve_files(stage, track="1", combat="none", model="2.5", source="1", previs=False,
+                  pack=None):
     """该阶段要读的原文清单（去重保序）。装配见 ``pack_resolver.resolve_files``。
 
     公开签名与位置参数顺序与接线前完全一致：``registry.py:370/:574`` 用关键字调用，
     ``scripts/test_slice_stability.py`` 用 ``resolve_files(stage, source=…, previs=True)``
     与 ``resolve_files('P0')``，两条路都不能破。
     """
-    return resolve_files_from_pack(pack_for_model(model), stage, track, combat, source, previs)
+    # `pack` 是 P3 补的第二处反推暗渠：这里过去只有 `model`（legacy 锁值）一个入口，
+    # 而 happywan-45 / minih3-15 没有 alias_of，它们的锁是 model="h3" + route.pack=包 id。
+    # 于是 registry 虽然已经能解析出正确的包，stage 装配却仍按 "h3" 翻成 wan3-30 ——
+    # happywan-adapter.md 这条 overlay 边**从来没被加载过**。
+    # 公开签名与位置参数顺序一字未动（`scripts/test_slice_stability.py` 与 registry
+    # 的关键字调用都不破），新参数只在末尾加。
+    identity = str(pack or "").strip()
+    return resolve_files_from_pack(identity or pack_for_model(model),
+                                   stage, track, combat, source, previs)
 
 
 def chapter_pages(raw_lines, line_budget=40):

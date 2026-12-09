@@ -421,9 +421,15 @@ class GoldenEquivalenceTest(unittest.TestCase):
         self.assertIsNot(self.sc.resolve_files, self.sc._resolve_files_legacy,
                          "resolve_files 就是旧实现的原体 = 装配权没交出去")
         names = list(inspect.signature(self.sc.resolve_files).parameters)
-        self.assertEqual(names, ["stage", "track", "combat", "model", "source", "previs"],
-                         "公开签名/位序变了：registry.py 的关键字调用与 test_slice_stability 的 "
-                         "resolve_files(stage, track, combat, model, source, previs) 六位位置调用都会破")
+        # P3 之前钉死六个参数；`pack` 是有意加的第七个（末尾、带关键字默认值），因为
+        # stage 装配此前只能从 legacy 锁值反推包 → happywan-adapter.md 从未被加载过。
+        # 真正不能破的是**前六个的位置顺序**（registry 用关键字调、包内脚本用位置调），
+        # 所以这里既钉全集，也单独钉前缀。
+        self.assertEqual(["stage", "track", "combat", "model", "source", "previs", "pack"], names)
+        self.assertEqual(["stage", "track", "combat", "model", "source", "previs"], names[:6],
+                         "前六个位置参数顺序变了会静默打穿包内脚本的位置调用")
+        # （原来这里钉的是"全集必须恰好六个"，已被上面两条取代：全集含有意新增的
+        #  第七个 `pack`，位序由 names[:6] 单独钉住。保护目标没变，只是不再拒绝末尾加参。）
         # 旧数据表仍在：包内测试读 STAGE_FILES 遍历阶段（test_slice_stability.py:66）
         self.assertEqual(tuple(self.sc.STAGE_FILES), STAGES, "STAGE_FILES 的阶段键变了，包内测试会读不到")
         self.assertEqual(tuple(self.sc.COMBAT_FILES), ("R1", "R2", "R3"), "COMBAT_FILES 的档位变了")
