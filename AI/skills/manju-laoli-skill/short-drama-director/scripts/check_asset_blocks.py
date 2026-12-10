@@ -244,9 +244,17 @@ def check_block(number, title, body, kind):
         if not any(token in negative for token in
                    ("different face", "second face", "second recognizable face", "another face")):
             errors.append(f"A4 {tag} 角色负向词缺「防第二张脸」（different face / second face）")
-        # A5 只抓「正向使用主图」：先把「不设/无/禁…主图」这类否定句摘掉再判
+        # A5 只抓「正向使用主图」：先把否定句与警示/病灶句摘掉再判。
+        # 否定：不设/无/禁…主图
         scrubbed = re.sub(r"[不无禁勿][^，。；\n]{0,8}主图", "", body)
         scrubbed = re.sub(r"主图[^，。；\n]{0,6}(?:删除|去掉|不要)", "", scrubbed)
+        # 警示/病灶句（模板固定句）不是正向用法：
+        #   「⛔ 总数纪律…写成『主图 + 多视角图』会被模型按加法出成多格」是在描述"要避免的病"，
+        #   不是叫模型画主图。实测 f7bce58dea8a 图9 因此被误判、改 3 轮也改不掉一个警告句。
+        #   两种形态都摘：① 写成「…主图…」 的引号病灶描述；② 主图…会被模型 的后果句。
+        #   真正的危险用法（主图 当格位标签，如「① 主图：正面」）不带这些标记，仍会被抓。
+        scrubbed = re.sub(r"写成「[^」]*主图[^」]*」", "", scrubbed)
+        scrubbed = re.sub(r"主图[^，。；\n]{0,16}会被模型", "", scrubbed)
         if "主图" in scrubbed:
             errors.append(f"A5 {tag} 出现旧称「主图」（非否定用法）——与四格并存会让模型出 5 格，改称「正面格」")
 

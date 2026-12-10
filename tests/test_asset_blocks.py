@@ -67,5 +67,43 @@ class AssetBlockSplitTest(unittest.TestCase):
         self.assertNotIn("胶囊", blocks[1][2])
 
 
+class A5MainImageFalsePositiveTest(unittest.TestCase):
+    """A5 只抓「正向把主图当格位」；否定句与模板警示句不是正向用法。
+
+    实测 f7bce58dea8a 图9：⛔ 总数纪律里的「写成『主图 + 多视角图』会被模型按加法出成多格」
+    是描述"要避免的病"，不是叫模型画主图，却被判「非否定用法」、改 3 轮也改不掉一个警告句。
+    修法把这类警示/病灶句也摘掉；真正的危险用法（主图 当格位标签）仍被抓。
+    """
+
+    WARNING = ("⛔ 总数纪律（硬性）：不设独立大正面格、同一视角不得重复出现、不得出现第 5 格。"
+               "（2026-10-12 与角色立绘同源病灶：写成「主图 + 多视角图」会被模型按加法出成多格。）")
+
+    def _a5(self, body):
+        checker = _checker()
+        errors, _warns = checker.check_block("9", "空寂庭院（角色）", body, "角色")
+        return [line for line in errors if line.startswith("A5 ")]
+
+    def test_template_warning_sentence_is_not_a_positive_use(self):
+        body = "全图共 4 格，不多不少。\n" + self.WARNING
+        self.assertEqual([], self._a5(body), "模板警示句不该触发 A5")
+
+    def test_negation_still_passes(self):
+        body = "全图共 4 格。不设独立大主图、不得出现第 5 格。"
+        self.assertEqual([], self._a5(body), "否定句仍应放行（既有行为不变）")
+
+    def test_positive_grid_label_still_caught(self):
+        body = "全图共 4 格。\n① 主图：正面全身，完整展示。\n② 侧面格。"
+        self.assertTrue(self._a5(body), "真把主图当格位写仍必须被抓——检查不能被放宽")
+
+    def test_consequence_clause_without_quote_also_scrubbed(self):
+        body = "全图共 4 格。主图与四格并列会被模型按加法出成 5 格，避免。"
+        self.assertEqual([], self._a5(body), "「主图…会被模型」后果句也是警示，不是正向用法")
+
+    def test_real_figure9_block_no_longer_false_positives(self):
+        body = ("空寂庭院，石板地面与枯树。\n格位：四格\n全图共 4 格，不多不少。\n"
+                "- **① 正面格**：道具正对镜头。\n" + self.WARNING)
+        self.assertEqual([], self._a5(body), "真实图9 形状（正面格 + 警示句）不该再报 A5")
+
+
 if __name__ == "__main__":
     unittest.main()
