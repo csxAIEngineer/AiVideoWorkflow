@@ -143,6 +143,22 @@ def _duration(text):
     return value
 
 
+# 声明自己**没有画面**的镜头：黑场 / 纯声音尾声。
+# 实测项目 3ff5a307a2c2 的 S07（景别机位「黑场 / 无」，16 秒纯声音）资产栏留空，
+# 被判「缺资产」→ 3 轮自动返修都改不过。根因是**简报与机检互相矛盾**：
+#   简报（trace 0004）：这一镜的人物或场景对不上对照表时，资产字段留空，不要改用别的资产。
+#   机检（本文件 _assets）：资产栏为空 → 缺资产 → 拦住。
+# 模型照简报做了却被拦，而它没有合法走法：填资产 = 简报明令禁止的「改用别的资产」，
+# 留空 = 机检 FAIL。所以这不是模型能力问题，是规格自相矛盾。
+# 只认**景别机位**里的黑场词，不认裸「无」——「远景 / 无」这种有画面的不能混进来。
+_PICTURELESS = re.compile(r"黑场|黑屏|纯黑|全黑|无画面")
+
+
+def is_pictureless(fields):
+    """这一镜是否声明自己没有画面（黑场 / 纯声音）。"""
+    return bool(_PICTURELESS.search(str((fields or {}).get("景别机位") or "")))
+
+
 def _assets(text, known):
     parts = [part for part in re.split(r"[、,，\s]+", str(text or "").strip()) if part]
     if not parts:
@@ -220,6 +236,7 @@ def project_shots(text, known_ids):
         return [], "分镜未完成：缺镜号"
     shots = []
     gaps = []
+    notes = []
     seen = set()
     for block in blocks:
         shot_id = block["id"]
@@ -238,7 +255,16 @@ def project_shots(text, known_ids):
         images, asset_gap = _assets(fields.get("资产") or "", known)
         if images is None:
             if asset_gap == "资产":
-                missing.append("资产")
+                if is_pictureless(fields):
+                    # 无画面镜头没有可挂的素材：留空是**唯一正确**的写法，放行。
+                    images = []
+                else:
+                    missing.append("资产")
+                    # 文案必须说清这不是"忘了填"：模型一旦以为漏了字段，就会随便挂一个
+                    # 资产去过机检——而那正是简报明令禁止的「改用别的资产」。
+                    notes.append("资产栏为空但这一镜有画面：图册里没有它要的素材。"
+                                 "要么回 P2 补资产，要么改写这一镜让它只用图册里的素材；"
+                                 "不要为了过机检随便挂一个资产。")
             else:
                 missing.append(asset_gap)
         if missing:
@@ -267,7 +293,10 @@ def project_shots(text, known_ids):
             }
         )
     if gaps:
-        return [], "分镜未完成：" + "；".join(gaps)
+        text = "分镜未完成：" + "；".join(gaps)
+        if notes:
+            text += "。" + "".join(dict.fromkeys(notes))
+        return [], text
     return shots, ""
 
 
