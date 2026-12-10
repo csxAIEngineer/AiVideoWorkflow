@@ -343,12 +343,24 @@ class TimeoutCase(WatchdogCase):
         )
         self.assertEqual(ctx.poll_rate(), 10.0, "官方 20 RPS ÷ POLL_RPS_HEADROOM=2")
         seen = []
+        events = []          # 有序日志：闸与查询写进同一条序列，比长度掩盖真相
         original = rl.RenderContext.poll_slot
         thread = None
         try:
-            with patch.object(rl.RenderContext, "poll_slot",
-                              lambda self: (seen.append(1), original(self))[1]):
+            def gated(self):
+                events.append("gate")
+                seen.append(1)
+                return original(self)
+
+            with patch.object(rl.RenderContext, "poll_slot", gated):
                 vendor = FakeVendor(status="pending")
+                real_poll = vendor.poll
+
+                def counted_poll(task_id, *a, **kw):
+                    events.append("poll")
+                    return real_poll(task_id, *a, **kw)
+
+                vendor.poll = counted_poll
                 thread, _box = self.start(ctx, vendor, pid=pid)
                 self.assertTrue(spin(lambda: len(vendor.polls) >= 3))
         finally:
@@ -363,9 +375,17 @@ class TimeoutCase(WatchdogCase):
         # 报出来的是"计数不符"，掩盖的其实是"没停干净"（实测这条在并发批次里红过一次、
         # 单跑三次全绿，就是这个形状）。
         self.assertFalse(thread.is_alive(), "线程没在 5 秒内退出：先查停机，再谈计数")
+        # 断言**顺序**而不是总数：批量跑时出现过 5 次闸 / 6 次查询，
+        # 只比长度告诉我"少了一次"，却指不出是哪一次；序列断言直接点名。
+        # 这条测试的原始目的就是说谎检测——注释写着"每次查询前过闸"，代码必须真的做到。
         gates, polls = len(seen), len(vendor.polls)
-        self.assertGreaterEqual(gates, polls,
-                                 "每次查询都该先过一次闸：%s 次闸 / %s 次查询" % (gates, polls))
+        unguarded = []
+        for index, event in enumerate(events):
+            if event == "poll" and (index == 0 or events[index - 1] != "gate"):
+                unguarded.append(index)
+        self.assertEqual([], unguarded,
+                         "有查询没先过一次闸（序列位置 %s）：%s｜合计 %s 次闸 / %s 次查询"
+                         % (unguarded, events[:40], gates, polls))
 
     def test_task_shelf_life_comes_from_the_pack_too(self):
         """任务号保质期用的是包里的 ``limits.result_url_ttl_h``；没登记就不编一个 24 出来。"""
