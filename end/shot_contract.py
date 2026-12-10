@@ -11,7 +11,6 @@ from pathlib import Path
 from end.board_shots import _h3_fields, _wan_fields
 from end.product_names import UNIT_CLAIM, UNIT_HEAD_ANY
 from end.render_loop import (
-    H3_MAX_REFERENCE_IMAGES,
     VIDEO_MODES,
     _http_media_url,
     _output_file,
@@ -278,20 +277,69 @@ def _ref_item(item_id, url, source, pending):
     }
 
 
+def _project_locks(work_dir):
+    """这一格的路线身份（``locks.json`` 那份）。
+
+    为什么在这儿读锁：盘上的 ``spec.json`` **从不含** ``locks``（``end/stage_gates`` 落盘前
+    pop 掉了，见 ``end/seam_ledger.spec_route`` 那段），而本模块是只读视图，拿得到的只有
+    项目目录。读不到锁不炸：交给配额那层显式降级（一次性 WARNING + ``MAX_MATERIALS``），
+    与 ``render_loop._read_locks_safe`` 同一条口径。
+    """
+    try:
+        from end.locks import read_locks
+
+        return read_locks(work_dir) or {}
+    except Exception:                                      # noqa: BLE001（读不到锁 = 显式降级，不静默放大）
+        return {}
+
+
+def _reference_limit(work_dir):
+    """本路线真能交付几张参考图。**唯一口径** = ``seam_ledger.reference_quota``。
+
+    S5：这一格从前是 ``[:H3_MAX_REFERENCE_IMAGES]`` ——路线无关的 9（import 期从**默认包**
+    读的厂商天花板）。happywan-45 的交付配额是 20、wan3-30 是 8，9 哪个都不是：分镜面板
+    于是对一条能带 12 张的路线只画 9 格，读起来像"配额没生效"。同族早已收口到
+    ``board_shots._reference_cap`` / ``seam_ledger._listed_ids``，这里不再另立第四个数字。
+    守卫：``tests/test_stale_records.py::NoRouteBlindSliceTest``。
+    """
+    from end.seam_ledger import reference_quota
+
+    return reference_quota(_project_locks(work_dir), "image")
+
+
 def _reference_items(shot, mode, index, shots, steps, leases, work_dir, project_id):
-    del index, shots, leases, work_dir, project_id
+    del index, shots, leases, project_id
     if mode != "reference":
         return []
     step = _video_step(steps, shot.get("id"))
-    recorded = _recorded_reference(step)
-    if recorded is not None:
-        return recorded
-    images = list(shot.get("images") or [])[:H3_MAX_REFERENCE_IMAGES]
-    items = []
+    limit = _reference_limit(work_dir)
+    images = list(shot.get("images") or [])[:limit]
+    fresh = []
     for asset_id in images:
         url = _stored_image_url(steps, asset_id)
-        items.append(_ref_item(asset_id, url, "bound_image", pending=False))
-    return items
+        fresh.append(_ref_item(asset_id, url, "bound_image", pending=False))
+    recorded = _recorded_reference(step)
+    if recorded is None:
+        return fresh
+    # 存下来的提交清单**不能原样盖过现算**（这是上一轮消灭的那类问题的最后一个实例）：
+    #   · 它过去不过本路线配额——存了几条就显示几条，配额从 8 抬到 20 也看不出来；
+    #   · 空清单尤其危险：render_loop 一旦开始写 `submitted_media`，
+    #     而当时配额还是 8、或那一发压根没带素材，`[]` 就会把现算的 12 条永久压成 0 条。
+    # 所以：配额照过、空清单让位给现算、真不一致时**留痕但不改数据**
+    #（历史清单是"当时厂商实际收到什么"的证据，不能由面板替它改写）。
+    kept = recorded[:limit]
+    if not kept:
+        return fresh
+    fresh_ids = [item["id"] for item in fresh if item.get("id")]
+    kept_ids = [item["id"] for item in kept if item.get("id")]
+    if fresh_ids and kept_ids != fresh_ids:
+        # 留痕用**新增键**，不改 `source`：source 是面板上"这张图从哪来"的语义，
+        # 把它拼成 `bound_image_recorded_stale` 等于顺手改了展示口径
+        # （实测打破 `test_a_recorded_submit_beats_a_new_prediction` 的逐字相等）。
+        # `recorded_stale` 是附加事实：历史清单与现算不一致，供排障与后续门读取。
+        for item in kept:
+            item["recorded_stale"] = {"recorded": kept_ids, "recomputed": fresh_ids}
+    return kept
 
 
 def _first_frame_item(shot, mode, index, shots, steps, work_dir, project_id):

@@ -622,6 +622,8 @@ class ShotContractTest(unittest.TestCase):
             "source": "bound_image",
             "pending": False,
             "available": True,
+            # S4 之后新增：历史清单赢过现算，但不一致必须留痕（不改 source、只加键）。
+            "recorded_stale": {"recorded": ["图9"], "recomputed": ["图1"]},
         }])
 
         state = json.loads((folder / "run_state.json").read_text(encoding="utf-8"))
@@ -641,10 +643,22 @@ class ShotContractTest(unittest.TestCase):
         predicted = self._view("aabbcc000006")["shots"][1]
         self.assertEqual([item["source"] for item in predicted["reference"]], ["bound_image"])
         self.assertNotIn("previous_tail", [item["source"] for item in predicted["reference"]])
+        # S4 之后新增的事实：历史清单赢过现算，但**不一致必须留痕**——
+        # 这份夹具本身就是"存下来 1 条、现算另 1 条"的形状，正是过去会静默吞掉的那类。
+        stale = shot["reference"][0].get("recorded_stale")
+        self.assertIsNotNone(stale, "历史与现算不一致时不许无声盖过：%s" % shot["reference"])
+        self.assertEqual(["图9"], stale["recorded"])
+        self.assertNotEqual(stale["recorded"], stale["recomputed"])
 
     def test_nine_bound_images_leave_no_room_for_a_tail(self):
         folder = self.root / "nine"
         folder.mkdir()
+        # 夹具必须**显式声明路线**：S4 之后这一格的收口从路线包读
+        # （`seam_ledger.reference_quota(locks)`），没有 locks.json 就落默认包 wan3-30=8，
+        # 于是这条"9 张挂满、尾帧没位置"的断言会静默变成"8 张"——
+        # 测的还是那条门，但钉的数已经不是它想钉的数了。
+        with open(folder / "locks.json", "w", encoding="utf-8") as handle:
+            json.dump({"model": "h3", "route": "happywan-45"}, handle)
         clip = folder / "outputs" / "clips" / "S01.mp4"
         clip.parent.mkdir(parents=True)
         clip.write_bytes(b"fake-mp4")

@@ -452,9 +452,11 @@ class NoRouteBlindSliceTest(unittest.TestCase):
              "end/intake.py", "end/render/prompts.py", "end/render_loop.py",
              "end/shot_contract.py")
     CONSTANTS = ("MAX_SHOT_REFERENCES", "H3_MAX_REFERENCE_IMAGES", "MAX_MATERIALS")
-    # 越界但**不在本轮所有权**里的既有账：另一路 agent 正在改的文件不碰。
-    # 由 test_t 钉成活账——那格一旦没了，豁免必须跟着删，不许变成永久盲点。
-    EXEMPT = {("end/shot_contract.py", "H3_MAX_REFERENCE_IMAGES"): "[:H3_MAX] 切片归另一路"}
+    # 豁免只能是"别人正在改"的**临时账**。这一条已经兑现：
+    # `end/shot_contract.py` 那格切片现在走 `seam_ledger.reference_quota(locks)`，
+    # 路线无关常数不再出现在切片里，所以豁免清空。`test_t` 仍保留——
+    # 它现在的职责是"豁免表若非空，每一条必须还活着"，防止未来又变成永久盲点。
+    EXEMPT = {}
 
     def _sites(self):
         """``[(文件, 行号, 常数)]``：``[a:CONST]`` 切片、``x >= CONST`` 比较、``min/max(CONST, …)``。"""
