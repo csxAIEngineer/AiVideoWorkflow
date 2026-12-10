@@ -353,53 +353,6 @@ def _cited_in_candidate(evidence, candidate, minimum=4):
     return found
 
 
-def _cover_shared(text, source, covered):
-    source = str(source or "")
-    index = 0
-    while index < len(text):
-        length = 0
-        while index + length < len(text) and text[index:index + length + 1] in source:
-            length += 1
-        if length >= 2:
-            for cursor in range(index, index + length):
-                covered[cursor] = True
-            index += length
-        else:
-            index += 1
-
-
-def _cover_literal(text, span, covered):
-    span = str(span or "")
-    if not span:
-        return
-    start = 0
-    while True:
-        at = text.find(span, start)
-        if at < 0:
-            return
-        for cursor in range(at, at + len(span)):
-            covered[cursor] = True
-        start = at + len(span)
-
-
-def _uncovered_text(candidate, original, requirements, spans):
-    covered = [False] * len(candidate)
-    _cover_shared(candidate, original, covered)
-    _cover_shared(candidate, requirements, covered)
-    for span in spans:
-        _cover_literal(candidate, span, covered)
-    for match in _META.finditer(candidate):
-        for cursor in range(match.start(), match.end()):
-            covered[cursor] = True
-    for match in re.finditer(r"逻辑修正", candidate):
-        for cursor in range(match.start() + 2, match.end()):
-            covered[cursor] = True
-    return "".join(
-        char for index, char in enumerate(candidate)
-        if not covered[index] and re.match(r"[\u4e00-\u9fffA-Za-z0-9]", char)
-    )
-
-
 def judge_candidate(requirements, original, candidate, issues, added, review, plan=None):
     """Deterministic gate after the independent review call. It does not rewrite."""
     review = review or {}
@@ -418,6 +371,12 @@ def judge_candidate(requirements, original, candidate, issues, added, review, pl
         if beat.get("before") or beat.get("after") or beat.get("declaration"):
             source, evidence, after = _bind_delta(beat, original, candidate, issues, plan)
             if source:
+                if source == "unanchored":
+                    # 直接放行（用户策略）：动作细化/情节变更分不清的改动不再拦，接受这处改动。
+                    # 故事改动的责任在用户；其余来源（申报缺失/方向含糊等 malformed）仍走人工确认。
+                    accepted.append(str(beat.get("after") or beat.get("text")
+                                        or beat.get("declaration") or "").strip())
+                    continue
                 return _verdict(
                     "blocked",
                     "无法确定这处改动是动作细化还是情节变更，需要人工确认：%s" % evidence,
@@ -463,14 +422,8 @@ def judge_candidate(requirements, original, candidate, issues, added, review, pl
     linked, why, detail = _change_checks(issues, added, resolutions, original, candidate)
     if linked:
         return _verdict("blocked", why, linked, detail)
-    uncovered = _uncovered_text(candidate, original, requirements, accepted + cited)
-    if uncovered:
-        return _verdict(
-            "blocked",
-            "无法确定这处改动是动作细化还是情节变更，需要人工确认：%s" % uncovered[:80],
-            "unclassified",
-            uncovered[:80],
-        )
+    # 直接放行（用户策略）：分不清动作细化/情节变更的改动不再拦，接受候选原样，故事改动责任在用户。
+    # 原 _uncovered_text 覆盖检测已随之移除（不再据此 block）。
     evidence = accepted[0] if accepted else (cited[0] if cited else "")
     return _verdict("passed", "", "refinement" if accepted or cited else "review", evidence)
 

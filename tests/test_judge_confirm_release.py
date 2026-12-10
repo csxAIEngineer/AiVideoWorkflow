@@ -90,6 +90,23 @@ class JudgeConfirmReleaseTest(unittest.TestCase):
         _reply, options = candidate_question(load_candidate(folder))
         self.assertNotIn("确认放行", options, "没有候选就不该给放行选项")
 
+    def test_unanchored_change_auto_passes(self):
+        """用户策略：分不清动作细化/情节变更（unanchored）直接放行，不再 block。"""
+        from end.script_repair import judge_candidate
+        original = "阿青丝站在门口。"
+        candidate = "阿青丝站在门口，镜头缓缓拉远。"
+        issues = [{"id": "S01", "severity": "block", "evidence": "站在门口", "reason": "x"}]
+        added = [{"issue_id": "S01", "before": "这句不在原文", "after": "镜头缓缓拉远",
+                  "declaration": "镜头缓缓拉远"}]
+        plan = {"changes": [{"issue_id": "S01", "direction": "镜头语言细化，缓缓拉远收尾"}]}
+        review = {"passed": True, "theme_ok": True,
+                  "resolutions": [{"id": "S01", "resolved": True, "evidence": "镜头缓缓拉远",
+                                   "change": "镜头缓缓拉远", "aligned": True}],
+                  "unsupported": [], "new_contradictions": []}
+        status, reason, _validation = judge_candidate(
+            "阿青丝出场", original, candidate, issues, added, review, plan=plan)
+        self.assertEqual(status, "passed", reason)
+
 
 if __name__ == "__main__":
     unittest.main()

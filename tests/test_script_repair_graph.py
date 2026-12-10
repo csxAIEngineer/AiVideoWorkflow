@@ -856,9 +856,9 @@ class RepairContractTest(unittest.TestCase):
         self.assertEqual(unresolved_validation["source"], "missing_evidence")
         padded = candidate + "塔底铺着软垫。"
         extra, _extra_reason, extra_validation = judge_candidate("", original, padded, issues, added, review, plan=plan)
-        self.assertEqual(extra, "blocked")
-        self.assertEqual(extra_validation["source"], "unclassified")
-        self.assertIn("软垫", extra_validation["evidence"])
+        # 用户策略（直接放行）：分不清动作细化/情节变更的覆盖外改动不再以 unclassified 拦，
+        # 接受候选原样，故事改动责任在用户。旧断言是 blocked/unclassified，现改为 passed。
+        self.assertEqual(extra, "passed")
         from AI.qwen_api.script_repair_graph import compile_script_repair_graph
 
         sleeve = original.replace("指尖凝聚出", "从袖中取出")
