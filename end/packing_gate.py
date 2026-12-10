@@ -30,6 +30,7 @@ import re
 
 import locks as _route_locks
 from extensibility import Failure, compose_repair_brief
+from hint_contracts import HintContract, register
 
 # ---------------------------------------------------------------- 失败码（P1 口径）
 GATE_CODES = {
@@ -1197,3 +1198,88 @@ def _fmt(value):
         return "?"
     number = float(value)
     return str(int(number)) if abs(number - round(number)) < 1e-6 else ("%.1f" % number)
+
+
+# ---------------------------------------------------------------- 提示词契约登记
+# 只登记元数据（id / where / promises / forbids / note），正文留在上面各判据处不搬。
+# 闭环测试在 tests/test_hint_contracts_packing.py。根级导入，不产生跨层边。
+_WHERE = "end/packing_gate.py"
+for _contract in (
+    HintContract("packing.facts.window_missing", _WHERE + ":_window_of",
+                 promises=("limits.unit_seconds", "route_pack_id"),
+                 forbids=("退回写死的秒数",),
+                 note="拿不到路线窗就拒绝裁决，不拿默认包常数硬切（docs/p2-packing-migration.md §3-S1/S2/S5）。"),
+    HintContract("packing.parse.no_shots", _WHERE + ":parse_cut_plan",
+                 promises=("分镜门", "镜号", "时长"),
+                 note="镜头表无正时长镜 → 出路在上游分镜门，不是改切点。"),
+    HintContract("packing.parse.duplicate_unit", _WHERE + ":parse_cut_plan",
+                 promises=("单元N: 镜头 a-b",), forbids=("一个单元写两行",),
+                 note="单元号重复 = 结构错。"),
+    HintContract("packing.parse.no_cut_lines", _WHERE + ":parse_cut_plan",
+                 promises=("单元N: 镜头 a-b", "承接: ①②③④"),
+                 note="稿子里没有切点行 → 请模型只交切点。"),
+    HintContract("packing.parse.unit_numbers", _WHERE + ":parse_cut_plan",
+                 promises=("unit_index",),
+                 note="单元号 1 起连续，就是回传 Pro 的 unit_index。"),
+    HintContract("packing.parse.seam_glyph", _WHERE + ":_set_seam",
+                 promises=("①", "②", "③", "④"),
+                 note="经 parse_cut_plan 不可达：_SEAM_LINE/_SEAM_HEAD 正则只收 ①②③④，非法 glyph 静默落成「缺承接」(seam_missing)，本条永不触发。见回报。"),
+    HintContract("packing.parse.double_seam", _WHERE + ":_set_seam",
+                 forbids=("一刀写两条承接",), note="每一刀只有一种接续手段。"),
+    HintContract("packing.parse.seconds_written", _WHERE + ":_time_note_failure",
+                 promises=("镜头号区间",), forbids=("模型写秒数",),
+                 note="时长由程序按镜头表 sum，模型伸手写秒数 = 结构错。"),
+    HintContract("packing.parse.inverted_range", _WHERE + ":_checked_shapes",
+                 promises=("起 ≤ 止",), note="区间倒挂会把全片时码打乱。"),
+    HintContract("packing.parse.seam_count", _WHERE + ":_checked_shapes",
+                 forbids=("末单元后面写承接",), note="末单元后面没有刀。"),
+    HintContract("packing.parse.first_start", _WHERE + ":_checked_shapes",
+                 promises=("首段起镜必须是 1",), note="否则前面的镜头没人渲染。"),
+    HintContract("packing.parse.last_end", _WHERE + ":_checked_shapes",
+                 promises=("末段止镜",), note="漏掉的镜头不会进任何一发请求。"),
+    HintContract("packing.parse.boundary_gap", _WHERE + ":_checked_shapes",
+                 promises=("首尾相接",), note="下一段从上一段止镜的下一镜开始。"),
+    HintContract("packing.parse.seam_missing", _WHERE + ":_checked_shapes",
+                 promises=("承接: ①②③④", "②"), note="拿不准默认 ②（参考素材锁一致性）。"),
+    HintContract("packing.g1.single_shot_over_cap", _WHERE + ":gate_unit_sums",
+                 promises=("action_continuous", "拆成"), forbids=("钳成", "程序替你默默拆"),
+                 note="单镜超上限 owner=storyboard（L4）；拆镜后封装层仍需重划单元，否则撞 declared_over_cap。"),
+    HintContract("packing.g1.unit_over_cap", _WHERE + ":gate_unit_sums",
+                 promises=("收早一点",), note="多镜单元超上限 → 这一刀收早，多出的并入下一单元。"),
+    HintContract("packing.g1.unit_under_min", _WHERE + ":gate_unit_sums",
+                 promises=("并进相邻单元",),
+                 note="「并进相邻单元」在合计 > unit_max 时会撞 over_cap（振荡）；安全修法是重平衡切点而非字面合并。见回报。"),
+    HintContract("packing.g2.inverted_range", _WHERE + ":gate_shot_coverage",
+                 promises=("起 ≤ 止",),
+                 note="文本路径被 parse 结构层(_checked_shapes)遮蔽，仅程序化 cuts 经 evaluate_packing 可达。"),
+    HintContract("packing.g2.out_of_board", _WHERE + ":gate_shot_coverage",
+                 promises=("真实存在的镜头",), note="只能切镜头表里有的镜；文本路径被 parse 遮蔽。"),
+    HintContract("packing.g2.overlap", _WHERE + ":gate_shot_coverage",
+                 forbids=("一个镜头进两个单元",), note="同一段画面不会被渲染两遍；文本路径被 parse 遮蔽。"),
+    HintContract("packing.g2.gap", _WHERE + ":gate_shot_coverage",
+                 promises=("首尾相接", "覆盖"), note="漏镜 = 这段戏没有画面；文本路径被 parse 遮蔽。"),
+    HintContract("packing.g2.missing_shots", _WHERE + ":gate_shot_coverage",
+                 promises=("补进最近的单元",), note="漏掉的镜头不会进任何一发提交；文本路径被 parse 遮蔽。"),
+    HintContract("packing.g3.seam_invalid", _WHERE + ":gate_seam_choice",
+                 promises=("①②③④", "②"),
+                 note="缺/非法手段码；文本路径缺承接被 parse seam_missing 遮蔽，程序化 seams 经 evaluate_packing 可达。"),
+    HintContract("packing.g3.first_frame_unsupported", _WHERE + ":gate_seam_choice",
+                 promises=("②", "参考素材锁一致性"), note="路线 continuity.first_frame=false 时 ① 处处不可选。"),
+    HintContract("packing.g3.first_frame_discrete", _WHERE + ":gate_seam_choice",
+                 promises=("②", "参考素材锁一致性"), forbids=("离散镜头用 ①",),
+                 note="① 只留给连贯动作被拆开/一镜到底/单场超上限三种位置。"),
+    HintContract("packing.g4.dialogue_split", _WHERE + ":gate_dialogue_whole",
+                 promises=("台词收句处", "可下刀位置"), forbids=("为了压时长删台词",),
+                 note="把刀挪到收句处，或回分镜整句挪到下一镜。"),
+    HintContract("packing.evaluate.no_shots", _WHERE + ":evaluate_packing",
+                 promises=("分镜门", "镜号", "时长"), note="空镜头表 → 先过分镜门。"),
+    HintContract("packing.evaluate.no_cuts", _WHERE + ":evaluate_packing",
+                 promises=("单元N: 镜头 a-b", "承接: ①②③④"), note="cuts=[] 程序化路径才出本条。"),
+    HintContract("packing.decide.no_shots", _WHERE + ":decide_packing",
+                 promises=("分镜门", "镜号", "时长"), note="空镜头表 → outcome=unavailable。"),
+    HintContract("packing.decide.no_cuts", _WHERE + ":decide_packing",
+                 promises=("单元N: 镜头 a-b", "承接: ①②③④"),
+                 note="cuts=[] 程序化路径才出本条；文本无切点行出的是 parse.no_cut_lines。"),
+):
+    register(_contract)
+del _contract

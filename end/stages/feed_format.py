@@ -14,6 +14,7 @@ from end.locks import clip_limit, pack_limit
 # WS-3：单元窗只有一个出处——路线事实（``limits.unit_seconds`` × 派生层）。
 # 本文件的秒数判据一律走 ``unit_window_for``，不再裸调 ``pack_limit()`` 拿默认包硬切。
 from end.packing_gate import Failure, unit_window_for
+from hint_contracts import HintContract, register
 from end.product_names import (
     DRAFT_NAME,
     GATE_UNIT_HEAD,
@@ -1232,3 +1233,23 @@ def render_feed_text(value, locks=None):
             lines.append(body)
         blocks.append("\n".join(lines))
     return normalize_h3_shot_cuts("\n\n".join(blocks).strip(), locks=locks)
+
+
+# ---------------------------------------------------------------- 提示词契约登记（划分/时长）
+# 正文留在 _expand_overlong_unit / _report_declared_over_cap；闭环测试在 tests/test_hint_contracts_packing.py。
+for _contract in (
+    HintContract("feed.format.cut_over_cap", "end/stages/feed_format.py:_expand_overlong_unit",
+                 promises=("另写一个封装单元", "00:00.000", "接续手段"),
+                 forbids=("程序替你拆单元",),
+                 note="切点越上限 → 从越界镜起另写单元、单元号顺延、时间码从 00:00.000 重排、声明承接。"),
+    HintContract("feed.format.single_shot_over_cap", "end/stages/feed_format.py:_report_declared_over_cap",
+                 promises=("拆成两段以上", "action_continuous"),
+                 forbids=("压成", "程序替你压"),
+                 note="单镜超上限 owner=storyboard；拆镜后封装层仍须重划单元，否则撞 declared_over_cap（跨层振荡）。见回报。"),
+    HintContract("feed.format.declared_over_cap", "end/stages/feed_format.py:_report_declared_over_cap",
+                 promises=("收早一点", "并入下一个封装单元"),
+                 forbids=("程序替你压时长",),
+                 note="多镜单元声明越上限 → 最后一刀收早，多出的镜头并入下一单元。"),
+):
+    register(_contract)
+del _contract

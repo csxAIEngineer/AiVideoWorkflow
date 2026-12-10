@@ -10,6 +10,7 @@ from end.packing_gate import OWNER_BOARD, OWNER_FEED
 from end.prompt_gate import delivery_units
 from extensibility import Failure
 from end.workflow_from_spec import MAX_SHOT_REFERENCES, MIN_SECONDS, _clamp_duration
+from hint_contracts import HintContract, register
 
 _LOG = logging.getLogger(__name__)
 
@@ -1329,3 +1330,34 @@ def apply_feed_binding(spec):
         shots.extend(dict(shot) for shot in current[len(groups) :])
     spec["shots"] = shots
     return spec
+
+
+# ---------------------------------------------------------------- 提示词契约登记（编号对账）
+# 正文留在 audit_reference_numbering 各判据处；闭环测试在 tests/test_hint_contracts_packing.py。
+_WHERE = "end/board_shots.py:audit_reference_numbering"
+for _contract in (
+    HintContract("board.numbering.divergence", _WHERE,
+                 promises=("media 顺序", "位置序", "素材接线单"),
+                 forbids=("本层自动重排素材",),
+                 note="R2 出路在 media/接线单侧（重排行序或按位置重编号）；只改稿面散文不清 R2。见回报。"),
+    HintContract("board.numbering.cross_class", _WHERE,
+                 promises=("从 1 重新起", "第 k 项"),
+                 note="R3 每类各自从 1 起，没有「图5、视频6」连号。"),
+    HintContract("board.numbering.unknown_asset", _WHERE,
+                 promises=("回 P3 补这张资产", "删掉这条引用"),
+                 forbids=("只把稿面编号改成别的数字去迁就 media 位置",),
+                 note="R1 图册里也没这一号 = 发明了不存在的素材。"),
+    HintContract("board.numbering.truncated", _WHERE,
+                 promises=("减到", "ui.ref_slots", "换配额更高的路线"),
+                 forbids=("本层替你夹素材", "替你改编号"),
+                 note="R1 稿面引用越交付配额 → 减引用或换路线，本层不夹。"),
+    HintContract("board.numbering.unmounted", _WHERE,
+                 promises=("回 P3 分镜把它挂进", "改成实际挂上的"),
+                 forbids=("只把稿面编号改成别的数字去迁就 media 位置",),
+                 note="R1 图册里有、镜头没挂 → 回 P3 挂或改稿面引用。实测项目 79e5e6284835 真分叉。"),
+    HintContract("board.numbering.order", _WHERE,
+                 promises=("按 media 顺序改写引用行",), forbids=("本层重排 media",),
+                 note="R4 提及序倒挂，机检侧渲染成 WARN（REF-ORDER 未登记进 GATE_CODES），不拦人。"),
+):
+    register(_contract)
+del _contract

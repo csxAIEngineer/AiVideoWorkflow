@@ -15,6 +15,7 @@ import re
 
 from end.product_names import UNIT_NAME, UNIT_TOKEN
 from extensibility import Failure
+from hint_contracts import HintContract, register
 # 参考图张数的单源在路线包：根级 locks.py 读包、end/render/prompts.py 出那一个函数。
 # 本文件不再自己写死 9、也不再另算一次 min，免得三处各写各的、哪天漂开。
 # H3_MAX_REFERENCE_IMAGES = 厂商天花板（包 limits.ref.image，现值 9）；提交链路的**有效值**
@@ -1719,3 +1720,12 @@ def seam_blocks_render(spec, shots=None, locks=None):
     if missing:
         return "这些封装单元还没有 video_mode：%s。不能出图或出片。" % "、".join(missing)
     return ""
+
+
+# ---------------------------------------------------------------- 提示词契约登记（素材交付配额）
+# 正文留在 report_reference_overflow；闭环测试在 tests/test_hint_contracts_packing.py。
+register(HintContract(
+    "seam.quota.reference_overflow", "end/seam_ledger.py:report_reference_overflow",
+    promises=("摘掉", "换一条交付配额更高的路线"),
+    note="参考素材超交付配额 owner=storyboard、code=EXT-MAT-0x（不占 GATE_CODES）；被拒的留在镜头数据里不丢。",
+))
