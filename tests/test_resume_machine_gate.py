@@ -23,13 +23,13 @@ PID = "a1b2c3d4e511"
 
 
 def _gate_project(current="feed", check="machine", status="gate", question_id=None,
-                  generation_hold=None):
+                  generation_hold=None, phase="gate_feed"):
     write_project({
         "id": PID, "brief": "测试要求", "messages": [{"role": "user", "content": "测试要求"}],
         "title": "测试", "status": status, "stage": "投喂", "error": None,
         "events": [], "tasks": [],
         "progress": {
-            "percent": 60, "phase": "gate_feed", "message": "投喂机检没过",
+            "percent": 60, "phase": phase, "message": "投喂机检没过",
             "lock_machine": True,
             "pipeline": {
                 "current": current, "action": "wait", "passed": False,
@@ -113,9 +113,20 @@ class ResumeMachineGateTest(unittest.TestCase):
         self.assertEqual(self.submits, [])
 
     def test_non_machine_check_is_not_touched(self):
-        _gate_project(check="")
+        # check 为空且 phase 不是写稿机器门（如语义/其它停点）→ 不认作机器门，不重评。
+        _gate_project(check="", phase="gate_script")
         self.assertEqual(self._resume(True), 0)
         self.assertEqual(self.submits, [])
+
+    def test_empty_check_but_machine_phase_is_re_evaluated(self):
+        # 写任务流 gate_result 不打 check 标、只落 phase=gate_feed（实测 e7b78834d2da）。
+        # 只认 check=="machine" 会漏掉它；phase 通道要能认出来并重评推进。
+        _gate_project(check="")
+        with patch("end.stage_runner.check_stage", return_value=(True, "")):
+            started = resume_machine_gate_projects()
+        self.assertEqual(started, 1)
+        self.assertEqual(read_project(PID)["status"], "writing")
+        self.assertEqual(self.submits, [("write", PID)])
 
     def test_generation_hold_is_not_touched(self):
         _gate_project(generation_hold="technical")

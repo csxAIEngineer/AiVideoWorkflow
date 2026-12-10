@@ -3131,14 +3131,30 @@ def resume_agent_tasks():
     return started
 
 
+def _machine_gate_block(pipeline, progress):
+    """这一格停点是不是"机器门拦下"（可启动重评），而非人工/语义停点。
+
+    两条识别通道，缺一会漏：
+      · ``pipeline.check == "machine"`` —— ``_finish``/``_hold_technical`` 那条路显式打的标；
+      · ``phase`` 落在写稿机器门（gate_feed/gate_asset/gate_storyboard/gate_machine）——
+        写任务流 ``gate_result`` 那条路**不打 check 标**，只落 phase（实测 e7b78834d2da
+        check 为空、phase=gate_feed，只认 check 会把它漏掉、继续攥着旧 FAIL 干卡）。
+    调用方仍须另排人工停点（question.id）与 generation_hold，这里只认"机器门"这一维。
+    """
+    if str((pipeline or {}).get("check") or "") == "machine":
+        return True
+    return str((progress or {}).get("phase") or "") in (
+        "gate_feed", "gate_asset", "gate_storyboard", "gate_machine")
+
+
 def resume_machine_gate_projects():
     """门规则修好后，被**机器门**拦下的旧项目在启动时重新评估；现在能过就推进。
 
     背景：修门只改"往后怎么判"，不会回头重评已被拦下的项目，于是它们攥着修复前的旧
-    "没过"状态干卡（实测 4b7d1f1bc667 / 92270c485eac 两例）。这里在启动时补那一跳。
+    "没过"状态干卡（实测 4b7d1f1bc667 / 92270c485eac / e7b78834d2da 三例）。这里在启动时补那一跳。
 
-    只重评**机器门**（``pipeline.check == "machine"``）的写稿阶段（asset/storyboard/feed）。
-    明确不碰：
+    只重评**机器门**（``_machine_gate_block``：check=="machine" 或写稿机器门 phase）的
+    写稿阶段（asset/storyboard/feed）。明确不碰：
       · script —— 带语义审查，等人拍板，不能自动放；
       · 人工停点（script_revise / asset_repair_choice / script_candidate）；
       · 出片技术停点（``generation_hold``，可能已付费）；
@@ -3158,10 +3174,10 @@ def resume_machine_gate_projects():
             continue
         progress = project.get("progress") or {}
         pipeline = progress.get("pipeline") or {}
-        if str(pipeline.get("check") or "") != "machine":
-            continue
         current = str(pipeline.get("current") or "")
         if current not in ("asset", "storyboard", "feed"):
+            continue
+        if not _machine_gate_block(pipeline, progress):
             continue
         if pipeline.get("generation_hold"):
             continue
@@ -3177,7 +3193,7 @@ def resume_machine_gate_projects():
                     continue
                 fresh_progress = fresh.get("progress") or {}
                 fresh_pipeline = fresh_progress.get("pipeline") or {}
-                if str(fresh_pipeline.get("check") or "") != "machine":
+                if not _machine_gate_block(fresh_pipeline, fresh_progress):
                     continue
                 if str(fresh_pipeline.get("current") or "") != current:
                     continue
