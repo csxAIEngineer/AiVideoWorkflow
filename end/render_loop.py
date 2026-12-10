@@ -1198,6 +1198,42 @@ def output_paths(work_dir, step_id, kind):
     return root / relative, relative
 
 
+def expired_task_reason(state):
+    """重启续跑前的最后一道闸：任务号还在、但厂商 24h 查询期已过 → 不许自动续。
+
+    为什么必须有这一格（这是**钱**的问题，不是整洁问题）：
+    `task_expires_at` 过去只用来在停牌文案里显示"还剩几小时"，没有任何地方据此做决策。
+    于是进程死掉超过 24 小时再启动时，链路是——
+        resume_rendering_projects → should_resume_project=True → 起线程
+        → poll 厂商：任务查不到 → on_remote_failure **清掉任务号并重算这一发**
+        → **再计一次费**。
+    看门狗刻意不清任务号（已付费的任务号既是证据也是续跑本钱），
+    但"不清"必须配"过期就别自动去碰它"，否则省下来的钱会在重启那天被花第二次。
+
+    返回人话理由；不需要拦时返回空串。没写过 `task_expires_at` 的老项目一律放行
+    （行为与改前相同——不能因为新字段缺失就把人卡死）。
+    """
+    steps = (state or {}).get("steps") or {}
+    now_ts = time.time()
+    for step_id, row in sorted(steps.items()):
+        if not isinstance(row, dict):
+            continue
+        if not row.get("remote_task_id"):
+            continue
+        expires = row.get("task_expires_at")
+        try:
+            value = float(expires)
+        except (TypeError, ValueError):
+            continue                      # 没这个键 / 不是数 = 老项目，放行
+        if value and value <= now_ts:
+            return ("任务 %s 已超过厂商 24 小时查询期（%s）。"
+                    "自动续跑会走到「查不到 → 清任务号 → 重发」，那一发要再计一次费。"
+                    "请人工确认后再继续：确认这一发不要了，就重跑这一步；"
+                    "还想要它，就得在厂商侧凭任务号取件（本仓库不替你决定丢件）。"
+                    % (step_id, row.get("remote_task_id")))
+    return ""
+
+
 def should_resume_project(project, work_dir):
     """True when a rendering project still has an unfinished checkpoint."""
     if not project or project.get("status") != "rendering":
@@ -1540,6 +1576,364 @@ def is_transient(error):
 
 def backoff_seconds(attempt):
     return min(30, 2 * max(1, int(attempt)))
+
+
+# ------------------------------------------------------------------ 渲染看门狗
+#
+# 为什么要有这一块（两条都是事实，不是猜的）：
+#   * **实测**（真发过，有 request_id）：happywan-prime @480P 一发 5 秒成片 = 92 秒完成，
+#     45 秒成片 = 260 秒完成。等待秒数对单段秒数**不成正比**（18.4×/秒 vs 5.8×/秒），
+#     所以"这条路线最多等多久"推不出来，只能按路线登记 —— 见 config/route_packs.json 的
+#     ``runtime.render_max_wait_s`` 与其 _comment 的推导（260×3.5 ≈ 900）。
+#   * **官方**：并发 5、排队上限 500、查询接口 RPS 20，另有动态限流灰度；任务号 24 小时后过期。
+#
+# 原状：三处 ``while True:`` 没有任何总时限。一条任务只要停在 ``PENDING``（排队 500 里），
+# 这一镜就永远转圈：页面只有"进行中"，看不见"在排队"，也没有任何一处读得到"已经卡了多久"；
+# 24 小时过去任务号过期，连"接着查这一发"的可能性都没了。
+#
+# 看门狗做三件事：
+#   ① 总时限从**路线包**读，不写死；包读不到 → 显式 fallback + 一次性 WARNING
+#      （仓库纪律：默认值不许冒充路线事实，所以来源一起落进 run_state 的
+#      ``wait_limit_source``，排障时能看出这个数是包里来的还是兜底来的）；
+#   ② 到点**停牌**，不是失败：``remote_task_id`` / ``poll_url`` / 已等秒数 / 最后状态
+#      一律留在 run_state，恢复就是接着查同一发（``submit_once`` 见到任务号就原样返回，
+#      所以**不会重发**，不会二次计费）；
+#   ③ 排队（PENDING）/ 在跑但慢（RUNNING）/ 厂商没回状态 三种情况给三种不同的话——
+#      这三件事用户该做的动作完全不同。子码见 extensibility.SUBCODES 的 EXT-WAIT-*。
+RENDER_WAIT_FALLBACK_S = 1800          # 与 base 包同值同出处：end/gate_policy.py:58 PROJECT_WALL_S
+RENDER_WAIT_KEY = "render_max_wait_s"
+QUERY_RPS_KEY = "query_rps"
+RENDER_WAIT_FROM_PACK = "pack"         # 数字来自路线包（含 base 继承档）
+RENDER_WAIT_FROM_FALLBACK = "fallback"  # 包表读不到：显式降级，必须 WARNING 一次
+# 查询频率只取厂商声明值的一半：同一网关上还走着生图/读图/文本与人工排错的查询，
+# 留一半比贴着上限跑便宜得多（限流退避的代价就是本来不需要付的那段等待）。
+POLL_RPS_HEADROOM = 2
+# 心跳：只在**真正在等**的时候刷，60 秒一条。状态没变也要让人看见"第几次查询 / 已等多久"，
+# 否则页面在 PENDING 期间一个字都不动，看起来像死了。
+WATCH_HEARTBEAT_S = 60
+# 查了这么多次还没有结果 = 直接停牌。这一条与秒数无关，是给"时钟被冻住的进程"（测试、
+# 挂起的机器、被 patch 掉的 monotonic）兜底用的：看门狗不能自己也变成无限循环。
+WATCH_MAX_POLLS = 2000
+QUEUE_WAIT_STATUSES = frozenset((
+    "pending", "queued", "queuing", "waiting", "scheduled", "created", "enqueued", "prepared",
+))
+RUNNING_WAIT_STATUSES = frozenset((
+    "running", "executing", "processing", "in_progress", "allocated", "submitted", "generating",
+))
+WATCH_STATES = ("queue", "running", "blind")
+# 三种停牌形状 + 一种限流注脚，登记在 extensibility.SUBCODES（同一形状，不自造第三种）。
+WATCH_SUBCODES = {
+    "queue": "EXT-WAIT-01",
+    "running": "EXT-WAIT-02",
+    "blind": "EXT-WAIT-03",
+    "throttle": "EXT-WAIT-04",
+}
+_LOCAL_WAIT_SUBCODE = "EXT-WAIT-05"
+# 看门狗账本的全部键名。换了任务号（重新提交 / 重置单步 / 作废重出）就必须整本清零，
+# 否则上一发的秒数会把这一发的预算提前烧光 —— 那正是"用旧事实判新任务"的错误。
+WAIT_LEDGER_KEYS = (
+    "waited_seconds", "poll_count", "throttle_count", "wait_windows", "wait_timed_out",
+    "vendor_status", "wait_state", "waiting_since", "wait_subcode", "resume_action",
+    "wait_limit_s", "wait_limit_source", "wait_limit_pack", "task_expires_at",
+)
+
+
+def clear_wait_ledger(step):
+    """就地清掉看门狗账本（**删除键**而不是写 0：老 run_state 里没有这些键，删除才等于"没发生过"）。"""
+    for key in WAIT_LEDGER_KEYS:
+        step.pop(key, None)
+    return step
+
+
+# 限流码族：与 AI/qwen_api/client.py 的 _ERROR_CODE_FAMILIES 同一批写法。**这里不 import AI/**
+# （front/end/AI 三面互不 import，README:5、docs/architecture-deps.md），所以按鸭子类型读
+# ``error.category``——上一轮已经把 Throttling/429 族分类成 retryable，我们只复用那个结论。
+_THROTTLE_NEEDLES = (
+    "throttl", "too many requests", "rate limit", "ratelimit", "限流",
+    "limit_requests", "insufficient_quota", "requests throttling",
+)
+# 跨进程那一跳（Agents/server.py:62 → end/ai_client.py:_post）只带 HTTP 状态、不带 category，
+# 所以文案里的"返回 429"这类**固定句式**也要认。写死句式而不是匹配裸 429：
+# 任务号 / URL 里出现 429 不该被当成限流。
+_THROTTLE_PHRASES = (
+    "千问返回 429", "接口返回 429", "下载失败 429", "minimax 返回 429", "返回状态 429",
+)
+
+
+def _positive_seconds(value):
+    """正数秒 → float；别的（含 bool、字符串、None、0、负数）一律 None。**不猜**。"""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if value <= 0:
+        return None
+    return float(value)
+
+
+def _runtime_block(locks=None, pack_id=None):
+    """这条路线的 ``runtime`` 块 → ``(dict, pack_id, 错误)``。
+
+    只走公开面：根级 ``locks.py`` 的 ``route_pack_id`` / ``route_pack``（它自己读 pack_resolver），
+    与 end/render/prompts.py 的 tail_source / continuity_caps 是同一读法。**不 import pack_resolver**：
+    包表能不能读、读不到怎么留痕，纪律已经在 locks.py 里落过一次，别再开第二条路。
+    """
+    try:
+        import locks as route_locks                                  # noqa: PLC0415（根级零依赖模块）
+    except Exception as error:                                        # noqa: BLE001（读包不能炸出片）
+        return {}, "", "import locks 失败：%s" % (error,)
+    try:
+        pid = str(pack_id or "").strip()
+        if not pid:
+            pid = str(route_locks.route_pack_id(locks=locks) or "")
+        pack = route_locks.route_pack(pid) if pid else route_locks.route_pack()
+    except Exception as error:                                        # noqa: BLE001
+        return {}, "", "路线包解析失败：%s" % (error,)
+    if pack is None:
+        return {}, str(pack_id or ""), "包表里没有这条路线（或包表没加载起来）"
+    runtime = getattr(pack, "runtime", None)
+    if not isinstance(runtime, dict):
+        return {}, str(getattr(pack, "id", pid) or ""), "这条包没有 runtime 块（解析器版本过旧？）"
+    return dict(runtime), str(getattr(pack, "id", pid) or ""), ""
+
+
+_WATCH_WARNED = {}
+_WATCH_WARN_LOCK = threading.Lock()
+
+
+def _warn_watch_once(key, reason, extra=""):
+    """包读不到 = 必须留痕的显式降级，一次就够（先例：locks._warn_pack_table_once）。
+
+    ``key`` 分开两类（"wait" / "rps"），因为它们可能一个读到一个没读到；同一类反复刷同一条
+    没有意义，所以每个进程只报一次。tests 用 reset_watch_warning() 复位。
+    """
+    with _WATCH_WARN_LOCK:
+        if _WATCH_WARNED.get(key):
+            return False
+        _WATCH_WARNED[key] = True
+    log.warning(
+        "渲染看门狗读不到路线事实（%s）%s：退回显式兜底 render_max_wait_s=%s 秒。"
+        "这是**降级**不是路线事实——来源已写进 run_state 的 wait_limit_source=%r，"
+        "装 config/route_packs.json 的机器请查文件是否缺失或损坏。",
+        reason, extra, RENDER_WAIT_FALLBACK_S, RENDER_WAIT_FROM_FALLBACK,
+    )
+    return True
+
+
+def reset_watch_warning():
+    """复位一次性 WARNING（只给测试用：一条纪律要能被证明"恰好一次"）。"""
+    with _WATCH_WARN_LOCK:
+        _WATCH_WARNED.clear()
+
+
+def watch_warning_armed():
+    """一次性 WARNING 是否已经报过（测试断言"恰好一次"用这个，不去抓 logging）。"""
+    with _WATCH_WARN_LOCK:
+        return dict(_WATCH_WARNED)
+
+
+def route_render_wait(locks=None, pack_id=None):
+    """这条路线的总时限 → ``(秒, 来源, pack_id)``。来源只有两个：pack / fallback。
+
+    ``fallback`` 一定伴随一次 WARNING 与 run_state 里的 ``wait_limit_source="fallback"``：
+    数字照样有（不能没有时限就出片），但它**不许冒充路线事实**。
+    """
+    runtime, pid, error = _runtime_block(locks=locks, pack_id=pack_id)
+    seconds = _positive_seconds(runtime.get(RENDER_WAIT_KEY))
+    if seconds is None:
+        _warn_watch_once(
+            "wait",
+            error or ("包 %s 没登记 runtime.%s" % (pid or "默认包", RENDER_WAIT_KEY)),
+        )
+        return float(RENDER_WAIT_FALLBACK_S), RENDER_WAIT_FROM_FALLBACK, pid
+    return seconds, RENDER_WAIT_FROM_PACK, pid
+
+
+def route_query_rps(locks=None, pack_id=None):
+    """厂商声明的查询接口 RPS；**没登记就返回 0 = 不加闸**（不拿猜的数字拦自己的请求）。"""
+    runtime, _pid, _error = _runtime_block(locks=locks, pack_id=pack_id)
+    rate = runtime.get(QUERY_RPS_KEY)
+    if isinstance(rate, bool) or not isinstance(rate, (int, float)) or rate <= 0:
+        return 0.0
+    return float(rate)
+
+
+def route_result_ttl_hours(locks=None, pack_id=None):
+    """厂商那侧"这一发的结果/状态还能查多久"（小时）；**没登记就返回 None**，不编一个 24 出来。
+
+    数字躺在 ``limits.result_url_ttl_h``，此前是文档值（docs/schema/route_packs.schema.md §7.1
+    点名它零消费点）。看门狗是它天然的读者：超时之后给用户的方案是"接着查同一发"，
+    而那一发有保质期——不写这一格，文案里的"24 小时"就是 folklore。
+    """
+    try:
+        import locks as route_locks                                  # noqa: PLC0415
+        pid = str(pack_id or "").strip() or str(route_locks.route_pack_id(locks=locks) or "")
+        pack = route_locks.route_pack(pid) if pid else route_locks.route_pack()
+        limits = dict(getattr(pack, "limits", None) or {})
+    except Exception:                                                # noqa: BLE001（读包不能炸出片）
+        return None
+    hours = limits.get("result_url_ttl_h")
+    if isinstance(hours, bool) or not isinstance(hours, (int, float)) or hours <= 0:
+        return None
+    return float(hours)
+
+
+class QueryRateGate(object):
+    """进程内的查询频率闸门。
+
+    为什么需要：一个项目内部**不会**狂查——``run_local_pipeline`` 对资产与镜头都是**串行** for
+    循环，每一步的 ``run_remote`` 也只在自己那一发上轮询（间隔 VIDEO_POLL_SEC=10 / IMAGE_POLL_SEC=4），
+    单项目 ≲0.25 RPS。但 ``start_render_thread`` 可以为**多个项目**各起一条线程，同一进程里没有
+    任何跨项目的查询闸：N 个项目同时出片就是 N×(1/10 + 生图期 1/4)。20 RPS 的厂商上限要 80 个
+    并发视频项目才撞得上（生图期 4 秒一发才是更近的那条线），所以这不是"现在就在烧限流"，
+    而是"多项目并发时没有闸"这个洞——按包声明的 RPS 折半收口，成本只是查询之间多等几毫秒。
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._next = {}
+
+    def reserve(self, key, rate, now):
+        """预约下一个查询位 → 还要等几秒（0 = 现在就能发）。
+
+        **一次算清、不循环重试**：返回的秒数由调用方 sleep 掉。做成自旋的话，
+        一个假的 sleeper（测试里到处都是）会让它永远出不来。
+        """
+        if not rate or rate <= 0:
+            return 0.0
+        step = 1.0 / float(rate)
+        with self._lock:
+            nxt = float(self._next.get(key) or 0.0)
+            delay = max(0.0, nxt - float(now))
+            self._next[key] = (float(now) if float(now) > nxt else nxt) + step
+            return delay
+
+    def reset(self):
+        with self._lock:
+            self._next.clear()
+
+
+_QUERY_GATE = QueryRateGate()
+
+
+def reset_query_gate():
+    """清掉频率闸门的历史（测试隔离用）。"""
+    _QUERY_GATE.reset()
+
+
+def is_throttle_error(error):
+    """这次失败是不是厂商在限流（429 / Throttling 族）。
+
+    判据顺序照 AI/qwen_api/client.py：先认它已经分好的 ``category``（上一轮的产物，
+    同一把尺子），再退到 HTTP 429，最后才看文案里的码族字样。认不出就是 False——
+    限流这一支只负责"不把它算成失败"，不负责识别新的错误形状。
+    """
+    if str(getattr(error, "category", "") or "").strip().lower() == "throttle":
+        return True
+    if getattr(error, "status", None) == 429:
+        return True
+    text = str(error or "").lower()
+    if any(token in text for token in _THROTTLE_NEEDLES):
+        return True
+    raw = str(error or "")
+    return any(token in raw for token in _THROTTLE_PHRASES)
+
+
+def _expires_in_hours(value):
+    """``task_expires_at`` → 还剩几小时（负数收成 0）。没这个键 = None = 文案里不提保质期。"""
+    try:
+        seconds = float(value) - time.time()
+    except (TypeError, ValueError):
+        return None
+    return max(0.0, seconds / 3600.0)
+
+
+def vendor_wait_state(status):
+    """厂商状态 → 等待形状（queue / running / blind）。
+
+    ``blind`` 说的是"我们不知道它在干什么"：空串、或一个不在两份清单里的写法
+    （厂商加新状态是常态）。**不猜**：把未知当排队会让用户白等，把未知当在跑会让他以为稳了。
+    """
+    key = str(status or "").strip().lower()
+    if not key:
+        return "blind"
+    if key in QUEUE_WAIT_STATUSES:
+        return "queue"
+    if key in RUNNING_WAIT_STATUSES:
+        return "running"
+    return "blind"
+
+
+def local_wait_text(label, waited, limit, attempts, source=""):
+    """本机那几步（拼接 / 声轨 / 字幕）的超时文案：没有任务号，也没有厂商队列可甩锅。"""
+    from_src = "（时限来源：%s）" % (source or "未知")
+    return (
+        "本机「%s」已耗 %s 秒仍未完成（这一步试过 %s 次），到看门狗时限 %s 秒停牌。"
+        "这一步不发厂商任务、不占厂商并发、也不再计费，卡住的是本机：ffmpeg 是否在跑、"
+        "磁盘是否满、素材是否还在%s。点「继续」= 重跑这一步，不涉及任何厂商任务号。"
+        % (label, _fmt_wait(waited), attempts, _fmt_wait(limit), from_src)
+    )
+
+
+def _fmt_wait(seconds):
+    try:
+        return "%d" % int(round(float(seconds)))
+    except (TypeError, ValueError):
+        return "0"
+
+
+def wait_timeout_text(state, waited, limit, polls, status, throttles=0, task_id="", expires_in_h=None):
+    """三种停牌文案（+ 限流注脚）。文案的分工：**动作不同才配分三种**，同一种动作不拆。"""
+    shown = str(status or "").strip() or "没有状态"
+    head = "已等 %s 秒（查询 %s 次）" % (_fmt_wait(waited), polls)
+    budget = "本路线的看门狗时限（%s 秒）" % _fmt_wait(limit)
+    if state == "queue":
+        body = (
+            "厂商还在排队：%s，最后查到的状态是 %s（还停在排队里，没轮到渲染）。"
+            "厂商侧并发 5、排队上限 500，这一发多半排在队尾——不是你的片子有问题。%s已到。"
+            % (head, shown, budget)
+        )
+        action = (
+            "可以做的：等一会儿点「继续」（接着查同一发，不重新提交、不再计一次费）；"
+            "或换一条不那么堵的路线重开这一镜（重开就是另计一次费，先想清楚）。"
+        )
+    elif state == "running":
+        body = (
+            "厂商说在渲染，但比实测慢得多：%s，最后状态是 %s。%s已到。"
+            "参照：happywan-prime @480P 45 秒一发实测 260 秒完成（5 秒一发 92 秒），"
+            "时限按这条实测的 3.5 倍取（推导见 config/route_packs.json 的 runtime 注释）——"
+            "所以到点还停在渲染，通常是这条路线此刻拥塞，不是你的片子有问题。"
+            % (head, shown, budget)
+        )
+        action = (
+            "可以做的：先确认厂商侧这一发是不是真在跑（任务号在 run_state 里，可以直接查）；"
+            "点「继续」接着等同一发。**不要改提示词或参数重发**——那是另计一次费，"
+            "而这一发可能还在出。"
+        )
+    else:
+        body = (
+            "厂商一直没回状态：%s，每次查询都没拿到可判断的状态（最后一次：%s）。%s已到。"
+            "这既不是说你的片子有问题，也不能当成它还在正常排队——是我们读不到它。"
+            % (head, shown, budget)
+        )
+        action = (
+            "可以做的：查这把 key / 域名 / 网关这条查询链路（提交是成功的，任务号在 run_state 里）；"
+            "确认能查到状态后点「继续」接着查同一发，不会重新提交、不再计费。"
+        )
+    tail = ""
+    if throttles:
+        tail = (
+            " 其间有 %s 次查询被厂商限流（429 / Throttling 族）：那是厂商在限流，"
+            "不是你的片子有问题；退避的秒数已计入上面这 %s 秒，没有算成失败，也没有重发。"
+            % (throttles, _fmt_wait(waited))
+        )
+    shelf = ""
+    if expires_in_h is not None:
+        shelf = "按本路线登记的 result_url_ttl_h，这一发大约还能查到 %s 小时，别拖过它。" % _fmt_wait(expires_in_h)
+    if task_id:
+        kept = ("任务号 %s 与查询地址都留在 run_state（remote_task_id / poll_url），没有清掉。%s"
+                % (task_id, shelf))
+    else:
+        kept = "run_state 里没有任务号（这一发没提交成功过），所以没有可续查的号。"
+    return "%s%s %s %s" % (body, tail, kept, action)
 
 
 def _tail_frame(clip_path, dest):
@@ -2765,6 +3159,8 @@ class RenderContext(object):
         aspect="",
         video_submit_mode="generate",
         locks=None,
+        clock=None,
+        render_max_wait_s=None,
     ):
         self.work_dir = Path(work_dir)
         self.template = template
@@ -2792,6 +3188,24 @@ class RenderContext(object):
         self.total_steps = 1
         self.last_remote_id = ""
         self.log_path = self.work_dir / "outputs" / "render.log"
+        # ---- 渲染看门狗（见上面「渲染看门狗」那段注释）----
+        # clock 是可注入的秒表：默认 time.monotonic，测试给一个随 sleeper 走的假钟。
+        # 只用 monotonic，**不用墙上时间判超时**——系统时钟被调过就会把正常任务判成超时。
+        self._clock = clock if callable(clock) else time.monotonic
+        # run_state 里累计的已等秒数（跨重启）。墙上时间只用来**留痕**（waiting_since）。
+        if render_max_wait_s is None:
+            self.render_max_wait_s, self.wait_limit_source, self.wait_limit_pack = route_render_wait(
+                locks=self.locks
+            )
+        else:
+            self.render_max_wait_s = _positive_seconds(render_max_wait_s) or float(RENDER_WAIT_FALLBACK_S)
+            self.wait_limit_source = "injected"   # 显式注入（测试/运维），不冒充路线事实
+            self.wait_limit_pack = ""
+        # 停牌等人（gate 关着）的时间**不计入**已等秒数：那是一段人在想的空档，
+        # 不是"任务卡了多久"。把它算进去，用户吃个饭回来就会发现看门狗替他把预算烧光了。
+        self._paused_seconds = 0.0
+        self._poll_rps = None
+        self._heartbeat_at = {}
 
     def note(self, text):
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -2854,10 +3268,76 @@ class RenderContext(object):
         self._check_stopped()
         if self.gate.is_running():
             return
+        started = self._clock()
         self.gate.wait()
+        # 停牌等人那一段不算"卡了多久"：见 __init__ 里 _paused_seconds 的说明。
+        self._paused_seconds += max(0.0, self._clock() - started)
         self._check_stopped()
         with self.lock:
             self.load_locked()
+
+    # -------------------------------------------------------- 看门狗（等待会计）
+    def wait_window(self, base=0.0):
+        """开一段观察窗 → ``(t0, paused0, base)``。base = run_state 里已累计的秒数。"""
+        return (self._clock(), self._paused_seconds, float(base or 0.0))
+
+    def window_seconds(self, window):
+        """这一段窗已经**在等**的秒数（停牌等人 / 暂停的秒数被扣掉）。"""
+        t0, paused0, base = window
+        return max(0.0, base + (self._clock() - t0) - (self._paused_seconds - paused0))
+
+    def wait_facts(self, window, status="", polls=0, throttles=0):
+        """落进 run_state 的那一份等待账目：页面与排障读它，不用重算。"""
+        return {
+            "waited_seconds": int(round(self.window_seconds(window))),
+            "poll_count": int(polls),
+            "vendor_status": str(status or ""),
+            "wait_state": vendor_wait_state(status),
+            "throttle_count": int(throttles),
+            "wait_limit_s": int(round(float(self.render_max_wait_s))),
+            "wait_limit_source": self.wait_limit_source,
+            "wait_limit_pack": self.wait_limit_pack,
+        }
+
+    def poll_rate(self):
+        """这条路线允许我们查多快（厂商声明值 ÷ POLL_RPS_HEADROOM）。没登记 → 0 = 不加闸。"""
+        if self._poll_rps is None:
+            self._poll_rps = route_query_rps(locks=self.locks) / max(1, POLL_RPS_HEADROOM)
+        return self._poll_rps
+
+    def poll_slot(self):
+        """发查询前拿一个进程内的频控位；要等就等（等的秒数自然计入观察窗）。"""
+        rate = self.poll_rate()
+        if rate <= 0:
+            return 0.0
+        # 键 = 包 id：同一路线的多个项目线程共用一个闸（厂商那侧按账号限，不按项目限）。
+        key = self.wait_limit_pack or "default"
+        delay = _QUERY_GATE.reserve(key, rate, self._clock())
+        if delay > 0:
+            self.note(
+                "查询频控：等 %s 秒（包声明 RPS 折半 = %s 次/秒，闸 %s）"
+                % (_fmt_wait(delay), _fmt_wait(rate), key)
+            )
+            self.sleep(delay)
+        return delay
+
+    def heartbeat(self, step_id, kind, window, label, phase, index, group_total, status, polls):
+        """状态没变也要每 60 秒说一句话：在等 ≠ 死了。"""
+        waited = self.window_seconds(window)
+        last = float(self._heartbeat_at.get(step_id) or 0.0)
+        if waited - last < WATCH_HEARTBEAT_S:
+            return
+        self._heartbeat_at[step_id] = waited
+        shown = remote_status_text(kind, status) or "厂商没回状态"
+        self.emit(
+            "%s：还在等厂商，已等 %s 秒（第 %s 次查询，%s）"
+            % (label, _fmt_wait(waited), polls, shown),
+            phase,
+            step_id,
+            "running",
+            current=index,
+            total=group_total,
+        )
 
     def sleep(self, seconds):
         self._check_stopped()
@@ -2898,6 +3378,123 @@ class RenderContext(object):
         )
         self.block_while_paused()
 
+    def record_wait(self, step_id, kind, window, status="", polls=0, throttles=0, subcode=""):
+        """把"第几次查询 / 已等秒数 / 厂商状态 / 时限与来源"落到 step（每次查询一次）。
+
+        这是给**页面与排障**用的那一格：以前任务停在 PENDING，run_state 里除了 attempts
+        什么都没有，谁也说不出"卡了多久、卡在哪个状态、时限是多少"。
+        ``waiting_since`` 是墙上时间（给人看"从什么时候开始卡的"），
+        判定一律走 monotonic 的 ``waited_seconds``，两者不混用。
+        """
+        facts = self.wait_facts(window, status, polls, throttles)
+        if subcode:
+            facts["wait_subcode"] = subcode
+        with self.lock:
+            state = self.load_locked()
+            step = state["steps"].get(step_id) or blank_step(kind)
+            state["steps"][step_id] = step
+            for key, value in facts.items():
+                step[key] = value
+            if step.get("remote_task_id") and not step.get("waiting_since"):
+                step["waiting_since"] = time.time()
+            self.write_locked()
+        return facts
+
+    def wait_expired(self, step, window):
+        """这一发是否超过了看门狗时限。
+
+        阈值 = ``时限 × (已停牌次数 + 1)``：用户点「继续」表达的是"再替我盯一轮"，
+        所以累计秒数不清零（"总共卡了多久"始终可读），但下一次停牌要等到**再一整段**时限。
+        写成 ``waited >= 时限`` 的话，恢复后的第一次循环就再次判红，停牌变成死循环。
+        """
+        windows = int((step or {}).get("wait_windows") or 0)
+        return self.window_seconds(window) >= float(self.render_max_wait_s) * (windows + 1)
+
+    def _pause_watchdog(self, step_id, kind, text, facts, subcode, resume_action="poll_only"):
+        """看门狗停牌的唯一写盘点：**任务号相关字段一个都不清**。
+
+        与 ``pause_for_failure`` / ``on_remote_failure`` 的刻意差别，每一处都是要求：
+        1. ``remote_task_id`` / ``poll_url`` / ``idempotency_key`` 原样留着
+           （``on_remote_failure`` 会清那三样并把这一发重算一次 —— 这里不能：厂商 24 小时内
+           还查得到就是还有救，清空等于把已经付过费的任务号扔掉）。
+           恢复时 ``submit_once`` 见到任务号就原样返回，所以**接着查、不重发**；
+        2. ``status="paused"`` 而不是 ``"failed"``，``paused_by="watchdog"`` 而不是 ``"failure"``：
+           ``end/gate_policy.py:233`` 的 ``render_failed`` 只认 ``paused_by=="failure"``，
+           于是快出表**不会**自动 ``projects.reset`` —— 自动重置就是自动重发、就是再计一次费；
+        3. 时限、来源、第几次查询、已等秒数、最后状态与子码一起落盘，页面与排障都读这一格。
+        """
+        self.gate.pause(text)
+        with self.lock:
+            state = self.load_locked()
+            row = state["steps"].get(step_id) or blank_step(kind)
+            state["steps"][step_id] = row
+            row["kind"] = kind
+            row["status"] = "paused"
+            row["error"] = text
+            row["wait_timed_out"] = True
+            for key, value in (facts or {}).items():
+                row[key] = value
+            # 停牌那一条码说的是"为什么停"，所以**盖掉**账本里那条限流注脚印的子码
+            # （限流是这段等待里发生过什么，超时才是现在该让用户做什么）。
+            row["wait_subcode"] = subcode
+            row["resume_action"] = resume_action
+            if row.get("remote_task_id") and not row.get("waiting_since"):
+                row["waiting_since"] = time.time()
+            row["wait_windows"] = int(row.get("wait_windows") or 0) + 1
+            state["paused"] = True
+            state["pause_reason"] = text
+            state["paused_by"] = "watchdog"
+            state["current_step"] = step_id
+            state["phase"] = "paused"
+            self.write_locked()
+        self.emit(
+            "已暂停：" + text,
+            "paused",
+            step_id,
+            "paused",
+            project_status="paused",
+        )
+        self.block_while_paused()
+
+    def pause_for_wait_timeout(self, step_id, kind, step, facts, label=""):
+        """厂商那侧到总时限：按排队 / 在跑 / 查不到三种形状各说一句，然后停牌。"""
+        status = facts.get("vendor_status") or ""
+        state_kind = facts.get("wait_state") or vendor_wait_state(status)
+        text = wait_timeout_text(
+            state_kind,
+            facts.get("waited_seconds") or 0,
+            facts.get("wait_limit_s") or self.render_max_wait_s,
+            facts.get("poll_count") or 0,
+            status,
+            throttles=facts.get("throttle_count") or 0,
+            task_id=(step or {}).get("remote_task_id") or "",
+            expires_in_h=_expires_in_hours((step or {}).get("task_expires_at")),
+        )
+        # 一个项目十几镜，停牌文案里不写是哪一镜，用户就只能猜。
+        label = str(label or "").strip()
+        if label and label not in text:
+            text = "%s：%s" % (label, text)
+        self._pause_watchdog(step_id, kind, text, facts, WATCH_SUBCODES.get(state_kind, WATCH_SUBCODES["blind"]))
+
+    def local_wait_expired(self, step_id, kind, label, step, window):
+        """本机那几步（拼接 / 声轨 / 字幕）的总时限。
+
+        这一支不发厂商任务、没有任务号，所以**只有两种话**：到点就是"本机这一步耗尽了时限"，
+        与排队/在跑/查不到那三种无关（那三种说的是厂商）。它也不计费，重跑这一步没有钱的代价。
+        """
+        if not self.wait_expired(step, window):
+            return False
+        facts = self.wait_facts(window, "", int((step or {}).get("poll_count") or 0), 0)
+        text = local_wait_text(
+            label,
+            facts["waited_seconds"],
+            facts["wait_limit_s"],
+            self._attempts(step),
+            facts["wait_limit_source"],
+        )
+        self._pause_watchdog(step_id, kind, text, facts, _LOCAL_WAIT_SUBCODE, resume_action="rerun_local")
+        return True
+
     def _attempts(self, step):
         try:
             return int(step.get("attempts") or 0)
@@ -2913,6 +3510,13 @@ class RenderContext(object):
                 return dict(step)
             if not step.get("idempotency_key"):
                 step["idempotency_key"] = "step-%s-%s" % (step_id, uuid.uuid4().hex)
+            # 这一发是**新的**（没有任务号才会走到这里）：看门狗账本清零，别拿上一发的秒数判它。
+            clear_wait_ledger(step)
+            step["waiting_since"] = time.time()
+            ttl_hours = route_result_ttl_hours(locks=self.locks)
+            if ttl_hours:
+                # 厂商那侧的保质期：超时文案要说"还能查多久"，靠的是这条包里的数字，不是 folklore。
+                step["task_expires_at"] = time.time() + ttl_hours * 3600.0
             step["attempts"] = self._attempts(step) + 1
             step["status"] = "running"
             step["kind"] = kind
@@ -3080,6 +3684,13 @@ class RenderContext(object):
         success = IMAGE_SUCCESS if kind == "image" else VIDEO_SUCCESS
         failure = IMAGE_FAILURE if kind == "image" else VIDEO_FAILURE
         seen = None
+        # ---- 看门狗状态（三处 while True 的第一处；见文件里「渲染看门狗」那段注释）----
+        # 续跑的项目从 run_state 里的 waited_seconds 接着算：重启不等于"刚开始卡"。
+        head = self.reload_step(step_id, kind)
+        window = self.wait_window(head.get("waited_seconds") if head.get("remote_task_id") else 0.0)
+        polls = int(head.get("poll_count") or 0) if head.get("remote_task_id") else 0
+        throttles = int(head.get("throttle_count") or 0) if head.get("remote_task_id") else 0
+        vendor_status = str(head.get("vendor_status") or "") if head.get("remote_task_id") else ""
         while True:
             self.block_while_paused()
             step = self.reload_step(step_id, kind)
@@ -3141,6 +3752,16 @@ class RenderContext(object):
                 self.pause_for_failure(step_id, kind, step.get("error") or "失败次数已用完")
                 seen = None
                 continue
+            # 看门狗：这一发已经交过钱了，就不许再无限转圈。到点停牌，**任务号留着**。
+            # 没任务号的那一支不归这里管：那是「提交失败」，由上面的 MAX_ATTEMPTS 阶梯处理，
+            # 而那一支的纪律本来就是**不自动重发**（见 on_submit_error）。
+            if step.get("remote_task_id") and (
+                self.wait_expired(step, window) or polls >= WATCH_MAX_POLLS
+            ):
+                facts = self.record_wait(step_id, kind, window, vendor_status, polls, throttles)
+                self.pause_for_wait_timeout(step_id, kind, step, facts, label)
+                seen = None
+                continue
             if not step.get("remote_task_id"):
                 self.emit(
                     label,
@@ -3162,9 +3783,31 @@ class RenderContext(object):
                 seen = None
                 continue
             seen = None
+            # 查询频率：包登记了 runtime.query_rps 才上闸（按 1/POLL_RPS_HEADROOM 用）。
+            # 这一步在**发出去之前**等，所以等待的秒数天然计入观察窗——限流时不会白等两轮。
+            self.poll_slot()
             try:
                 current = poll(step["remote_task_id"])
+                polls += 1
             except (OSError, RuntimeError) as error:
+                polls += 1
+                if is_throttle_error(error):
+                    # 厂商在限流：退避、留痕，**不烧重试额度、不判失败**（总时限就是它的上限）。
+                    throttles += 1
+                    facts = self.record_wait(step_id, kind, window, vendor_status, polls, throttles,
+                                             subcode=WATCH_SUBCODES["throttle"])
+                    self.emit(
+                        "厂商在限流（429/Throttling），退避后接着查同一发：第 %s 次退让，已等 %s 秒。"
+                        "这是厂商在挡请求，不是你的片子有问题，也不会重新提交。"
+                        % (throttles, _fmt_wait(facts["waited_seconds"])),
+                        "reconnect",
+                        step_id,
+                        "running",
+                        current=index,
+                        total=group_total,
+                    )
+                    self.sleep(min(60, backoff_seconds(throttles)))
+                    continue
                 self.on_poll_error(step_id, kind, label, error)
                 continue
             fresh = self.reload_step(step_id, kind)
@@ -3177,6 +3820,10 @@ class RenderContext(object):
             status = str(getattr(current, "status", "") or "")
             if kind == "image":
                 status = status.upper()
+            if status:
+                vendor_status = status
+            # 每次查询都把账目落盘：这一步"第几次查 / 已等多久 / 厂商什么状态"从此可查。
+            self.record_wait(step_id, kind, window, vendor_status, polls, throttles)
             if status and status != seen:
                 seen = status
                 self.emit(
@@ -3225,6 +3872,8 @@ class RenderContext(object):
                 self.on_remote_failure(step_id, kind, label, str(message or status))
                 seen = None
                 continue
+            # 状态没变也要出声：PENDING 期间一个字都不动，页面看起来就是死了。
+            self.heartbeat(step_id, kind, window, label, phase, index, group_total, vendor_status, polls)
             self.sleep(interval)
 
     def _note_unaccepted(self, step_id, kind, relative, cleared):
@@ -3276,9 +3925,15 @@ class RenderContext(object):
                     "未验收的下载不能拼进成片",
                     {"ok": False, "status": "failed", "owner": "feed", "reason": "未验收的下载不能拼进成片"},
                 )
+        window = None
         while True:
             self.block_while_paused()
             step = self.reload_step(step_id, "join")
+            if window is None:
+                window = self.wait_window(step.get("waited_seconds") or 0.0)
+            # 看门狗第二处：本机拼接的 while True 也受同一条总时限约束（这一步没有任务号）。
+            if self.local_wait_expired(step_id, "join", "拼接成片", step, window):
+                continue
             if _should_skip(step, path):
                 self.mark_done(step_id, "join", relative, "")
                 self.done_steps += 1
@@ -3372,9 +4027,15 @@ class RenderContext(object):
         """After the join: music, and narration when that option is on. concat.mp4 stays unmixed."""
         step_id = "audio"
         path, relative = output_paths(self.work_dir, step_id, "audio")
+        window = None
         while True:
             self.block_while_paused()
             step = self.reload_step(step_id, "audio")
+            if window is None:
+                window = self.wait_window(step.get("waited_seconds") or 0.0)
+            # 看门狗第三处：铺声轨同样不许无限转圈（旁白是千问同步接口，卡住就是卡在这）。
+            if self.local_wait_expired(step_id, "audio", "铺声轨", step, window):
+                continue
             if _should_skip(step, path):
                 self.mark_done(step_id, "audio", relative, "")
                 self.done_steps += 1
@@ -3471,9 +4132,16 @@ class RenderContext(object):
         """Last step: write 字幕.ass beside the film. The picture is not burned."""
         step_id = "subtitles"
         ass_path = self.work_dir / "outputs" / "字幕.ass"
+        window = None
         while True:
             self.block_while_paused()
             step = self.reload_step(step_id, "subtitles")
+            if window is None:
+                window = self.wait_window(step.get("waited_seconds") or 0.0)
+            # 第四处 while True（任务说的是三处：3083/3279/3375；字幕这条是同一形状的第四条，
+            # 一起接上，否则"渲染态没有看门狗"在这一步仍然成立）。
+            if self.local_wait_expired(step_id, "subtitles", "写字幕", step, window):
+                continue
             if step.get("status") == "done":
                 self.done_steps += 1
                 self._mark_film_done()

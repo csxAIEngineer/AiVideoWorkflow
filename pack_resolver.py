@@ -134,7 +134,7 @@ CLIENTS = ("basic", "pro", "mini")
 MODES = ("append", "prepend", "replace", "skip")
 PACK_STATUSES = ("base", "new", "active", "deprecated", "removed")
 SHELLS = ("wan7", "h3_en4", "seedance7", "none")   # 设计稿 §3 的产出壳枚举
-MERGE_KEYS = ("limits", "caps", "packing", "ui", "validator", "slots", "cost", "protocol")
+MERGE_KEYS = ("limits", "caps", "packing", "runtime", "ui", "validator", "slots", "cost", "protocol")
 COPY_KEYS = ("version", "status", "clients", "tier", "alias_of", "notes")
 SLOT_TOKEN_RE = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}")
 MD_SLOT_RE = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_.]*)\s*\}\}")
@@ -172,6 +172,22 @@ PACKING_REPAIR_SLOTS = ("fast", "refine")
 REPAIR_LIMIT_REFINE = 3
 # config/gate_policy.json 里快出通道给自动返修的额度所在（fast[] → id=fast-stage-revise → budget.model）
 GATE_REPAIR_RULE_ID = "fast-stage-revise"
+
+# ---- runtime 块（运维事实）：见 config/route_packs.json 顶部 _comment 第 16 条。
+# 为什么单开一块、不放 limits / caps / packing：
+#   * ``limits.*`` 的读法是「厂商天花板 → 有效值 = min(天花板, 现网约束)」，读者是**提交前**的
+#     校验与能力卡（docs/schema/route_packs.schema.md §7.1）。``render_max_wait_s`` 不是提交参数
+#     的上限，拿它当 ceiling 校验就会去拦「45 秒的请求」这种荒谬结论；
+#   * ``caps.*`` 是布尔/枚举**能力位**（能不能做），而"我们愿意替厂商盯着这一发多久"是策略数值，
+#     把它塞进 caps 会让"能力"与"耐心"混在一张表里；
+#   * ``packing.*`` 管的是**单元怎么切**（提交之前），这块管提交之后怎么等。
+#   * 它也不是派生量：实测 5 秒 @480P = 92 秒、45 秒 @480P = 260 秒，等待时间对单段秒数**不成正比**
+#     （92/5=18.4、260/45=5.8），任何 ``unit_max × 常数`` 的公式都会算错——派生层推导不出来，
+#     所以必须按包登记（对照 §12 第 12 条那四个"派生量不入库"的键，理由正好相反）。
+# 未登记的包 = 没有这条事实 = 继承 base 的默认档；**读不到包表**才由调用方落显式 fallback 并 WARNING。
+RUNTIME_KEYS = ("render_max_wait_s", "query_rps")
+RUNTIME_WAIT_KEY = "render_max_wait_s"
+RUNTIME_RPS_KEY = "query_rps"
 
 # ---- 切分手艺（能力卡用）：现网判据的常量副本，同样零 import、由测试交叉断言。
 # locks.py:27 SEAM_OPTIONS（段缝四种接续手段）。
@@ -886,6 +902,10 @@ class RuntimePack:
     digest: str = ""
     gaps: List[Dict[str, Any]] = field(default_factory=list)
     packing: Dict[str, Any] = field(default_factory=dict)
+    # 运维事实（runtime.*：看门狗时限、查询 RPS）。**不进 digest 载荷**：digest 是"提示词装配身份"
+    # （version+bindings+limits+caps+packing+facts），改一个等待时限不该让路线身份变、
+    # 更不该让历史项目的包指纹对不上（tests/test_pack_resolver.py 的 E 组契约）。
+    runtime: Dict[str, Any] = field(default_factory=dict)
     facts: Dict[str, Any] = field(default_factory=dict)
 
 
@@ -913,6 +933,7 @@ def resolve_pack(pack_id: str, path: Optional[str] = None) -> RuntimePack:
             "packing": as_dict(merged.get("packing")),
             "protocol": as_dict(merged.get("protocol")), "validator": as_dict(merged.get("validator")),
             "ui": as_dict(merged.get("ui")), "cost": as_dict(merged.get("cost")),
+            "runtime": as_dict(merged.get("runtime")),
             "bindings": [dict(b) for b in merged.get("bindings") or []],
             "gaps": [{k: v for k, v in g.items() if not str(k).startswith("_")}
                      for g in merged.get("gaps") or []],
@@ -1795,6 +1816,32 @@ def _lint_limits(pid: str, pack: Dict[str, Any], problems: List[str]) -> None:
                                 % (pid, name, got, want))
 
 
+def _lint_runtime(pid: str, merged: Dict[str, Any], problems: List[str]) -> None:
+    """``runtime`` 块（运维事实）：只认 RUNTIME_KEYS 里登记过的键名。
+
+    为什么要有这条红：看门狗读的是 ``runtime.render_max_wait_s``，一个拼错的键名
+    （``render_max_wait`` / ``max_wait_s``）不会抛、只会静默落回 base 的默认档——
+    现象是"改了包没生效"，与 P2 之前那条「静默降级」老毛病同型。
+    """
+    runtime = merged.get("runtime") if isinstance(merged.get("runtime"), dict) else {}
+    for name, value in runtime.items():
+        if str(name).startswith("_"):
+            continue
+        if name not in RUNTIME_KEYS:
+            problems.append("%s: runtime 含未登记的键 %r（合法键：%s）—— 拼错的键不会生效，"
+                            "只会静默落回 base 默认档" % (pid, name, " ".join(RUNTIME_KEYS)))
+            continue
+        if value is None:
+            continue                                   # null = 有意声明"这条包没有这个事实"
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+            problems.append("%s: runtime.%s=%r 必须是**正数秒/次**（或 null 表示未登记）"
+                            % (pid, name, value))
+    wait = runtime.get(RUNTIME_WAIT_KEY)
+    if isinstance(wait, (int, float)) and not isinstance(wait, bool) and wait < 60:
+        problems.append("%s: runtime.render_max_wait_s=%r 小于一分钟——厂商侧并发 5、排队上限 500，"
+                        "比一次排队抖动还短的时限只会把正常任务判成超时" % (pid, wait))
+
+
 def _lint_when_values(where: str, when: Dict[str, Any]) -> List[str]:
     """轴值拼写检查：拼错的值不会报错、只会让边静默不命中——这比报错更坏。"""
     problems: List[str] = []
@@ -2367,6 +2414,7 @@ def lint(path: Optional[str] = None, check_catalog: bool = True, index_check: bo
             if value is not None and key != "protocol" and not isinstance(value, dict):
                 problems.append("%s: %s 必须是对象（protocol 可为 null）" % (pid, key))
         _lint_limits(pid, merged, problems)
+        _lint_runtime(pid, merged, problems)
         _lint_packing(pid, pack, merged, problems)
         # 派生量不许写回数据：merged 已剔除 facts 这一层（它是解析器自己挂的派生视图）。
         residue = {k: v for k, v in merged.items() if k != FACTS_NS}

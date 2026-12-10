@@ -127,6 +127,30 @@ SUBCODES = {
         "owner": "feed",
         "desc": "路线事实读不到：拒绝裁决并 escalate，绝不用写死常数硬切（那是 P0 前的老行为）",
     },
+    # 渲染看门狗（end/render_loop.py 的三处/四处 while True 总时限）。owner=render 是有意的：
+    # 这五条码**不路由给任何写稿 worker 返修**——排队、慢渲染、限流、查询链路都不是模型能改的，
+    # 能改的只有"再等一轮 / 换路线 / 查网关"这三个人做得了的动作。所以它们进的是停牌文案与
+    # run_state 的 wait_subcode，不进 compose_repair_brief 的返修简报。
+    "EXT-WAIT-01": {
+        "owner": "render",
+        "desc": "出片超总时限·厂商还在排队（PENDING/queued）：停牌并留任务号与 poll_url，不重发（时限=路线包 runtime.render_max_wait_s）",
+    },
+    "EXT-WAIT-02": {
+        "owner": "render",
+        "desc": "出片超总时限·厂商说在渲染但远慢于实测（happywan-prime @480P 实测 45 秒=260 秒/5 秒=92 秒）：停牌留任务号，提示查厂商侧拥塞，不重发",
+    },
+    "EXT-WAIT-03": {
+        "owner": "render",
+        "desc": "出片超总时限·查询拿不到可判断的状态（空/未知，或查询次数触顶）：停牌留任务号与 poll_url，指向查询链路而不是片子本身",
+    },
+    "EXT-WAIT-04": {
+        "owner": "render",
+        "desc": "查询被厂商限流（429 / Throttling 族）：退避计入总时限、不烧重试额度、不判失败；文案必须说清是厂商在挡请求，不是内容问题",
+    },
+    "EXT-WAIT-05": {
+        "owner": "render",
+        "desc": "本机那几步（拼接/声轨/字幕）超总时限：这一步没有任务号也不再计费，停牌后重跑本机这一步即可",
+    },
 }
 
 
@@ -155,6 +179,15 @@ CAPABILITIES = {
                      "EXT-PACK-04", "EXT-PACK-05", "EXT-PACK-06"],
         "tests": ["tests/test_ws3_packing.py", "tests/test_p2_equivalence.py"],
         "stage": "feed",
+    },
+    # 渲染看门狗（end/render_loop.py）：三处轮询 while True 的总时限来自路线包的
+    # ``runtime.render_max_wait_s``；到点是**停牌 + 留任务号**，不是失败、不是重发。
+    "render-watchdog": {
+        "reference": "docs/route-pack-skill-schema.md",
+        "subcodes": ["EXT-WAIT-01", "EXT-WAIT-02", "EXT-WAIT-03",
+                     "EXT-WAIT-04", "EXT-WAIT-05"],
+        "tests": ["tests/test_watchdog.py"],
+        "stage": "render",
     },
 }
 
