@@ -3131,6 +3131,76 @@ def resume_agent_tasks():
     return started
 
 
+def resume_machine_gate_projects():
+    """门规则修好后，被**机器门**拦下的旧项目在启动时重新评估；现在能过就推进。
+
+    背景：修门只改"往后怎么判"，不会回头重评已被拦下的项目，于是它们攥着修复前的旧
+    "没过"状态干卡（实测 4b7d1f1bc667 / 92270c485eac 两例）。这里在启动时补那一跳。
+
+    只重评**机器门**（``pipeline.check == "machine"``）的写稿阶段（asset/storyboard/feed）。
+    明确不碰：
+      · script —— 带语义审查，等人拍板，不能自动放；
+      · 人工停点（script_revise / asset_repair_choice / script_candidate）；
+      · 出片技术停点（``generation_hold``，可能已付费）；
+      · 用户暂停 / 已有线程在跑的项目。
+    重评只读门（``check_stage``），**不调模型、不生图、不出片**；过了才 ``accept_pipeline``
+    推进到下一段（仍是文本阶段，付费的出图依旧要人点 ``projects.render``）。仍不过则原样不动。
+    """
+    from end.db import is_deleted
+    from end.stage_runner import check_stage
+
+    started = 0
+    for project in list_projects():
+        project_id = project["id"]
+        if is_deleted(project_id):
+            continue
+        if project.get("status") != "gate":
+            continue
+        progress = project.get("progress") or {}
+        pipeline = progress.get("pipeline") or {}
+        if str(pipeline.get("check") or "") != "machine":
+            continue
+        current = str(pipeline.get("current") or "")
+        if current not in ("asset", "storyboard", "feed"):
+            continue
+        if pipeline.get("generation_hold"):
+            continue
+        question = progress.get("question") or {}
+        if question.get("id") in ("script_revise", "asset_repair_choice", "script_candidate"):
+            continue
+        if project.get("status") == "paused" or render_stopped(project_id) or thread_alive(project_id):
+            continue
+        try:
+            with project_lock(project_id):
+                fresh = read_project(project_id) or project
+                if fresh.get("status") != "gate":
+                    continue
+                fresh_progress = fresh.get("progress") or {}
+                fresh_pipeline = fresh_progress.get("pipeline") or {}
+                if str(fresh_pipeline.get("check") or "") != "machine":
+                    continue
+                if str(fresh_pipeline.get("current") or "") != current:
+                    continue
+                folder, locks = _lock_inputs(fresh)
+                spec = load_spec(project_id) or {}
+                passed, _report = check_stage(folder, current, locks, spec.get("title") or "")
+                if not passed:
+                    continue                      # 门仍没过：原样不动，不推进
+                pipe = dict(fresh_pipeline)
+                pipe["current"] = current
+                pipe["passed"] = True
+                pipe["repair"] = ""
+                pipe["report"] = ""
+                pipe["repairs"] = 0
+                newpipe, _action = accept_pipeline(
+                    pipe, locks, folder=folder, brief=fresh.get("brief") or "")
+                _enqueue_stage(fresh, newpipe, "门已修复，自动重评通过")
+                started += 1
+        except Exception:                          # noqa: BLE001 - 重评失败就退回"等人点"，不影响启动
+            continue
+    return started
+
+
 def resume_rendering_projects():
     from end.db import is_deleted
 
@@ -4871,6 +4941,7 @@ def main():
     start_agent_workers()
     resumed = resume_rendering_projects()
     agent_resumed = resume_agent_tasks()
+    gate_resumed = resume_machine_gate_projects()
     server = ThreadingHTTPServer((HOST, PORT), Handler)
     note = ""
     if env_debug_llm():
@@ -4879,6 +4950,8 @@ def main():
         note += "  resumed=%s" % resumed
     if agent_resumed:
         note += "  agent_resumed=%s" % agent_resumed
+    if gate_resumed:
+        note += "  gate_resumed=%s" % gate_resumed
     print(
         "AiVideo http://%s:%s  (%s)  ai=%s  agent_workers=%s%s"
         % (HOST, PORT, "pg" if pg_store.enabled() else "sqlite %s" % (ROOT / "data" / "aivideo.db"), ai_url, agent_queue().workers, note)
