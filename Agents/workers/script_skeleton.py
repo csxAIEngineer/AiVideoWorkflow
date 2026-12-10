@@ -3,6 +3,7 @@
 import re
 
 from end.locks import lock_brief
+from hint_contracts import HintContract, register
 
 _SCENE_HEAD = re.compile(r"^#{2,6}\s+(.+?)\s*$")
 _SCENE_ID = re.compile(r"(EP\d+[-_]?SC\d+|SC\d+|第\d+场|场\s*\d+)", re.I)
@@ -353,7 +354,11 @@ def _scene_speaker_entries(body):
         if not match:
             continue
         label = re.sub(r"\*+", "", match.group(1)).strip()
-        if label.startswith("出场") or is_script_field(label) or is_tech_field(label):
+        # 「**【音效】**：雨声」：加粗包住【】再带冒号时，行首不是【，上面的
+        # startswith 跳不掉它，剥完加粗才露出【】。标注行不是说话人——剥完再看一次。
+        # （l3-format-2 实测缺口；裸【音效】与【字段名】逃生口行为不变。）
+        if (label.startswith("出场") or label.startswith("【")
+                or is_script_field(label) or is_tech_field(label)):
             continue
         speaker, channel = speaker_channel(label)
         if (
@@ -890,10 +895,27 @@ def script_skeleton_failures(text, skeleton):
             continue
         if scene.get("heading") and current.get("heading") != scene.get("heading"):
             errors.append("锁定场次被改写：%s" % scene_id)
-    for heading in _nonconforming_scene_headings(raw):
-        errors.append(
-            "场次标题不是锁定格式：%s。须为 ## EP001-SC01｜内·地点·日（0s - 15s）" % heading
+    nonconforming = _nonconforming_scene_headings(raw)
+    if nonconforming:
+        # 稿里已有锁定格式的真场次时，Segment N 标题是模型**多写**的旧格式分段表
+        # （实测 707bdc4cf185 尾部 4 个）。正确修法是删掉；旧文案「须为 ## EP001-SC01｜…」
+        # 会让模型把垃圾标题改写成真场次，凭空多出 4 场，还撞上场次时段合计门。
+        # 没有真场次时（旧官方稿只有 Segment 结构）仍指向锁定格式改写——那是真场次。
+        has_conforming = any(
+            _CONFORMING_HEADING.match("## %s" % (scene.get("heading") or ""))
+            for scene in written.values()
         )
+        for heading in nonconforming:
+            if has_conforming and _SEGMENT_HEAD.search(heading):
+                errors.append(
+                    "场次标题不是锁定格式：%s。本稿已有锁定格式的真场次，这一行是多写的旧格式分段表（Segment N）："
+                    "删掉这行标题和它名下的残留内容。不要把它改写成 ## EP001-SC01 这样的真场次——"
+                    "那会凭空多出场次，并撞上场次时段合计门。" % heading
+                )
+            else:
+                errors.append(
+                    "场次标题不是锁定格式：%s。须为 ## EP001-SC01｜内·地点·日（0s - 15s）" % heading
+                )
     if seconds not in (None, ""):
         durations = [
             scene.get("duration")
@@ -1084,3 +1106,60 @@ def _restore_scene_headings(text, scenes):
         lines[insert_at:insert_at] = block if insert_at == len(lines) else block + [""]
     return "\n".join(lines)
 
+
+
+# ── 提示词契约（只记元数据，正文留在上面的发出点）─────────────────────────────
+# 闭环测试：tests/test_hint_contracts_script.py；机制说明：docs/hint-contracts.md。
+# 根级导入（from hint_contracts import …）不产生新跨层边：tests/import_edges.py
+# 只拦目标 head 属于 end/Agents/AI 的边。
+
+register(HintContract(
+    id="script.onscreen_speaker_absent",
+    where="Agents/workers/script_skeleton.py:scene_speaker_cast_issues",
+    promises=("先判断这一行是不是台词", "【音效】", "出场：", "（O.S.）"),
+    forbids=("把字段名写进出场名单",),
+    note="【字段名】逃生口必须真的存在：解析器跳过【】开头的行（含 **【音效】**： 加粗变体）。"
+         "把字段名写进出场名单会引出语义审查的幽灵角色→删掉→撞回机检，振荡烧返修轮次。"
+         "三条出路（【】标注 / 真台词写进出场 / 改 O.S.）各配闭环。",
+))
+
+register(HintContract(
+    id="script.offscreen_unregistered",
+    where="Agents/workers/script_skeleton.py:scene_speaker_cast_issues",
+    promises=("不要求登记", "出场和动作行"),
+    forbids=(),
+    note="默认不阻断（画外音不出画面，与旁白/VO 豁免同口径）；strict_offscreen=True 才升级。"
+         "登记了也不算违规。闭环在 strict 门下跑：未登记→FAIL，登记进出场→全绿；"
+         "另钉默认门下未登记放行，防止把口径悄悄改严。",
+))
+
+register(HintContract(
+    id="script.scene_heading_nonconforming",
+    where="Agents/workers/script_skeleton.py:script_skeleton_failures",
+    promises=("删掉这行标题和它名下的残留内容", "## EP001-SC01｜内·地点·日（0s - 15s）"),
+    forbids=("把它改写成 ## EP001-SC01 这样的真场次",),
+    note="实测 707bdc4cf185 尾部 4 个 Segment N 垃圾标题：旧文案「须为 ## EP…」让模型把它们"
+         "改写成真场次，凭空多出 4 场。现按「稿里是否已有锁定格式真场次」分支：有→删掉；"
+         "没有（旧官方稿只有 Segment 结构）→改写成锁定格式。删掉后场次时段合计门不误伤"
+         "（该项目 59≠60 的真问题必须保留）。",
+))
+
+register(HintContract(
+    id="script.first_write_heading_format",
+    where="Agents/workers/script_skeleton.py:format_script_skeleton",
+    promises=("## EP001-SC01｜内·地点·日（0s - 15s）", "EP/SC", "秒"),
+    forbids=("写 Segment 1", "写 (00:00 - 00:15) 这种时钟时段"),
+    note="首写骨架承诺的锁定格式出口必须存在（_CONFORMING_HEADING 真的接受它）。"
+         "闭环用旧官方稿 official_012e6420539c：Segment/时钟标题 FAIL→同内容改写成"
+         "锁定格式（时长合计不变）通过全部门。与 scene_heading_nonconforming 的分工："
+         "真场次改格式，多写的分段表删掉。",
+))
+
+register(HintContract(
+    id="script.scene_cast_required",
+    where="Agents/workers/script_skeleton.py:format_script_skeleton",
+    promises=("出场：角色、道具",),
+    forbids=("由程序代写姓名", "虚构出场姓名"),
+    note="每场必须有填写槽「出场：」。闭环用真实已确认稿：删一行出场→「场次缺出场」FAIL，"
+         "补回→全绿。「不要虚构姓名」是语义约束，机检够不着（docs 如实记）。",
+))

@@ -8,6 +8,8 @@ import json
 import re
 from pathlib import Path
 
+from hint_contracts import HintContract, register
+
 CONTRACT = "shot-prose-v1"
 FILL = "补写分镜"
 COMPLETE = "补全"
@@ -499,3 +501,17 @@ def rendering_conflict(folder):
     if not extra:
         return ""
     return "分镜镜号与已开始的出片不一致（%s）。已暂停，不会从预演稿重建，也不会继续出片。" % "、".join(extra)
+
+
+# ── 提示词契约（只记元数据，正文留在 project_shots 的发出点）──────────────────
+# 闭环测试：tests/test_hint_contracts_script.py；机制说明：docs/hint-contracts.md。
+
+register(HintContract(
+    id="storyboard.asset_empty_with_picture",
+    where="storyboard_contract.py:project_shots",
+    promises=("图册里没有它要的素材", "回 P2 补资产", "改写这一镜让它只用图册里的素材"),
+    forbids=("为了过机检随便挂一个资产",),
+    note="实测 3ff5a307a2c2：简报「对不上对照表就留空」与机检「空=缺资产」互相矛盾，烧 3 轮。"
+         "现无画面镜头（景别机位含黑场词）留空放行；有画面仍拦，文案指两条真路。"
+         "「不要随便挂一个资产」是语义约束：机检只认 id 在对照表，判不了挂得对不对（docs 如实记）。",
+))
