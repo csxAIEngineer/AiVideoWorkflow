@@ -159,7 +159,7 @@ def _needles(asset):
     return found
 
 
-def _images(row, assets, blob):
+def _images(row, assets, blob, locks=None):
     listed = []
     for name in _ref_ids(row):
         if name not in listed:
@@ -172,7 +172,7 @@ def _images(row, assets, blob):
             continue
         if any(needle in blob for needle in _needles(asset)):
             listed.append(asset_id)
-    return listed[:_reference_cap()]
+    return listed[:_reference_cap(locks)]
 
 
 # Longer keys first so 女主 is not read as 男, and 药盒 is not only 药.
@@ -248,7 +248,7 @@ def _hit_at(text, aliases):
     return best
 
 
-def _match_assets(text, assets):
+def _match_assets(text, assets, locks=None):
     """Asset ids whose title words show up in ``text``, master before nine-grid."""
     ranked = []
     for index, asset in enumerate(assets or []):
@@ -266,7 +266,7 @@ def _match_assets(text, assets):
     for _pos, _rank, _board, _index, asset_id in ranked:
         if asset_id not in found:
             found.append(asset_id)
-    return found[:_reference_cap()]
+    return found[:_reference_cap(locks)]
 
 
 def _h3_fields(text):
@@ -368,14 +368,15 @@ def images_for_feed_unit(unit, assets, locks=None):
     """Stills for one delivery unit. A Picture tag takes a slot only for its own keyframe."""
     rows = [item for item in (assets or []) if isinstance(item, dict)]
     frames = _frame_ids(unit, rows)
-    stills = [asset_id for asset_id in _match_assets(_source_text(unit), rows) if asset_id not in frames]
+    stills = [asset_id for asset_id in _match_assets(_source_text(unit), rows, locks)
+                if asset_id not in frames]
     return (frames + stills)[:_reference_cap(locks)]
 
 
 def _reference_cap(locks=None):
     """这一层该收几张参考图：有路线身份走包，没有才落 `MAX_SHOT_REFERENCES` 旧口径。
 
-    S4 之前这里三处都直接 `[:MAX_SHOT_REFERENCES]`（写死 8），于是 happywan-45 在包里
+    S4 之前这里三处都直接按常数切片（写死 8），于是 happywan-45 在包里
     登记的 20 个交付位根本流不到看板与提交；而编号对账会照实报"第 9~20 张越界"——
     那不是误报，是配额没打通。
     """
@@ -1022,7 +1023,7 @@ def shots_from_storyboard(value, assets=None, locks=None, report=None):
                 "id": shot_id,
                 "duration": duration,
                 "prompt": prompt,
-                "images": _images(row, assets, blob),
+                "images": _images(row, assets, blob, locks),
                 "dialogue": dialogue,
                 "narration": str(row.get("narration") or "").strip(),
             }

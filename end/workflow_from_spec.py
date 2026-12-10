@@ -272,7 +272,10 @@ def _feed_shot_images(unit, known, template, board_images=None, locks=None):
             for name in listed
             if name in known or _is_upload_id(name)
         ]
-        return cap_reference_ids(names, "资产"), "storyboard_assets"
+        # `route=locks` 必须带上：不给就落 `cap_reference_ids` 的旧算式 8，于是
+        # happywan-45 的 20 个交付位在「资产：」这条来源上又被打回 8。
+        # 这是同一类暗渠的第五处（前四处：parse_route、stage 装配、机检 caps、提交截断）。
+        return cap_reference_ids(names, "资产", route=locks), "storyboard_assets"
     # 封装稿自己的 `参考素材引用：` 段是**第三个合法来源**，此前完全没读：
     # `资产：` 行是分镜格式，投喂稿写的是万相七栏的引用段。1 单元 = 整片时
     # （happywan-45 的 45 秒正是这种形态）单元与分镜的索引映射给不出 board_images，
@@ -283,7 +286,7 @@ def _feed_shot_images(unit, known, template, board_images=None, locks=None):
     if cited:
         names = [name for name in cited if name in known or _is_upload_id(name)]
         if names:
-            return cap_reference_ids(names, "参考素材引用"), "feed_reference_cite"
+            return cap_reference_ids(names, "参考素材引用", route=locks), "feed_reference_cite"
     return list((template or {}).get("images") or []), "storyboard_index_fallback"
 
 
@@ -390,7 +393,12 @@ def assemble_steps(spec, locks=None, report=None):
             images = [assets[0]["id"]] if assets else []
         else:
             images = [_safe_id(name, "") for name in (item.get("images") or [])]
-            images = [name for name in images if name in known or _is_upload_id(name)][:MAX_SHOT_REFERENCES]
+            from end.board_shots import _reference_cap
+
+            images = [name for name in images if name in known or _is_upload_id(name)][:_reference_cap(locks)]
+            # ↑ 这是**第七处**写死 8：前六处修完、全量也绿了，源码守卫还是把它揪出来。
+            #   结论不是"再找一处"，而是这种切片写法本身就该消失——守卫见
+            #   tests/test_s4_quota.py::NoSeventhSliceTest。
         prompt = str(item.get("prompt") or "").strip()
         if not prompt:
             continue
@@ -506,11 +514,16 @@ def assemble_steps(spec, locks=None, report=None):
                     listed = chosen.get("video_images")
                     if not isinstance(listed, list):
                         listed = chosen.get("images") or []
+                    from end.board_shots import _reference_cap
+
                     kept = [
                         name
                         for name in listed
                         if name in known or _is_upload_id(name)
-                    ][:MAX_SHOT_REFERENCES]
+                    ][:_reference_cap(locks)]
+                    # ↑ 这里是**第六处**写死 8：前五处都通了之后，最终单元仍是 8 张，
+                    #   因为存下来的提交记录走这一格。教训不是"再找一处"，而是
+                    #   **交付上限不该有第六个写法**——见回报里的收敛建议。
                     # 存下来的提交记录说"这单元走 reference"，但它的 images 是空的——
                     # 这**不等于**"这单元不该有参考图"。实测项目 fc88537177c8：那条记录
                     # 是在 `ids_from_reference_cite` 还只解析第一行、且不剥 `（说明）` 的时候

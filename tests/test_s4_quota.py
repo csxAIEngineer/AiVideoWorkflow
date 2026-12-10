@@ -177,3 +177,36 @@ class FrontendTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NoSeventhSliceTest(unittest.TestCase):
+    """交付上限**只能有一个写法**：`reference_quota` / `_reference_cap`。
+
+    这次修完六处写死的 8，过程里最有价值的结论不是"又找到一处"，而是
+    **只要还留着 `[:MAX_SHOT_REFERENCES]` 这种写法，就一定会长出第七处**。
+    所以这里钉源码而不是行为：`MAX_SHOT_REFERENCES` 只许出现在
+    ① 它自己的定义处 ②兜底常数的读取点（`_reference_cap` 的 fallback、
+    `effective_ref_image_cap` 的兼容面），不许出现在任何切片里。
+    """
+
+    FILES = ("end/workflow_from_spec.py", "end/board_shots.py", "end/seam_ledger.py",
+             "end/intake.py", "end/render/prompts.py", "end/render_loop.py")
+
+    def test_no_direct_slicing_by_the_constant(self):
+        offenders = []
+        for rel in self.FILES:
+            path = os.path.join(REPO, rel)
+            if not os.path.isfile(path):
+                continue
+            for number, line in enumerate(open(path, encoding="utf-8").read().splitlines(), 1):
+                code = line.split("#", 1)[0]
+                if "MAX_SHOT_REFERENCES" in code and ("[" in code and ":MAX_SHOT_REFERENCES]" in code.replace(" ", "")):
+                    offenders.append("%s:%d" % (rel, number))
+        self.assertEqual([], offenders,
+                         "这些地方还在用常数切片，交付配额会再次被打回 8：%s" % offenders)
+
+    def test_constant_is_still_the_documented_fallback(self):
+        """常数本身要留着（包表读不到时用它），但必须只在兜底位出现。"""
+        import end.workflow_from_spec as wf
+
+        self.assertEqual(8, int(wf.MAX_SHOT_REFERENCES))

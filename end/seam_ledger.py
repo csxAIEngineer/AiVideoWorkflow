@@ -794,14 +794,14 @@ def _ids_for_board_shot(shot, text_ids):
     return list((text_ids or {}).get(_text((shot or {}).get("id"))) or [])
 
 
-def _union_shot_images(shots, text_ids, label=""):
+def _union_shot_images(shots, text_ids, label="", route=None):
     """Union of 资产栏, storyboard order, first appearance wins. No extra ids."""
     ordered = []
     for shot in shots or []:
         for asset_id in _ids_for_board_shot(shot, text_ids):
             if asset_id not in ordered:
                 ordered.append(asset_id)
-    return cap_reference_ids(ordered, label)
+    return cap_reference_ids(ordered, label, route=route)
 
 
 def unit_storyboard_images(spec, unit_count):
@@ -822,7 +822,9 @@ def unit_storyboard_images(spec, unit_count):
         label = "、".join(
             _text(shot.get("id")) for shot in shots if isinstance(shot, dict) and _text(shot.get("id"))
         )
-        rows.append(_union_shot_images(shots, text_ids, label))
+        # 身份必须一路带到收口那一格；这里漏传就会让 happywan-45 的 20 个交付位
+        # 在「分镜资产并集」这条来源上重新变回 8（同一类暗渠）。
+        rows.append(_union_shot_images(shots, text_ids, label, route=(spec or {}).get("locks")))
     return rows
 
 
@@ -865,7 +867,7 @@ def packed_units(spec):
             if listed is None:
                 listed = ids_from_reference_cite(row.get("prompt") or "")
             if listed is not None:
-                images = cap_reference_ids(listed, row["id"])
+                images = cap_reference_ids(listed, row["id"], route=spec.get("locks"))
             elif isinstance(saved, dict):
                 images = list(saved.get("images") or [])
             else:
