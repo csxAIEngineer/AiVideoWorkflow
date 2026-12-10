@@ -44,7 +44,13 @@ HOOK_TYPES = (
 )
 
 _HOOK_LINE = re.compile(r"^钩子\s*[:：]\s*(.+)$", re.M)
-_BEAT_RANGE = re.compile(r"\[\s*(\d+(?:\.\d+)?)\s*s\s*[-–—~至到]\s*(\d+(?:\.\d+)?)\s*s\s*\]")
+# 分隔符与上界前缀都要宽松：模型写 `[0s-≤10s]`、`[0–10s]`、`[0s~10s]` 都是同一个意思。
+# 过去这里只认纯数字，`≤` 一出现就当成"没标 beat"，于是"首场 45 秒且未标钩子 beat"
+# 与"类型不在库"两条误报**同时**落下（实测 813f56c83fe6）。
+_BEAT_RANGE = re.compile(
+    r"\[\s*(\d+(?:\.\d+)?)\s*s?\s*[-–—~至到]\s*(?:≤|<|约|大约)?\s*(\d+(?:\.\d+)?)\s*s\s*\]",
+    re.I,
+)
 HOOK_MAX_SECONDS = 10
 
 
@@ -142,7 +148,11 @@ def check_hook(script, locks):
             fix_hint="加一行 钩子：<类型>：<一句抓点>，类型取自钩子类型库",
         ))
     else:
-        kind = re.split(r"[:：]", match.group(1).strip())[0].strip()
+        # 先剥行首的 beat 标记（`[0s-≤10s]`、`【前3秒】`），否则整个前缀会被当成"类型"，
+        # 于是报「钩子类型『[0s-≤10s] 视觉奇观』不在类型库」——实测同一个项目连烧 3 轮。
+        head = re.sub(r"^\s*(?:\[[^\]]*\]|【[^】]*】|（[^）]*）|\([^)]*\))*\s*",
+                      "", match.group(1).strip())
+        kind = re.split(r"[:：]", head)[0].strip()
         if kind not in HOOK_TYPES:
             failures.append(Failure(
                 "script", "EXT-HOOK-01", "钩子类型「%s」不在类型库" % kind,

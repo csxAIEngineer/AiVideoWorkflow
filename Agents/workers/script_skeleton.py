@@ -146,6 +146,14 @@ def format_script_skeleton(skeleton):
 
 _CAST_LINE = re.compile(r"^出场\s*[:：]\s*(.*)$")
 _SPEAKER_LINE = re.compile(r"^(.+?)\s*[：:]\s*\S")
+# 时间码 / beat 行（`00:00 - 00:05 [静]`、`0:00-0:10｜钩子`）：**冒号是时:分，不是说话人冒号**。
+# 实测项目 813f56c83fe6 就是被这条误判烧掉 3 轮自动返修：
+# `_SPEAKER_LINE` 非贪婪匹配到 "00"，于是报"出声说话人「00」未出现在出场名单"。
+# 真人名的写法里不会有 `数字:两位数字` 开头 + 时间范围，所以按行首形态排除，
+# 不去猜"哪些名字像时间"（那是永远补不完的黑名单）。
+_TIMECODE_HEAD = re.compile(
+    r"^\s*\d{1,2}:\d{2}(?::\d{2})?\s*(?:[-–—~至到]|\s+)\s*\d{1,2}:\d{2}(?::\d{2})?(?!\d)"
+)
 _NARRATION_SPEAKER = re.compile(r"^(旁白|VO|V\.?O\.?|字幕|内心独白|独白|画外音|内心)$", re.I)
 _FIELD_LABELS = re.compile(r"^(情节|对白|情绪|出场|道具|角色|场景|音效|动作|画面|时间|地点|备注|钩子)$")
 # 技术/视觉指示字段（特写/特效/字幕/气泡特效N/镜头等）不是对白说话人；
@@ -275,6 +283,9 @@ def _scene_speaker_entries(body):
         raw = line.strip()
         # 【音效】/【背景乐】等是声音标注，不是对白说话人。
         if not raw or raw.startswith(("#", "▲", "-", "【")):
+            continue
+        if _TIMECODE_HEAD.match(raw):
+            # beat 时间码行：`00:00 - 00:05 [静]` 里的冒号是"时:分"，不是"说话人："。
             continue
         match = _SPEAKER_LINE.match(raw)
         if not match:
