@@ -147,13 +147,13 @@ L1 注册表已保证它不是说话人；加【】会 FAIL），本轮未改。
 ## 8. 待修问题提示词清单（lead 裁决：记下，下次一起修）
 
 契约机制上线后立刻揪出 4 条**本身有问题**的提示词（hint-packing-2 钉住、未伪造闭环）。
-处置如下，**#2 / #3 / #4 留待下次一起修**：
+处置如下，**#2 / #4 留待下次一起修；#3 已修**（实测 4b7d1f1bc667 逼出来的，见下表）：
 
 | # | 契约 id | 问题 | 处置 |
 |---|---|---|---|
 | 1 | `packing.parse.seam_glyph` | **不可达**：`_SEAM_HEAD`/`_SEAM_LINE` 正则只收①②③④，非法 glyph 静默落「缺承接」，`_set_seam`「不在四项里」分支永不触发 | **已删**（死分支+契约+测试改行为回归）。程序化路径的非法 code 检查在 `evaluate_packing`(G3)，真实可达，保留 |
 | 2 | `packing.g1.unit_under_min` | **有害**：文案「并进相邻单元」在合计>unit_max 时撞 over_cap 振荡 | **待修**：改文案为「重平衡切点」。测试已钉安全修法(13+22)与振荡本身，改文案即可止住烧钱振荡 |
-| 3 | `board.numbering.divergence` | **错侧**：R2 读的是 `media` 数组的位置账（`slots=ledger.get(cls)`），不是稿面文字；fix_hint 让「改写引用行行序」（改散文）很可能清不掉 R2 | **待修·需先查**：真正出路在 media/接线单侧。先查清「改接线单会不会重建 media 顺序」，再定文案。**不是死代码，是真实但碰素材顺序的问题** |
+| 3 | `board.numbering.divergence` | **错侧**：R2 读的是 `media` 数组的位置账（`slots=ledger.get(cls)`），不是稿面文字；fix_hint 让「改写引用行行序」（改散文）很可能清不掉 R2 | **已修**（实测 4b7d1f1bc667）。查清后是**两个叠加 bug**：① R1/R2 把参考清单的**图册号**当位置号——非连续选取（图1-6+图11）图册号≠位置号是必然，被误判分叉/越界，模型改编号会 `url_for` 取错图，改无可改；② `feed_media_ledgers` 按索引把封装单元映到**分镜镜头**（11 镜头对 2 单元），单元2/2 拿到单元1/2 的 media。修：**R1 改成员判定**（引用的图册资产在不在 media：图11 挂着=合法、图10 没挂=报，用 `_asset_class_number` 从 slot 提取图册号，不再用"号>个数"）；**R2 只判「清单顺序≠media顺序」**（真重排）；`feed_media_ledgers` 优先用每单元 `feed_units[index].images`。**不需要交付侧转编号**：参考图整组作 media 发出，正文用名字，图册号只是标签。⚠️ 中途走过弯路：先试"R1 只查正文号"，放走了真"图10 没挂"案例（`test_gate_consume` 红），改成员判定才对 |
 | 4 | `feed.format.single_shot_over_cap` | **跨层振荡**：拆镜后不重划单元会撞 declared_over_cap | **待修**：文案补「拆完要把这些镜头重划成多个≤上限的单元」。测试已钉「拆+重划」 |
 
 ### #3 的概念备忘（为什么「重排素材」有意义）
@@ -164,5 +164,7 @@ L1 注册表已保证它不是说话人；加【】会 FAIL），本轮未改。
 
 ### 下次动手顺序建议
 1. **#2、#4**：纯文案修正，测试已证明正确行为，低风险，先做。
-2. **#3**：先查 `assemble_shot_media` / 接线单 → media 顺序的构建链，确认改哪一侧真能清 R2，再改文案；必要时给「重排 media」一个显式创作入口。
+2. **#3 已修**：R1/R2 图册号 vs 位置号 + `feed_media_ledgers` 每单元 media 映射（见上表）。
+   闭环钉在 `tests/test_s4_numbering.py::NonContiguousSelectionTest` 与
+   `test_media_ledger_uses_feed_unit_images_when_units_ne_shots`。
 3. 修完各自补/更新闭环，跑 `tests/test_hint_contracts_packing.py` + 全量。

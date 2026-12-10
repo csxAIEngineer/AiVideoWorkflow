@@ -243,6 +243,23 @@ class DivergenceTest(unittest.TestCase):
         self.assertEqual(feed_media_ledgers(units, groups, shots),
                          [["图2", "图1"], ["图3"]])
 
+    def test_media_ledger_uses_feed_unit_images_when_units_ne_shots(self):
+        """封装单元≠分镜镜头：按索引拿分镜镜头会错位，必须用每单元 feed_unit 的 images。
+
+        实测 4b7d1f1bc667：11 个分镜镜头、2 个封装单元。单元2/2 若被映到第 2 个分镜镜头
+        （挂的是单元1/2 的图）就拿错 media。feed_units 的每单元 images 才是对的。
+        """
+        units = ["单元1/2", "单元2/2"]
+        groups = [[], []]
+        # 11 个分镜镜头：前两个挂的都是单元1/2 的图（索引错位陷阱）
+        shots = [{"images": ["图1", "图2", "图11"]}] * 11
+        feed_units = [
+            {"id": "单元1/2", "images": ["图1", "图2", "图11"]},
+            {"id": "单元2/2", "images": ["图7", "图8", "图13"]},
+        ]
+        self.assertEqual(feed_media_ledgers(units, groups, shots, feed_units=feed_units),
+                         [["图1", "图2", "图11"], ["图7", "图8", "图13"]])
+
 
 class CharBudgetFromPackTest(unittest.TestCase):
     """④ 字数预算随路线包变（读的是包）；⑤ 包读不到时不静默。"""
@@ -424,6 +441,51 @@ class SkeletonLedgerSourceTest(unittest.TestCase):
         self.assertIsInstance(skeleton["packing_failure_entries"], list)
         for row in skeleton["packing_failure_entries"]:
             self.assertEqual(row["source"], PACKING_SOURCE)
+
+
+class NonContiguousSelectionTest(unittest.TestCase):
+    """#3 修复：参考清单用图册号取图，非连续选取（图1-6+图11）合法，R1/R2 不该误伤。
+
+    实测 4b7d1f1bc667：单元用 图1-6+图11（跳过图7-10），media 同序 [图1…图6,图11]。
+    旧 R2 按"第7位=图11≠7"报分叉、旧 R1 按"图11>7个"报越界——模型改无可改
+    （把图11改成图7会 url_for(图7) 取到别的素材）。修法：
+    R2 只判"清单顺序≠media顺序"（真重排）；R1 只查正文真写出的号（清单是取图清单）。
+    """
+
+    def _unit(self, ref_line, prose):
+        return "\n".join((
+            "## 【封装单元 1/1】", "总体描述:", "夜里客厅。",
+            "参考素材引用:", ref_line,
+            "分镜:", prose,
+            "台词:", "无台词", "音效 / BGM:", "无",
+            "风格 / 情绪:", "冷调", "负向清单:", "无字幕。", "",
+        ))
+
+    def _audit(self, ref_line, prose, images):
+        from end.board_shots import audit_reference_numbering
+        prompt = self._unit(ref_line, prose)
+        media = [{"role": "reference_image", "url": "https://x/%s" % i} for i in images]
+        return audit_reference_numbering(prompt, media, scope="封装单元 1/1", context=prompt)
+
+    def test_noncontiguous_in_media_order_with_name_prose_passes(self):
+        fails = self._audit("图1, 图2, 图11", "女主坐着，窗外庭院空寂。", ["图1", "图2", "图11"])
+        self.assertEqual([], fails, "非连续同序选取 + 正文用名字，不该报：%s" % [f.message for f in fails])
+
+    def test_real_reorder_still_caught(self):
+        # 清单 图1,图2 但 media 重排成 [图2,图1] → 清单顺序≠media顺序 → R2 仍报
+        fails = self._audit("图1, 图2", "女主坐着。", ["图2", "图1"])
+        self.assertTrue(any("顺序分叉" in f.message for f in fails),
+                        "真重排必须仍被抓：%s" % [f.message for f in fails])
+
+    def test_prose_out_of_range_number_still_caught(self):
+        # 正文真写了 图11 但 media 只有 2 个 → R1 越界仍报（这是真问题，不是清单图册号）
+        fails = self._audit("图1, 图2", "镜头推向 图11 的庭院。", ["图1", "图2"])
+        self.assertTrue(any(f.code == REFERENCE_FAILURE_CODE for f in fails),
+                        "正文越界引用必须仍被抓：%s" % [f.message for f in fails])
+
+    def test_contiguous_selection_unchanged(self):
+        fails = self._audit("图1, 图2, 图3", "图1 女主，图2 客厅，图3 海棠。", ["图1", "图2", "图3"])
+        self.assertEqual([], fails, "连续选取行为不变：%s" % [f.message for f in fails])
 
 
 if __name__ == "__main__":

@@ -933,12 +933,21 @@ def audit_reference_numbering(prompt, media, scope="", owner=OWNER_FEED, context
         # 类名写在 message 里，不在这里改分账粒度。
         unit_scope = scope
         # R2：media 的位置账与 id 自报的编号账分叉（本层唯一能确证的"两套账"形状）。
+        # 关键区分：**参考清单顺序 == media 顺序**时，图册号≠位置号只是"非连续选取"的必然
+        # （如图1-6+图11，跳过图7-10），清单与 media 同序就是自洽的，不是分叉——模型若按旧提示
+        # 把图11改成图7来"修"，url_for(图7) 会取到别的素材，改无可改。只有**清单顺序与 media
+        # 顺序不一致**（真重排，如清单图1,图2 而 media [图2,图1]）才是分叉。
         if slots:
+            wan = _wan_fields(prompt)
+            ref_nums = parse_reference_numbers((wan or {}).get("参考素材引用") or "").get(cls) or []
+            slot_nums = [_asset_class_number(label) for label in slots]
+            benign_same_order = bool(ref_nums) and ref_nums == slot_nums
             drift = []
-            for index, label in enumerate(slots, 1):
-                self_number = _asset_class_number(label)
-                if self_number is not None and self_number != index:
-                    drift.append((index, label, self_number))
+            if not benign_same_order:
+                for index, label in enumerate(slots, 1):
+                    self_number = _asset_class_number(label)
+                    if self_number is not None and self_number != index:
+                        drift.append((index, label, self_number))
             if drift:
                 shown = "、".join("第 %d 位 = %s" % (index, label)
                                   for index, label, _number in drift[:4])
@@ -973,9 +982,13 @@ def audit_reference_numbering(prompt, media, scope="", owner=OWNER_FEED, context
                 fix_hint="把该类的编号从 1 重新起，并与 media 数组里同类素材的第 k 项对齐",
             ))
             continue
-        # R1：越界引用。三种病根三种话术，修法不同，不许再合成一句「删掉或并入」。
-        if slots and nums and max(nums) > len(slots):
-            over = [n for n in nums if n > len(slots)]
+        # R1：引用了没挂的素材。判据是**成员**——引用的图册资产在不在 media（slots）里。
+        # 非连续选取（图1-6+图11）里图11 挂着（坐第 7 位）→ 合法，不报；图10 没挂 → 该报。
+        # 不能用"号 > media 个数"（那把图册号当位置号）——非连续选取会被误伤，模型改编号会取错图。
+        # slots 可能是 URL（提交数组）或 图N（看板行），用 _asset_class_number 统一提取图册号。
+        mounted_nums = {_asset_class_number(label) for label in slots}
+        over = [n for n in nums if n not in mounted_nums]
+        if slots and nums and over:
             role = [key for key, value in REF_CLASS_BY_ROLE.items() if value == cls][0]
             titles = _reference_titles(assets)
             have = _reference_range_text(cls, slots)
@@ -1272,16 +1285,29 @@ def packing_membership(shots, limit=None, locks=None):
     return found
 
 
-def feed_media_ledgers(units, groups, shots):
+def feed_media_ledgers(units, groups, shots, feed_units=None):
     """每个封装单元**提交时**的 media 账（与 ``assemble_shot_media`` 同源的那份顺序）。
 
-    真实画布行上的 ``images`` 优先——那是用户/上游挂定的顺序；行上没有（占位行、还没挂）
-    才用 ``bind_feed_document`` 刚算出来的绑定序。返回 ``None`` 表示这一单元没有 media 账，
-    对账跳过它（不拿空数组去判"引用了不存在的图"）。
+    **优先用该单元 ``feed_units[index].images**``：封装单元 ≠ 分镜镜头，一个单元打包多个镜头。
+    若按索引拿 ``shots[index]``（分镜镜头）会错位——实测 4b7d1f1bc667 有 11 个分镜镜头、
+    只有 2 个封装单元，单元2/2 被映到第 2 个分镜镜头（挂的是单元1/2 的图），对账拿错 media。
+    每单元 feed_unit 的 images 才是这一单元真正要发的那组。
+
+    没有 feed_units 时退回旧口径：真实画布行上的 ``images`` 优先（那是用户/上游挂定的顺序，
+    仅在镜头与单元 1:1 时索引才可靠）；行上没有才用 ``bind_feed_document`` 的绑定序。
+    返回 ``None`` 表示这一单元没有 media 账，对账跳过它（不拿空数组去判"引用了不存在的图"）。
     """
     rows = [shot for shot in (shots or []) if isinstance(shot, dict)]
+    fu = [item for item in (feed_units or []) if isinstance(item, dict)]
     ledgers = []
     for index in range(len(units or [])):
+        unit_images = []
+        if index < len(fu):
+            unit_images = [str(item).strip() for item in (fu[index].get("images") or [])
+                           if str(item).strip()]
+        if unit_images:
+            ledgers.append(unit_images)
+            continue
         row = rows[index] if index < len(rows) else {}
         images = [str(item).strip() for item in (row.get("images") or []) if str(item).strip()]
         bound = list((groups or [])[index]) if index < len(groups or []) else []
@@ -1308,7 +1334,8 @@ def apply_feed_binding(spec):
     spec["feed"] = feed
     current = [shot for shot in (spec.get("shots") or []) if isinstance(shot, dict)]
     units = delivery_units(feed)
-    mine = audit_feed_numbering(units, feed_media_ledgers(units, groups, current),
+    mine = audit_feed_numbering(units, feed_media_ledgers(units, groups, current,
+                                                          feed_units=spec.get("feed_units")),
                                 context=feed, assets=assets,
                                 route=spec.get("locks") if isinstance(spec.get("locks"), dict)
                                 else spec.get("model"))
