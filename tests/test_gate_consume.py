@@ -447,3 +447,40 @@ class ConsumerGuardTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DedupByClassTest(unittest.TestCase):
+    """去重键必须含"素材类"：同单元的图类账与视频类账是**两个问题**。"""
+
+    def _entry(self, message, scope="封装单元 1/1", source="board_numbering"):
+        return {"source": source, "owner": "feed", "code": "EXT-PACK-05",
+                "message": message, "scope": scope, "fix_hint": "修订"}
+
+    def test_a_two_classes_in_one_unit_both_reach_the_report(self):
+        from end.gates import consume_packing_failures
+
+        failures = consume_packing_failures({
+            "packing_failures": [
+                self._entry("参考素材未挂：提示词引用 图10（图册有、镜头没挂）"),
+                self._entry("参考素材未挂：提示词引用 视频3（图册有、镜头没挂）"),
+            ]}, "")
+        self.assertEqual(2, len(failures),
+                         "两类各一条，吞掉任何一条都是漏报：%s" % [f.message for f in failures])
+
+    def test_b_same_class_from_two_sources_still_collapses(self):
+        """幂等不能因为加了类就被放宽：同一个问题被两处记下只留一条。"""
+        from end.gates import consume_packing_failures
+
+        same = "参考素材未挂：提示词引用 图10（图册有、镜头没挂）"
+        failures = consume_packing_failures({
+            "packing_failures": [self._entry(same, source="board_numbering"),
+                                 self._entry(same, source="submit_media")]}, "")
+        self.assertEqual(1, len(failures))
+
+    def test_c_duration_entries_are_unchanged_by_the_class_key(self):
+        """时长类账认不出类 → 键里是空串，行为与改前逐字相同（不许顺手分条）。"""
+        from end.gates import consume_packing_failures
+
+        entries = [self._entry("旁白占位时长越窗", source="intake"),
+                   self._entry("旁白占位时长越窗", source="intake")]
+        self.assertEqual(1, len(consume_packing_failures({"packing_failures": entries}, "")))

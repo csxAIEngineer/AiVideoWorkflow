@@ -15,6 +15,37 @@ _LOG = logging.getLogger(__name__)
 # 所以这里按同一口径就地构造：owner=storyboard = L4 escalate 的路由键，code=EXT-PACK-01 = G1 时长窗。
 _PACKING_OWNER = "storyboard"
 _PACKING_CODE = "EXT-PACK-01"
+# 分账名：机检消费者（``end/gates.py`` 的 ``packing_failure_records``）按 ``source`` 分级，
+# **没有 source 的条目会被整条跳过**——这本账过去只活在 WARNING 里，返修环看不见。
+# 名字复用**已登记**的 ``board``：同一本时长账（EXT-PACK-01 + owner=storyboard，
+# 「程序只投影、不替你压数」），``apply_storyboard_shots`` 刷新 ``board`` 那一段时覆盖这份
+# 也是期望行为（同一格只留最新一次）。要拆成独立分账名（例如 ``storyboard_skeleton``）必须
+# 先在 ``end/gates.py`` 的 ``PACKING_FAILURE_SOURCES`` 登记一行——那边不在本轮所有权内，
+# 而且 ``tests/test_gate_consume.py`` 两头扫：记账处出现未登记的 source → 红；
+# 登记表里凭空多一行没人记 → 也红。这里就地写**字面量**（同上，不 import end.*），
+# 由 ``tests/test_s4_numbering.py`` 拿 ``PACKING_FAILURE_SOURCES`` 与本文件对账这个名字。
+PACKING_SOURCE = "board"
+
+
+def packing_failure_entries(failures, source=None):
+    """``Failure`` 对象 → JSON 安全的六键条目（与看板 ``_failure_entry`` 同形状）。
+
+    ``skeleton["packing_failures"]`` 保持交对象（老契约：``test_p2_decide`` 读 ``.owner`` /
+    ``.fix_hint``，且 ``record_packing_failures`` 之外没人序列化），这里只是把「序列化 + 打
+    分账名」这一步也放到生产层：谁要把这本账并进 ``spec["packing_failures"]``，调一句就行，
+    不必再各写一份六键字典（六键形状 = ``source/owner/code/message/scope/fix_hint``）。
+    """
+    entries = []
+    for failure in failures or []:
+        entries.append({
+            "source": str(source or PACKING_SOURCE),
+            "owner": str(getattr(failure, "owner", "") or ""),
+            "code": str(getattr(failure, "code", "") or ""),
+            "message": str(getattr(failure, "message", "") or ""),
+            "scope": str(getattr(failure, "scope", "") or ""),
+            "fix_hint": str(getattr(failure, "fix_hint", "") or ""),
+        })
+    return entries
 
 _BEAT = re.compile(r"^▲\s*(.+)$")
 _CAST_LINE = re.compile(r"^出场\s*[:：]\s*(.+)$")
@@ -67,6 +98,9 @@ def storyboard_skeleton(state):
         "locks": locks,
         "assets": assets,
         "packing_failures": packing_failures,
+        # 同一本账的 JSON 安全形状（带 ``source``）：机检消费者只认带 source 的六键条目，
+        # 交对象的这一格留给老契约（``test_p2_decide`` 读 ``.owner``／``.fix_hint``）。
+        "packing_failure_entries": packing_failure_entries(packing_failures),
         "auto_split": auto_split,
     }
 

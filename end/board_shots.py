@@ -721,6 +721,87 @@ REFERENCE_FAILURE_CODE = "EXT-PACK-05"
 # 分级理由：正文先说 图3 再说 图1 不改变 media 位置账（厂商仍按数组序编号），它是可修的风格
 # 问题，不是「把错的素材当对的用」。这里不新造 severity 字段，也不去改 packing_gate。
 REFERENCE_ORDER_HINT_CODE = "REF-ORDER"
+# R1（越界引用）分三种话术：**没挂上**、**被配额截断**、**图册里根本没这一号**。
+# 三种修法不同，消费者（``end/gates.py`` 的返修简报 / 看板 UI）必须分得开。分流靠**前缀常量**
+# 而不是新码：新码要进 ``packing_gate.GATE_CODES`` 才拦得住人，而那张表被
+# ``tests/test_ws3_packing.py::GateCodesTest`` 逐字典钉成「WS4 读的契约」（不在本轮所有权内），
+# 素材链路的配额族码（``seam_ledger.QUOTA_CODES`` = EXT-MAT-0x）也刻意**不**占那张表
+# （``tests/test_s4_quota.py`` 钉着「别新造第三种」）。所以这里三条共用已登记的 EXT-PACK-05，
+# 用前缀 + ``scope`` 带类名分流（``gates.consume_packing_failures`` 的去重键是 (code, scope)，
+# scope 带上类名才不会把同一单元的两类账压成一条）。
+REFERENCE_UNMOUNTED_MARK = "参考素材未挂"
+REFERENCE_TRUNCATED_MARK = "参考素材被上限截断"
+REFERENCE_UNKNOWN_ASSET_MARK = "参考素材不在图册"
+# 越界引用要落到具体那一格：本层能确证的只有「位置账」，所以把实际挂上的编号序列也写进文案。
+REFERENCE_NOT_FIXED_BY_RENUMBER = "只把稿面编号改成别的数字去迁就 media 位置不算修好。"
+
+
+def _reference_range_text(cls, numbers):
+    """``[1,2,…,9]`` → ``图1…图9``；两三个 → ``图1、图2``；空 → ``（一个都没挂）``。
+
+    也收 media 里的**标识**（``图7`` / ``图7_2`` / ``A1``）：能解出类内编号的说编号，
+    解不出的原样列出（``A1`` 这类 id 不带厂商编号，但位置账仍要说清它挂在第几位）。
+    """
+    nums = []
+    for item in numbers or []:
+        value = item if isinstance(item, int) else _asset_class_number(item)
+        if value is not None:
+            nums.append(int(value))
+    if not nums:
+        raw = [str(item).strip() for item in (numbers or []) if str(item).strip()]
+        if not raw:
+            return "（一个都没挂）"
+        return "、".join(raw[:6]) + ("…共 %d 个" % len(raw) if len(raw) > 6 else "")
+    nums = sorted(set(nums))
+    if len(nums) <= 3:
+        return "、".join("%s%d" % (cls, n) for n in nums)
+    return "%s%d…%s%d" % (cls, nums[0], cls, nums[-1])
+
+
+def _reference_int(value):
+    """配额位解成 int；解不出 → ``None``（不拿 0 当「没有配额」，也不拿它当「无限」）。"""
+    try:
+        number = int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    return number if number > 0 else None
+
+
+def _reference_titles(assets):
+    """资产列表 → ``{id: 标题}``，只为把「图10」说成「图10「女主·成年」」。读不到 → {}。"""
+    titles = {}
+    for asset in assets or []:
+        if isinstance(asset, dict) and asset.get("id"):
+            title = str(asset.get("title") or asset.get("subject") or "").strip()
+            if title:
+                titles[str(asset["id"]).strip()] = title
+    return titles
+
+
+def reference_ceilings(route=None):
+    """这条路线真能交付的每类条数 ``{类: int}``。**判据不在本层**：只问
+    ``end/seam_ledger.reference_quota``（唯一入口，``ui.ref_slots``）——不写第二套配额。
+
+    问不出身份（没记路线 / 模块不可用 / 值不合法）→ 返回 ``{}``：对账照做，但**不宣称**
+    「被配额截断」，退回「未挂」那一话术（少说一句，比拿别处的数冒充本路线强）。
+    """
+    found = {}
+    if not route:
+        return found
+    try:
+        from end.seam_ledger import quota_route, reference_quota
+    except Exception:                                        # noqa: BLE001 拿不到配额不判截断
+        return found
+    if not quota_route(route):
+        return found
+    for kind, cls in (("image", "图"), ("video", "视频"), ("audio", "音频")):
+        try:
+            value = int(reference_quota(route, kind))
+        except Exception:                                    # noqa: BLE001
+            continue
+        if value > 0:
+            found[cls] = value
+    return found
 # 与看板时长账（``BOARD_SOURCE``）分账：两层各自刷新自己那一段，互不抹掉。
 NUMBERING_SOURCE = "board_numbering"
 
@@ -806,13 +887,17 @@ def media_reference_ledger(media):
     return ledger
 
 
-def audit_reference_numbering(prompt, media, scope="", owner=OWNER_FEED, context=""):
+def audit_reference_numbering(prompt, media, scope="", owner=OWNER_FEED, context="",
+                              assets=None, route=None, ceilings=None):
     """编号 ↔ media 顺序对账 → ``[Failure]``。**只记账，不改顺序、不改正文。**
 
     四条判据（一条不过出一条，全过返回 ``[]``）：
 
-    R1 **范围**：提示词写了 图N，media 同类却不足 N 项 → 厂商按位置会把别的素材当 图N
-       （被 ``limits.ref.image`` 截断、或引用了一张没挂的图，都落在这里）。
+    R1 **范围**：提示词写了 图N，media 同类却不足 N 项 → 厂商按位置会把别的素材当 图N。
+       这一条按病根分**三种话术**（同码 ``EXT-PACK-05``，靠前缀常量分流，见上面注释）：
+       ``REFERENCE_UNMOUNTED_MARK`` 图册里有、镜头没挂（回 P3 挂 / 改稿面引用）；
+       ``REFERENCE_TRUNCATED_MARK`` 稿面引用数超过本路线交付配额（减引用 / 换路线）；
+       ``REFERENCE_UNKNOWN_ASSET_MARK`` 图册里也没这一号（发明了不存在的素材）。
     R2 **位置 ↔ 自报编号**：media 第 k 项的 id 自己写着 图n 而 n ≠ k → 两套账分叉的正身。
     R3 **跨类连号**：某类的编号正好接在另一类后面（图1…图5 + 视频6），且 media 给不出
        6 个同类素材来解释它 → 按类分别计数的口径被写成了连号。
@@ -821,6 +906,10 @@ def audit_reference_numbering(prompt, media, scope="", owner=OWNER_FEED, context
 
     ``context`` 传整份稿子（其余单元 + 《素材接线单》）：判 R3 时要看见别的单元写过哪些号，
     免得「本单元只提 图3」被误读成跨类连号。
+    ``assets`` / ``route`` / ``ceilings`` 只为把 R1 说准：``assets`` 交 ``spec["assets"]``
+    （报「图册里有 / 没有」并带上标题），``ceilings`` 或 ``route`` 交本路线交付配额
+    （``seam_ledger.reference_quota``）报「被截断」。三者缺省时**只降级措辞**，判据不变——
+    拿不到图册就说不出「在资产图册里有」，拿不到配额就不宣称「被上限截断」。
 
     ``media`` 里一个参考槽都没有时整条跳过：那是文生/首帧路线，编号归 ``intake`` 的
     素材覆盖率那套管，本层不越界造噪声。media 里**没出现**的类也不判 R1/R2（例：稿子写
@@ -838,6 +927,10 @@ def audit_reference_numbering(prompt, media, scope="", owner=OWNER_FEED, context
         if not nums:
             continue
         slots = ledger.get(cls) or []
+        # scope 交调用方原样（消费者 ``gates.consume_packing_failures`` 的去重键是
+        # (code, scope)，改它的形状会打穿那边那条「同一格只出一条」的用例）。
+        # 类名写在 message 里，不在这里改分账粒度。
+        unit_scope = scope
         # R2：media 的位置账与 id 自报的编号账分叉（本层唯一能确证的"两套账"形状）。
         if slots:
             drift = []
@@ -855,7 +948,7 @@ def audit_reference_numbering(prompt, media, scope="", owner=OWNER_FEED, context
                     "media 第 %d 个参考位就是 %s%d，稿子里写成 %s%d 的那张素材实际坐在第 %d 位"
                     % (shown, more, drift[0][0], cls, drift[0][0],
                        cls, drift[0][2], drift[0][0]),
-                    scope=scope,
+                    scope=unit_scope,
                     fix_hint="按 media 顺序改写《素材接线单》/引用行的行序，或把编号改成位置序；"
                              "本层不自动重排素材（顺序是创作决定）。位置账：%s"
                              % "、".join("%d=%s" % (index, label)
@@ -875,22 +968,74 @@ def audit_reference_numbering(prompt, media, scope="", owner=OWNER_FEED, context
                 owner, REFERENCE_FAILURE_CODE,
                 "跨类连号：%s 接在另一类素材的编号后面——厂商口径是每类各自从 1 起"
                 "（第 1 个 reference_video = 视频1），没有「图5、视频6」这种写法" % tail,
-                scope=scope,
+                scope=unit_scope,
                 fix_hint="把该类的编号从 1 重新起，并与 media 数组里同类素材的第 k 项对齐",
             ))
             continue
-        # R1：越界引用（含截断后失配）。
+        # R1：越界引用。三种病根三种话术，修法不同，不许再合成一句「删掉或并入」。
         if slots and nums and max(nums) > len(slots):
             over = [n for n in nums if n > len(slots)]
             role = [key for key, value in REF_CLASS_BY_ROLE.items() if value == cls][0]
-            failures.append(Failure(
-                owner, REFERENCE_FAILURE_CODE,
-                "提示词引用 %s（本单元 media 只有 %d 个 %s 槽）→ 厂商按位置会把别的素材当成它"
-                % ("、".join("%s%d" % (cls, n) for n in over[:5]), len(slots), role),
-                scope=scope,
-                fix_hint="删掉没挂上的引用，或把它并入前 %d 张；被 limits.ref.image 截断时"
-                         "先减引用再提交" % len(slots),
-            ))
+            titles = _reference_titles(assets)
+            have = _reference_range_text(cls, slots)
+            named = "、".join("%s%d%s" % (cls, n,
+                                          "「%s」" % titles["%s%d" % (cls, n)]
+                                          if "%s%d" % (cls, n) in titles else "")
+                              for n in over[:4])
+            more = "…共 %d 个" % len(over) if len(over) > 4 else ""
+            known = [n for n in over if "%s%d" % (cls, n) in (titles or {})] if titles else []
+            limit = None
+            if isinstance(ceilings, dict):
+                limit = ceilings.get(cls)
+            elif ceilings not in (None, ""):
+                limit = _reference_int(ceilings) if cls == "图" else None
+            if limit is None and route:
+                limit = reference_ceilings(route).get(cls)
+            truncated = bool(limit) and len(slots) >= int(limit)
+            if titles and not known:
+                failures.append(Failure(
+                    owner, REFERENCE_FAILURE_CODE,
+                    "%s：%s（资产图册里没有这一号，镜头参考栏实际挂的是 %s，共 %d 个）"
+                    "→ 稿面引用了一张不存在的素材" % (REFERENCE_UNKNOWN_ASSET_MARK,
+                                                     named + more, have, len(slots)),
+                    scope=unit_scope,
+                    fix_hint="落点：%s 既不在资产图册、也没挂在任何镜头上。二选一："
+                             "① 回 P3 补这张资产并挂进那一镜的参考素材栏；"
+                             "② 从 P4 稿面「参考素材引用」删掉这条引用。%s"
+                             % (named, REFERENCE_NOT_FIXED_BY_RENUMBER),
+                ))
+            elif truncated:
+                failures.append(Failure(
+                    owner, REFERENCE_FAILURE_CODE,
+                    "%s：%s（稿面引用 %d 个，本路线交付配额只留 %d 个 %s 位，第 %d 个起被切掉）"
+                    "→ 厂商按位置记编号，media 里没有第 %d 位"
+                    % (REFERENCE_TRUNCATED_MARK, named + more, max(nums), int(limit), role,
+                       int(limit) + 1, over[0]),
+                    scope=unit_scope,
+                    fix_hint="落点：%s越了本路线的参考素材交付配额（ui.ref_slots.%s=%d，"
+                             "实际交付 %d 个）。二选一：① 把稿面引用减到 %d 个以内——"
+                             "低风险参考转文字约束，或挪到下一个封装单元；"
+                             "② 由用户显式换配额更高的路线/抬配额。本层不替你夹素材，"
+                             "也不替你改编号。%s"
+                             % (named, role.split("_")[-1], int(limit), len(slots), int(limit),
+                                REFERENCE_NOT_FIXED_BY_RENUMBER),
+                ))
+            else:
+                claim = ("在资产图册里有、但 P3 分镜没有任何镜头把它挂进参考素材栏"
+                         if known else "不在本单元镜头实际挂上的参考素材里")
+                failures.append(Failure(
+                    owner, REFERENCE_FAILURE_CODE,
+                    "%s：提示词引用 %s（%s，实际挂的是 %s，共 %d 个）"
+                    "→ 厂商按位置记编号，第 %d 位是空的"
+                    % (REFERENCE_UNMOUNTED_MARK, named + more, claim, have, len(slots), over[0]),
+                    scope=unit_scope,
+                    fix_hint="落点：%s%s（镜头实际挂的是 %s，共 %d 个）。二选一："
+                             "① 回 P3 分镜把它挂进那一镜的参考素材栏；"
+                             "② 把 P4 稿面「参考素材引用」改成实际挂上的 %s。%s"
+                             % (named, "在资产图册里有、但没有任何镜头把它挂进参考素材栏"
+                                if known else "没挂在任何镜头的参考素材栏上",
+                                have, len(slots), have, REFERENCE_NOT_FIXED_BY_RENUMBER),
+                ))
             continue
         # R4：同类编号倒序出现 → **非阻断**（见 REFERENCE_ORDER_HINT_CODE 的分级说明）。
         if len(nums) > 1 and any(b <= a for a, b in zip(nums, nums[1:])):
@@ -898,20 +1043,26 @@ def audit_reference_numbering(prompt, media, scope="", owner=OWNER_FEED, context
                 owner, REFERENCE_ORDER_HINT_CODE,
                 "%s 类编号的出现顺序与 media 数组不一致：%s——「顺序必须与 media 数组一致」"
                 % (cls, "、".join("%s%d" % (cls, n) for n in nums[:8])),
-                scope=scope,
+                scope=unit_scope,
                 fix_hint="按 media 顺序改写引用行；本层不重排 media",
             ))
     return failures
 
 
-def audit_feed_numbering(units, media_by_unit, owner=OWNER_FEED, context=""):
+def audit_feed_numbering(units, media_by_unit, owner=OWNER_FEED, context="",
+                         assets=None, route=None, ceilings=None):
     """逐封装单元对账。``media_by_unit[i]`` 是第 i 个单元提交时的 media 账（``None`` → 跳过）。
 
     ``context`` 传整份投喂稿：判「跨类连号」时要看见别的单元与《素材接线单》写过哪些号。
+    ``assets`` / ``route`` 透传给 ``audit_reference_numbering``，只为把 R1 分成
+    「未挂 / 被截断 / 不在图册」三种话术；配额只在 ``ceilings`` 没给时才去问一次
+    （``reference_ceilings`` → ``seam_ledger.reference_quota``，本层不写第二套）。
     """
     failures = []
     texts = list(units or [])
     total = len(texts)
+    if ceilings is None and route:
+        ceilings = reference_ceilings(route)
     for index, text in enumerate(texts):
         if index >= len(media_by_unit or []):
             break
@@ -920,7 +1071,8 @@ def audit_feed_numbering(units, media_by_unit, owner=OWNER_FEED, context=""):
             continue
         scope = "封装单元 %d/%d" % (index + 1, total)
         for failure in audit_reference_numbering(text, media, scope=scope, owner=owner,
-                                                 context=context):
+                                                 context=context, assets=assets,
+                                                 ceilings=ceilings):
             if failure.line() not in [item.line() for item in failures]:
                 failures.append(failure)
     return failures
@@ -1155,7 +1307,10 @@ def apply_feed_binding(spec):
     spec["feed"] = feed
     current = [shot for shot in (spec.get("shots") or []) if isinstance(shot, dict)]
     units = delivery_units(feed)
-    mine = audit_feed_numbering(units, feed_media_ledgers(units, groups, current), context=feed)
+    mine = audit_feed_numbering(units, feed_media_ledgers(units, groups, current),
+                                context=feed, assets=assets,
+                                route=spec.get("locks") if isinstance(spec.get("locks"), dict)
+                                else spec.get("model"))
     record_packing_failures(spec, mine, NUMBERING_SOURCE)
     warn_packing_failures(mine, "参考素材编号与 media 顺序不一致（看板只记账：不重排素材、不改正文）")
     if current and not shots_are_placeholder(current):

@@ -630,37 +630,29 @@ def _packing_cell_hint(entry, spec, text):
                 "封装层不替你改秒数。" % where)
     if source not in ("board_numbering", "submit_media"):
         return ""
-    cited, mounted = _numbering_ledgers(spec, text)
-    if not cited:
-        return ""
-    titles = _asset_title_lookup(spec)
-    missing = []
+    # 编号类账（未挂 / 被截断 / 不在图册 / 顺序分叉 / 跨类连号）的**落点句已经在生产层**
+    # （`end/board_shots.py` 的三条话术 + `REFERENCE_NOT_FIXED_BY_RENUMBER` 尾句）。
+    # 组装层从前替它补一句，现在同一句会在简报里出现两遍——重复不是冗余安全，
+    # 是两处措辞从此各改各的，迟早分叉。所以这里只留时长类（生产层没写落点的那些）。
+    return ""
+
+
+def _reference_class(message):
+    """编号账里说的是**哪一类素材**（图 / 视频 / 音频），用作去重键的一部分。
+
+    为什么按类而不是按措辞：同一单元里「图类未挂」与「视频类未挂」是两个不同的问题，
+    共用 `(code, scope)` 会把第二条吞掉（漏报比误报更糟）。
+    而**同一个问题被两处用不同措辞记下时必须仍只留一条**——所以键取"类"，不取 message 前缀：
+    我第一版用 `REFERENCE_*_MARK` 前缀当键，立刻把
+    `test_c_two_sources_naming_the_same_cell_yield_one_fail` 打成两条，
+    那正是"按措辞去重"的反面教材。
+
+    认不出类 → 空串（时长类、跨类连号、顺序分叉仍按 `(code, scope)` 去重，与改前相同）。
+    """
+    text = str(message or "")
     for cls in ("图", "视频", "音频"):
-        nums = cited.get(cls) or []
-        have = mounted.get(cls) or []
-        for number in nums:
-            if number not in have:
-                missing.append((cls, number, have))
-    if missing:
-        named = []
-        for cls, number, _have in missing[:4]:
-            title = titles.get("%s%d" % (cls, number)) or titles.get("%s %d" % (cls, number)) or ""
-            named.append("%s%d%s" % (cls, number, "「%s」" % title if title else ""))
-        more = "…共 %d 个" % len(missing) if len(missing) > 4 else ""
-        actual = "、".join(_number_range_text(cls, mounted.get(cls))
-                          for cls in ("图", "视频", "音频")
-                          if any(item[0] == cls for item in missing))
-        return ("落点：%s%s在资产图册里有、但 P3 分镜没有任何镜头把它挂进参考素材栏"
-                "（镜头实际挂的是 %s，共 %d 张）。二选一：① 回 P3 分镜把它挂进那一镜的参考素材栏；"
-                "② 把 P4 稿面「参考素材引用」改成实际挂上的 %s。"
-                "只把稿面编号改成别的数字去迁就 media 位置不算修好。"
-                % ("、".join(named), more, actual, len(mounted.get(missing[0][0]) or []), actual))
-    if "顺序分叉" in message:
-        return ("落点：稿面「参考素材引用」的行序与镜头参考栏的挂图顺序不是同一套——"
-                "改稿面那一格的行序／编号（镜头参考栏是创作决定，本层不替你重排素材）。")
-    if "跨类连号" in message:
-        return ("落点：稿面把两类素材接成了一串编号——每一类都从 1 重新起，"
-                "与该类在 media 数组里的第 k 项对齐。")
+        if re.search(r"%s\s*\d" % cls, text):
+            return cls
     return ""
 
 
@@ -693,8 +685,13 @@ def consume_packing_failures(spec, text=""):
                                                   if x))
         except Exception:                        # noqa: BLE001 落点算不出不能让闸门崩
             fresh = Failure(owner, code, message, scope=scope, fix_hint=hint)
-        key = (fresh.code, scope)
-        if key in seen:                          # 同一格记过两次（多来源 / 多轮）→ 只留一条
+        # 去重键必须是 `(code, scope, 类标记)`：同一单元里「图类未挂」与「视频类未挂」
+        # 是**两个不同的问题**，共用 (code, scope) 会把第二条吞掉——那等于漏报，
+        # 而漏报的闸门比响错的闸门更糟。
+        # 同类同格跨来源/跨轮仍只留一条（幂等）：类取自"这条说的是图/视频/音频哪一类"，
+        # 与措辞、与是谁记的账无关。
+        key = (fresh.code, scope, _reference_class(fresh.message))
+        if key in seen:                          # 同一格、同一类记过两次 → 只留一条
             continue
         seen.add(key)
         failures.append(fresh)

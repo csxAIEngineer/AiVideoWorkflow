@@ -158,11 +158,69 @@ class DivergenceTest(unittest.TestCase):
         again = packing_failures(apply_feed_binding(after))
         self.assertEqual(len(again), 1)
 
-    def test_truncation_by_ceiling_is_reported_not_renumbered(self):
-        # 第 3 张被上限截掉：正文写了 图3 → 越界，报错而不是把 图3 改名。
-        failures = audit_reference_numbering("图1、图2、图3 一起锁一致性", ["图1", "图2"])
-        self.assertEqual(len(failures), 1)
-        self.assertIn("reference_image 槽", failures[0].message)
+    def test_unmounted_and_truncated_are_two_different_words(self):
+        """R1 分话术：没挂上（回 P3 挂 / 改稿面）≠ 被配额截断（减引用 / 换路线）。"""
+        from end.board_shots import (
+            REFERENCE_NOT_FIXED_BY_RENUMBER,
+            REFERENCE_TRUNCATED_MARK,
+            REFERENCE_UNKNOWN_ASSET_MARK,
+            REFERENCE_UNMOUNTED_MARK,
+        )
+
+        assets = [{"id": "图%d" % n, "title": "资产%d" % n} for n in range(1, 11)]
+        mounted = ["图%d" % n for n in range(1, 10)]
+        draft = "图1、图2、图3、图4、图5、图6、图7、图8、图9 锁空间人物，图10 锁成年形态"
+
+        unmounted = audit_reference_numbering(draft, mounted, scope="封装单元 1/3",
+                                             assets=assets)[0]
+        self.assertTrue(unmounted.message.startswith(REFERENCE_UNMOUNTED_MARK), unmounted.message)
+        self.assertIn("P3 分镜没有任何镜头把它挂进参考素材栏", unmounted.message)
+        self.assertIn("二选一：① 回 P3 分镜把它挂进那一镜的参考素材栏", unmounted.fix_hint)
+        self.assertIn("② 把 P4 稿面「参考素材引用」改成实际挂上的 图1…图9", unmounted.fix_hint)
+        self.assertTrue(unmounted.fix_hint.endswith(REFERENCE_NOT_FIXED_BY_RENUMBER))
+
+        truncated = audit_reference_numbering(draft, mounted, scope="封装单元 1/3",
+                                             assets=assets, ceilings={"图": 9})[0]
+        self.assertTrue(truncated.message.startswith(REFERENCE_TRUNCATED_MARK), truncated.message)
+        self.assertIn("本路线交付配额只留 9 个 reference_image 位", truncated.message)
+        self.assertIn("① 把稿面引用减到 9 个以内", truncated.fix_hint)
+        self.assertIn("② 由用户显式换配额更高的路线/抬配额", truncated.fix_hint)
+        self.assertNotIn("回 P3 分镜把它挂进", truncated.fix_hint)   # 两种修法不许混着说
+
+        unknown = audit_reference_numbering("图1、图12 一起用", ["图1", "图2"],
+                                           scope="封装单元 2/3", assets=assets)[0]
+        self.assertTrue(unknown.message.startswith(REFERENCE_UNKNOWN_ASSET_MARK), unknown.message)
+        self.assertIn("二选一：① 回 P3 补这张资产", unknown.fix_hint)
+
+        # 三话术同一个**已登记**的码（EXT-PACK-05 才拦得住人；新码要进 GATE_CODES，
+        # 那张表被 test_ws3_packing 逐字典钉成 WS4 契约，不在本轮所有权内）
+        self.assertEqual({item.code for item in (unmounted, truncated, unknown)},
+                         {REFERENCE_FAILURE_CODE})
+        self.assertEqual(unmounted.scope, "封装单元 1/3")
+        self.assertEqual(unknown.scope, "封装单元 2/3")
+
+    def test_no_quota_evidence_falls_back_to_unmounted_wording(self):
+        """问不出配额 / 图册时只降级措辞：不宣称「被截断」，也不编「图册里有」。"""
+        from end.board_shots import REFERENCE_TRUNCATED_MARK, REFERENCE_UNMOUNTED_MARK
+
+        entry = audit_reference_numbering("图1、图2、图3 一起锁一致性", ["图1", "图2"])[0]
+        self.assertTrue(entry.message.startswith(REFERENCE_UNMOUNTED_MARK))
+        self.assertNotIn(REFERENCE_TRUNCATED_MARK, entry.message)
+        self.assertNotIn("图册里有", entry.message)
+
+    def test_ceilings_come_from_the_quota_entry_not_a_second_table(self):
+        """配额判据只问 ``seam_ledger.reference_quota``，本层不写第二套；问不出身份 → {}。"""
+        from end import seam_ledger as seam
+
+        from end.board_shots import reference_ceilings
+
+        self.assertEqual(reference_ceilings(None), {})
+        self.assertEqual(reference_ceilings(""), {})
+        self.assertEqual(reference_ceilings({"no": "route"}), {})   # 认不出路线 → 不猜
+        for route in ("happywan-45", "wan3-30"):
+            ceilings = reference_ceilings(route)
+            self.assertEqual(ceilings.get("图"), seam.reference_quota(route, "image"), route)
+            self.assertEqual(ceilings.get("视频"), seam.reference_quota(route, "video"), route)
 
     def test_failure_code_is_the_registered_one(self):
         """码名必须在 ``packing_gate.GATE_CODES`` 里，否则 ``gates.packing_gate_lines`` 降成 WARN。"""
@@ -327,6 +385,45 @@ FEED_CONTINUOUS = "\n".join((
     "```",
     "",
 ))
+
+
+class SkeletonLedgerSourceTest(unittest.TestCase):
+    """③ ``skeleton["packing_failures"]`` 是对象且没有 source → 消费者整条跳过。"""
+
+    def test_skeleton_entries_carry_a_registered_source(self):
+        from Agents.workers.storyboard_skeleton import PACKING_SOURCE, packing_failure_entries
+        from end.gates import PACKING_FAILURE_SOURCES, packing_failure_records
+        from extensibility import Failure
+
+        self.assertIn(PACKING_SOURCE, PACKING_FAILURE_SOURCES,
+                      "分账名必须先登记，否则守卫（test_gate_consume::test_a）当场红")
+        rows = packing_failure_entries([
+            Failure("storyboard", "EXT-PACK-01", "单镜 50 秒越本路线单段窗",
+                    scope="镜头 S07", fix_hint="回 P3 拆短"),
+        ])
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(sorted(rows[0]),
+                         ["code", "fix_hint", "message", "owner", "scope", "source"])
+        self.assertEqual(rows[0]["source"], PACKING_SOURCE)
+        self.assertEqual(rows[0]["owner"], "storyboard")
+        # 消费者认得它（六键 + 已登记 source 才过得去这道读取口）
+        self.assertEqual(len(packing_failure_records({"packing_failures": rows})), 1)
+        self.assertEqual(packing_failure_records({"packing_failures": [
+            {"owner": "storyboard", "code": "EXT-PACK-01", "message": "没有 source"}]}), [])
+
+    def test_skeleton_keeps_the_object_ledger_too(self):
+        """老契约不破：``packing_failures`` 仍交对象（test_p2_decide 读 ``.owner``）。"""
+        from Agents.workers.storyboard_skeleton import PACKING_SOURCE, storyboard_skeleton
+
+        skeleton = storyboard_skeleton({
+            "source": "场次1\n出场：甲\n▲甲在客厅里来回走，把话说完。\n",
+            "locks": {},
+        })
+        self.assertIn("packing_failures", skeleton)
+        self.assertIn("packing_failure_entries", skeleton)
+        self.assertIsInstance(skeleton["packing_failure_entries"], list)
+        for row in skeleton["packing_failure_entries"]:
+            self.assertEqual(row["source"], PACKING_SOURCE)
 
 
 if __name__ == "__main__":
