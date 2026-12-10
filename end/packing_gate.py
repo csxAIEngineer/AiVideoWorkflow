@@ -373,13 +373,15 @@ def _inline_cut(stripped):
 
 
 def _set_seam(pending, glyph):
-    """给「这一刀」记承接手段；写重了、写了不在四项里的，都是结构错。"""
-    code = CODE_BY_GLYPH.get(glyph, "")
-    if not code:
-        raise CutPlanError(Failure(
-            OWNER_FEED, GATE_CODES["structure"], "承接手段「%s」不在四项里" % glyph,
-            scope="单元 %d 之后那一刀" % pending[0],
-            fix_hint="只能写 %s 之一" % "、".join(SEAM_OPTIONS)))
+    """给「这一刀」记承接手段；写重了是结构错。
+
+    glyph 必然在 ①②③④ 里：唯二调用方（_apply_segment / 切点行解析）都从
+    ``_SEAM_HEAD`` / ``_SEAM_LINE`` 取值，两条正则只收 ``[①②③④]``。非法 glyph
+    根本匹配不上、进不来这里，而是落成「缺承接」(seam_missing)。所以这里不再设
+    「不在四项里」分支——那是条永不触发的死提示词（packing.parse.seam_glyph，已删）。
+    程序化路径的非法 code 检查在 evaluate_packing（G3），那里 code 不受正则限制，是真实可达的。
+    """
+    code = CODE_BY_GLYPH[glyph]
     if pending[2]:
         raise CutPlanError(Failure(
             OWNER_FEED, GATE_CODES["structure"], "单元 %d 之后写了两条承接" % pending[0],
@@ -1221,9 +1223,6 @@ for _contract in (
     HintContract("packing.parse.unit_numbers", _WHERE + ":parse_cut_plan",
                  promises=("unit_index",),
                  note="单元号 1 起连续，就是回传 Pro 的 unit_index。"),
-    HintContract("packing.parse.seam_glyph", _WHERE + ":_set_seam",
-                 promises=("①", "②", "③", "④"),
-                 note="经 parse_cut_plan 不可达：_SEAM_LINE/_SEAM_HEAD 正则只收 ①②③④，非法 glyph 静默落成「缺承接」(seam_missing)，本条永不触发。见回报。"),
     HintContract("packing.parse.double_seam", _WHERE + ":_set_seam",
                  forbids=("一刀写两条承接",), note="每一刀只有一种接续手段。"),
     HintContract("packing.parse.seconds_written", _WHERE + ":_time_note_failure",

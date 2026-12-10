@@ -203,9 +203,10 @@ def _owned_contracts():
 
 
 class RegistryTest(unittest.TestCase):
-    def test_forty_contracts_each_with_id_and_where(self):
+    def test_contracts_each_with_id_and_where(self):
         contracts = _owned_contracts()
-        self.assertEqual(len(contracts), 40)
+        # 原 40 条；packing.parse.seam_glyph 是永不触发的死提示词，经 lead 裁决删除 → 39。
+        self.assertEqual(len(contracts), 39)
         for contract in contracts:
             self.assertTrue(contract.id, contract)
             self.assertTrue(contract.where, contract.id)
@@ -217,7 +218,7 @@ class RegistryTest(unittest.TestCase):
             key = contract.where.split(":")[0]
             counts[key] = counts.get(key, 0) + 1
         self.assertEqual(counts, {
-            "end/packing_gate.py": 30,
+            "end/packing_gate.py": 29,
             "end/board_shots.py": 6,
             "end/stages/feed_format.py": 3,
             "end/seam_ledger.py": 1,
@@ -291,22 +292,22 @@ class PackingStructureLoopTest(unittest.TestCase):
                          fixed=CLEAN, gate=self.gate)
 
 
-class SeamGlyphReachabilityTest(unittest.TestCase):
-    """packing.parse.seam_glyph（_set_seam「不在四项里」）经 parse_cut_plan **不可达**。
+class IllegalGlyphBecomesMissingSeamTest(unittest.TestCase):
+    """非法承接 glyph 落成「缺承接」，而不是某条「不在四项里」提示词。
 
-    _SEAM_LINE / _SEAM_HEAD 的正则只收 ①②③④，非法 glyph（⑤/A/1）根本进不了 _set_seam，
-    而是静默落成「缺承接」(seam_missing)。本条契约已登记，但它的正文永不触发——如实钉住
-    这个遮蔽，不伪造一组测空话的闭环。见回报「提示词本身有问题 / 机制够不着」。
+    原 ``packing.parse.seam_glyph`` 契约（_set_seam「不在四项里」）经 parse_cut_plan
+    **不可达**：_SEAM_LINE / _SEAM_HEAD 正则只收 ①②③④，非法 glyph（⑤/A/1）进不了
+    _set_seam，静默落成 seam_missing。那条死提示词与其契约已删（lead 裁决），
+    _set_seam 不再设「不在四项里」分支。这里钉住删除后的解析器行为不变：
+    非法 glyph 仍落「缺承接」，程序化路径的非法 code 检查另在 evaluate_packing（G3）。
     """
     def test_invalid_glyph_is_shadowed_into_missing_seam(self):
-        from hint_contracts import HINTS
-        self.assertIn("packing.parse.seam_glyph", HINTS)
         for glyph in ("⑤", "A", "1", "末帧"):
             with self.assertRaises(pg.CutPlanError) as box:
                 pg.parse_cut_plan("单元1: 镜头 1-3\n承接: %s\n单元2: 镜头 4-5\n" % glyph, len(ROWS))
             hint = box.exception.failures[0].fix_hint
             self.assertIn("补一行", hint, glyph)          # 落的是 seam_missing
-            self.assertNotIn("不在四项里", hint, glyph)     # 不是 seam_glyph
+            self.assertNotIn("不在四项里", hint, glyph)     # 死分支已删，不会冒这条
 
 
 # ================================================================ 划分门 · G1 时长窗
