@@ -105,6 +105,11 @@ def check_storyboard_draft(text, state=None):
     hold = str(state.get("hold") or "").strip()
     if hold:
         errors.append(hold)
+    # 钩子写进对白栏 → speaker=钩子 → 渲染层会念成旁白。分镜这一环就拦住，别等封装。
+    hook_report = gates.structural_speaker_report(
+        gates.structural_speaker_offenders(gates.storyboard_dialogue_lines(raw)), "分镜对白栏")
+    if hook_report:
+        errors.append(hook_report)
     from Agents.workers.storyboard_skeleton import (
         storyboard_skeleton,
         storyboard_skeleton_failures,

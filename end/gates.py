@@ -756,6 +756,94 @@ def load_project_spec(path, spec=None):
     return {}
 
 
+# 台词栏 / 对白栏的栏名：用来界定"哪几行算台词"。
+# 钩子行**不是**栏名，所以它落在台词栏里时会被当成台词——这正是要拦的形状。
+_DIALOGUE_FIELD_HEAD = re.compile(r"^台词\s*[:：]")
+_FEED_FIELD_HEADS = re.compile(
+    r"^(总体描述|参考素材引用|分镜|台词|音效\s*/\s*BGM|风格\s*/\s*情绪|负向清单|duration)\s*[:：/]",
+    re.I,
+)
+_SPEAKER_COLON = re.compile(r"^([^：:]{1,16})(?:（[^）]{0,24}）)?[：:](.+)$")
+
+
+def structural_speaker_offenders(lines):
+    """候选台词行里「把结构标记当说话人」的那些 → ``[(speaker, line)]``。
+
+    纯函数、不碰盘。判定只认 **speaker 位**：行首到第一个冒号前那一段。
+    「钩子：…」在台词栏里 → 拦；钩子写在钩子栏（不在台词栏里）→ 不归这一格管。
+    """
+    from extensibility import is_structural_speaker
+
+    out = []
+    for raw in lines or []:
+        text = str(raw or "").strip()
+        if not text:
+            continue
+        match = _SPEAKER_COLON.match(text)
+        if not match:
+            continue
+        speaker = match.group(1).strip()
+        if is_structural_speaker(speaker):
+            out.append((speaker, match.group(2).strip()))
+    return out
+
+
+def feed_dialogue_lines(text):
+    """封装稿台词栏里的行（到下一个栏名为止）。"""
+    out = []
+    inside = False
+    for line in str(text or "").splitlines():
+        stripped = line.strip()
+        if _DIALOGUE_FIELD_HEAD.match(stripped):
+            inside = True
+            continue
+        if inside and _FEED_FIELD_HEADS.match(stripped):
+            break
+        if inside:
+            out.append(stripped)
+    return out
+
+
+def storyboard_dialogue_lines(text):
+    """分镜里每一镜 ``对白：`` 栏的值。"""
+    out = []
+    for line in str(text or "").splitlines():
+        match = re.match(r"^\s*对白\s*[:：]\s*(.+)$", line)
+        if match:
+            out.append(match.group(1).strip())
+    return out
+
+
+def structural_speaker_report(offenders, where):
+    """把违规行写成机检 FAIL 文本；没有违规 → 空串（调用方据此决定拦不拦）。
+
+    修订文案必须**只说真话**：分镜格式里没有「钩子」栏（那是另一刀才加的），
+    封装稿也不需要钩子行（钩子在剧本层 P1 由 EXT-HOOK-01 校验）。
+    早先我写的"写进钩子栏"会把模型指到一个不存在的字段上 —— 它照做找不到栏、
+    下一轮还是同样的 FAIL，于是白烧返修轮次。提示词不许承诺还不存在的字段。
+    """
+    if not offenders:
+        return ""
+    lines = []
+    for speaker, line in offenders[:6]:
+        lines.append(
+            "[-] FAIL: [EXT-HOOK-02] owner=script %s：「%s：%s」" % (where, speaker, line[:40]))
+        lines.append(
+            "  「%s」是结构标记，不是角色，不能当说话人。这一行会被渲染成"
+            "「%s在画内开口，口型只跟这一句…」，成片里就成了一段凭空冒出来的旁白。" % (speaker, speaker))
+        if where.startswith("分镜"):
+            lines.append(
+                "  修订：钩子不是分镜的交付物（它在剧本层已由 EXT-HOOK-01 校验），"
+                "把这一行从对白栏删掉；要让它出声，就改写成「<角色名>：<台词原文>」。")
+        else:
+            lines.append(
+                "  修订：封装稿不需要钩子行（钩子在剧本层已校验），把这一行从台词栏删掉；"
+                "要让它出声，就改写成「<角色名>：<台词原文>」。")
+    if len(offenders) > 6:
+        lines.append("  …共 %d 处" % len(offenders))
+    return "\n".join(lines)
+
+
 def consume_recorded_failures(result, path, spec=None, text=None):
     """机检出口的统一消费点：``(code, report)`` + 项目目录 → 并上已记账的失败。
 
@@ -921,7 +1009,17 @@ def check_feed(path, model, mode, track, spec=None):
     回推 ``<项目>/spec.json``——现网调用点有一半只传路径，消费点不能建在「调用方记得传账本」上。
     没有这本账（老项目 / 空账）→ 与改名前逐字相同。
     """
-    return consume_recorded_failures(_check_feed_cli(path, model, mode, track), path, spec=spec)
+    result = consume_recorded_failures(_check_feed_cli(path, model, mode, track), path, spec=spec)
+    code, text = result
+    try:
+        feed_text = Path(path).read_text(encoding="utf-8")
+    except OSError:
+        feed_text = ""
+    report = structural_speaker_report(
+        structural_speaker_offenders(feed_dialogue_lines(feed_text)), "封装稿台词栏")
+    if not report:
+        return result
+    return 1, (text + "\n" + report) if text else report
 
 
 def check_prompt(path, model, track, failures=None):

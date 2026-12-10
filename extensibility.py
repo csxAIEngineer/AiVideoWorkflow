@@ -95,10 +95,28 @@ def upload_target(kind):
 # ---------------------------------------------------------------- P3 subcodes
 # Single source of truth for NEW-layer subcodes. Legacy 99-code block migrates
 # later; scripts/gen_subcode_registry.py renders the ext registry from this dict.
+# 结构标记不是角色，**不能当说话人**。
+# 实测项目 837bddcff9dd：分镜把钩子塞进对白栏写成「对白：钩子：暴雨中，…」，
+# 台词解析给出 speaker="钩子"，渲染层于是拼出「钩子在画内开口，口型只跟这一句…[Chinese] …」，
+# 一句**场景描述**被当成角色台词念了出来——用户听到的就是一段凭空冒出来的旁白。
+# 钩子管的是"前 10 秒抓不抓得住"，台词管的是"谁张嘴说了什么"，两件事不能共用一个栏。
+STRUCTURAL_SPEAKERS = ("钩子",)
+
+
+def is_structural_speaker(name):
+    """说话人是不是结构标记（钩子）。是 → 这一行不该被当成台词，也不该过机检。"""
+    return str(name or "").strip() in STRUCTURAL_SPEAKERS
+
+
 SUBCODES = {
     "EXT-HOOK-01": {
         "owner": "script",
         "desc": "前10秒钩子缺失：首场>10s 或缺 钩子： 字段或类型不在库",
+    },
+    "EXT-HOOK-02": {
+        "owner": "script",
+        "desc": "结构标记被当成说话人：钩子写进了对白栏/台词栏（speaker=钩子），"
+                "渲染层会拼出「钩子在画内开口…」，一句场景描述被当台词念成旁白",
     },
     # 封装单元划分四道门（end/packing_gate.py）。owner=feed 是模型自己能改的（下刀位置、
     # 承接手段）；owner=storyboard 是根因在镜头表 —— 那是 L4 escalate 的路由键，

@@ -1,6 +1,7 @@
 <!-- EXT-SUBCODE-Registry:START（唯一计数口径 · 由 gen_subcode_registry.py 生成）-->
-共 12 个扩展子码。
+共 13 个扩展子码。
 - EXT-HOOK-01 | script | 前10秒钩子缺失：首场>10s 或缺 钩子： 字段或类型不在库
+- EXT-HOOK-02 | script | 结构标记被当成说话人：钩子写进了对白栏/台词栏（speaker=钩子），渲染层会拼出「钩子在画内开口…」，一句场景描述被当台词念成旁白
 - EXT-PACK-01 | feed | G1 时长窗越界：单元Σ不在 [max(路线unit_min,4), 路线unit_max]；单镜自身超上限则转 owner=storyboard
 - EXT-PACK-02 | feed | G2 覆盖与顺序：漏镜/重镜/乱序/越界（顺序错会让时码全乱，故必须整表判红不局部修）
 - EXT-PACK-03 | feed | G3 接续手段：切点未声明①②③④，或在不该用首帧接续处用①（与 caps.continuity/互斥位不相容）
