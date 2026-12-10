@@ -8,7 +8,7 @@ are unaffected. See references/opening-hook-10s.md for the type library.
 
 import re
 
-from extensibility import Failure
+from extensibility import Failure, is_feed_section
 
 # Self-contained first-scene parse: keeps this module free of cross-layer
 # imports (import contract R0). Only the opening scene matters for the hook.
@@ -67,9 +67,6 @@ def hook_field_value(script):
     return match.group(1).strip() if match else ""
 
 
-_FEED_FIELD_END = re.compile(
-    r"^(音效|风格|负向清单|总体描述|参考素材引用|分镜|时长|资产|情绪|出场)\s*[:：/]"
-)
 _SPEAKER_QUOTE = re.compile(r"^([^：:]{1,24})[：:]\s*[\"“](.+)[\"”]\s*$")
 
 
@@ -93,7 +90,7 @@ def strip_hook_dialogue(feed, script):
             in_dlg = True
             out.append(line)
             continue
-        if in_dlg and (_FEED_FIELD_END.match(stripped) or stripped.startswith("#")):
+        if in_dlg and (is_feed_section(stripped) or stripped.startswith("#")):
             in_dlg = False
         if in_dlg:
             match = _SPEAKER_QUOTE.match(stripped)

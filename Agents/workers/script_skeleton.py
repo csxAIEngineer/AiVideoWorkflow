@@ -154,13 +154,19 @@ _SPEAKER_LINE = re.compile(r"^(.+?)\s*[：:]\s*\S")
 _TIMECODE_HEAD = re.compile(
     r"^\s*\d{1,2}:\d{2}(?::\d{2})?\s*(?:[-–—~至到]|\s+)\s*\d{1,2}:\d{2}(?::\d{2})?(?!\d)"
 )
-_NARRATION_SPEAKER = re.compile(r"^(旁白|VO|V\.?O\.?|字幕|内心独白|独白|画外音|内心)$", re.I)
-_FIELD_LABELS = re.compile(r"^(情节|对白|情绪|出场|道具|角色|场景|音效|动作|画面|时间|地点|备注|钩子)$")
-# 技术/视觉指示字段（特写/特效/字幕/气泡特效N/镜头等）不是对白说话人；
-# 前缀匹配，带后缀或编号（气泡特效一、特效反转、字幕浮现）也跳过。
-_NON_DIALOGUE_FIELD = re.compile(
-    r"^(特写|特效|字幕|气泡|镜头|画面|情节|音效|动作|景别|机位|运镜|灯光|剪辑|转场|屏显|标签|视效|动画"
-    r"|前景|背景|底部|顶部|左侧|右侧|屏幕|合规|遮挡|小字)"
+# 字段名 / 旁白族的判定已收进根级注册表（extensibility.py，L1 单一真源）。
+# 这里不再各自维护词表——原先这三张表与 hook.py / gates.py 的两份封装稿栏名表
+# 内容互不一致，连"封装稿栏名"都写了两遍且各漏一半。根因与三层修法见
+# docs/script-field-label-ambiguity.md。
+#
+# ⚠️ 注册表治不了"新字段名没人登记"（黑名单对开放集合不完备）。
+#    真正的防线是**位置判定**：见 _dialogue_section_lines()（L2）。
+from extensibility import (  # noqa: E402
+    is_feed_section,
+    is_narration_speaker,
+    is_script_field,
+    is_structural_speaker,
+    is_tech_field,
 )
 
 
@@ -273,13 +279,69 @@ def speaker_channel(label):
     return _norm_name(text), ("offscreen" if offscreen else "onscreen")
 
 
+_DIALOGUE_HEAD = re.compile(r"^\s*对白\s*[:：]\s*(.*)$")
+
+
+def _dialogue_section_lines(body):
+    """``对白：`` 栏里的行；这一场没有这一栏 → ``None``（调用方退回"扫全文"的旧行为）。
+
+    **L2 位置判定**：台词只存在于对白栏内，栏外的 ``X：Y`` 一律是字段行。
+    含义由**结构**承载，不由词汇承载 —— 所以简报 / 锁 / 模型新引入的字段名
+    （钩子、段缝衔接、以后任何）都不会再被当成说话人。
+    根因与三层修法见 docs/script-field-label-ambiguity.md。
+
+    栏在哪结束：下一个**已知字段行**或 ``#`` 标题。已知字段用注册表判
+    （is_script_field / is_tech_field / is_structural_speaker / is_feed_section）。
+
+    兜底：没有 ``对白：`` 栏时**不猜**，返回 None 让调用方退回旧行为——
+    漏报真台词比误报更糟，所以宁可退回。
+
+    残留缺口（如实记）：**未登记的**新字段名若紧跟在对白行之后、中间没有
+    已知字段隔开，仍会被当成说话人。登记它，或补 L3（格式消歧）才能根治。
+
+    ⚠️ 这里只影响"说话人 / 出场"判据：``_scene_speaker_entries`` 返回的是
+    ``{name, channel}``，**不带台词原文**，所以不会丢内容。
+    """
+    lines = str(body or "").splitlines()
+    start = None
+    inline = ""
+    for index, line in enumerate(lines):
+        match = _DIALOGUE_HEAD.match(line)
+        if match:
+            start = index
+            inline = match.group(1).strip()
+            break
+    if start is None:
+        return None
+    out = []
+    if inline:
+        out.append(inline)
+    for line in lines[start + 1:]:
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if stripped.startswith("#"):
+            break
+        head = _SPEAKER_LINE.match(stripped)
+        if head:
+            label = re.sub(r"\*+", "", head.group(1)).strip()
+            if (label.startswith("出场") or is_script_field(label) or is_tech_field(label)
+                    or is_structural_speaker(label) or is_feed_section(stripped)):
+                break
+        out.append(stripped)
+    return out
+
+
 def _scene_speaker_entries(body):
     """该场台词行的说话人条目 ``{name, channel}``。
 
     与 :625 的「有没有角色说话」判据无关，那条仍用 _scene_speakers。
     """
+    section = _dialogue_section_lines(body)
+    # 有对白栏 → 只看栏内（L2 位置判定）；没有 → 退回扫全文（旧行为）。
+    lines = section if section is not None else str(body or "").splitlines()
     found = []
-    for line in str(body or "").splitlines():
+    for line in lines:
         raw = line.strip()
         # 【音效】/【背景乐】等是声音标注，不是对白说话人。
         if not raw or raw.startswith(("#", "▲", "-", "【")):
@@ -291,14 +353,14 @@ def _scene_speaker_entries(body):
         if not match:
             continue
         label = re.sub(r"\*+", "", match.group(1)).strip()
-        if label.startswith("出场") or _FIELD_LABELS.match(label) or _NON_DIALOGUE_FIELD.match(label):
+        if label.startswith("出场") or is_script_field(label) or is_tech_field(label):
             continue
         speaker, channel = speaker_channel(label)
         if (
             not speaker
-            or _NARRATION_SPEAKER.match(speaker)
-            or _FIELD_LABELS.match(speaker)
-            or _NON_DIALOGUE_FIELD.match(speaker)
+            or is_narration_speaker(speaker)
+            or is_script_field(speaker)
+            or is_tech_field(speaker)
         ):
             continue
         # 说话人是短人名/称谓；含句读或过长的是动作描述句（「林遥缩在角落…。屏幕高亮显示：」），

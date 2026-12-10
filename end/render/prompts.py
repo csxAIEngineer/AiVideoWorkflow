@@ -12,7 +12,7 @@ import struct
 import subprocess
 from pathlib import Path
 
-from extensibility import is_structural_speaker
+from extensibility import is_script_field, is_structural_speaker
 from end.soundtrack import soundtrack_enabled
 from end.render.ffmpeg import _ffmpeg_bin
 # 路线包判据的单源读者是根级 locks.py（它自己读 pack_resolver）。本文件不再自己猜模型名。
@@ -178,8 +178,8 @@ def spoken_lines(script):
     for match in _DIALOGUE_MARK.finditer(script or ""):
         speaker = match.group(1).strip()
         line = match.group(2).strip()
-        if speaker in ("场景", "人物外形锁定", "车辆锁定", "司机锁定", "路面", "配比", "镜头机位", "风格"):
-            continue
+        if is_script_field(speaker):
+            continue                      # 字段名不是说话人（注册表 L1 单一真源）
         if is_structural_speaker(speaker):
             continue                      # 同上：钩子不是角色，不许从剧本侧混进台词
         if "岁" in line or len(line) > 40:

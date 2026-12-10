@@ -6,6 +6,7 @@ checks emit structured Failures and register as capabilities. See
 docs/architecture-extensibility.md for the migration path.
 """
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -95,12 +96,82 @@ def upload_target(kind):
 # ---------------------------------------------------------------- P3 subcodes
 # Single source of truth for NEW-layer subcodes. Legacy 99-code block migrates
 # later; scripts/gen_subcode_registry.py renders the ext registry from this dict.
+# ───────────────────────── 字段名注册表（L1 · 单一真源）─────────────────────────
+# 根因见 docs/script-field-label-ambiguity.md：`X：Y` 这一个语法承载四种含义
+# （字段行 / 台词 / 旁白画外音 / 时间码 beat），而消歧长期靠**五张各自维护的词表**，
+# 内容互不一致（连"封装稿栏名"都写了两遍且各漏一半）。
+# 这里把它们收成一份；**匹配语义保持原样**（精确 / 前缀），只统一来源，
+# 所以切换到这里的消费者行为不变。
+#
+# ⚠️ 注册表**不是**这一类误报的修法：字段名是开放集合（简报、锁、技能、模型自己
+# 都会引入新的），黑名单在结构上补不完。真正的防线是**位置判定**（L2：台词只在
+# 对白栏/台词栏内才算）。新增字段名请登记在这里，但别以为登记就修好了。
+#
+# ⚠️ 重叠是**如实记录**的，不是笔误：`字幕` 同时是 tech_field 与 narration
+# （剧本里它是字幕字段，旁白族里它是合法说话人）。旧代码靠求值顺序才没打架，
+# 现在两个谓词都返回 True，调用方自己决定先问哪个——**别再靠顺序隐式消歧**。
+
+# 剧本层字段名：**精确匹配**，永远不是说话人。
+SCRIPT_FIELD_NAMES = (
+    "情节", "对白", "情绪", "出场", "道具", "角色", "场景", "音效", "动作", "画面",
+    "时间", "地点", "备注", "钩子",
+    # 资产侧字段（原先只存在于 end/render/prompts.py 的 spoken_lines 跳过表）
+    "人物外形锁定", "车辆锁定", "司机锁定", "路面", "配比", "镜头机位", "风格",
+    # 简报新引入的字段（实测项目 3d2f7dc06aa7 的简报明文要求写）
+    "段缝衔接",
+)
+
+# 技术 / 视觉指示字段：**前缀匹配**（带后缀或编号也跳过，如「气泡特效一」「字幕浮现」）。
+TECH_FIELD_PREFIXES = (
+    "特写", "特效", "字幕", "气泡", "镜头", "画面", "情节", "音效", "动作", "景别",
+    "机位", "运镜", "灯光", "剪辑", "转场", "屏显", "标签", "视效", "动画",
+    "前景", "背景", "底部", "顶部", "左侧", "右侧", "屏幕", "合规", "遮挡", "小字",
+)
+
+# 旁白 / 画外音族：**精确匹配、忽略大小写**，是**合法说话人**（不是字段）。
+NARRATION_SPEAKER_NAMES = (
+    "旁白", "VO", "V.O.", "字幕", "内心独白", "独白", "画外音", "内心",
+)
+
+# 封装稿栏名：**前缀 + 冒号**。原先 hook.py 与 gates.py 各写一份且各漏一半，
+# 这里取并集——多认几个栏名只会让"台词栏在哪结束"判得更准，不会吞掉台词
+# （台词的说话人不可能叫「时长」「资产」）。
+FEED_SECTION_NAMES = (
+    "总体描述", "参考素材引用", "分镜", "台词", "音效", "风格", "负向清单",
+    "duration", "时长", "资产", "情绪", "出场",
+)
+
 # 结构标记不是角色，**不能当说话人**。
 # 实测项目 837bddcff9dd：分镜把钩子塞进对白栏写成「对白：钩子：暴雨中，…」，
 # 台词解析给出 speaker="钩子"，渲染层于是拼出「钩子在画内开口，口型只跟这一句…[Chinese] …」，
 # 一句**场景描述**被当成角色台词念了出来——用户听到的就是一段凭空冒出来的旁白。
-# 钩子管的是"前 10 秒抓不抓得住"，台词管的是"谁张嘴说了什么"，两件事不能共用一个栏。
 STRUCTURAL_SPEAKERS = ("钩子",)
+
+_SCRIPT_FIELD_RE = re.compile(r"^(%s)$" % "|".join(re.escape(n) for n in SCRIPT_FIELD_NAMES))
+_TECH_FIELD_RE = re.compile(r"^(%s)" % "|".join(re.escape(n) for n in TECH_FIELD_PREFIXES))
+_NARRATION_RE = re.compile(r"^(%s)$" % "|".join(re.escape(n) for n in NARRATION_SPEAKER_NAMES), re.I)
+_FEED_SECTION_RE = re.compile(
+    r"^(%s)\s*[:：/]" % "|".join(re.escape(n) for n in FEED_SECTION_NAMES), re.I)
+
+
+def is_script_field(name):
+    """剧本层字段名（精确）。是 → 这一行不是台词。"""
+    return bool(_SCRIPT_FIELD_RE.match(str(name or "").strip()))
+
+
+def is_tech_field(name):
+    """技术 / 视觉指示字段（前缀）。是 → 这一行不是台词。"""
+    return bool(_TECH_FIELD_RE.match(str(name or "").strip()))
+
+
+def is_narration_speaker(name):
+    """旁白 / 画外音族（精确、忽略大小写）。是 → 合法说话人，走 narration 通道。"""
+    return bool(_NARRATION_RE.match(str(name or "").strip()))
+
+
+def is_feed_section(line):
+    """这一行是不是封装稿的栏名行（前缀 + 冒号）。"""
+    return bool(_FEED_SECTION_RE.match(str(line or "").strip()))
 
 
 def is_structural_speaker(name):

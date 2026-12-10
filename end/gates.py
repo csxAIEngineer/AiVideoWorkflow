@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from end.product_names import UNIT_TOKEN
+from extensibility import is_feed_section
 
 ROOT = Path(__file__).resolve().parents[1]
 SUITE = ROOT / "AI" / "skills" / "manju-laoli-skill"
@@ -759,10 +760,6 @@ def load_project_spec(path, spec=None):
 # 台词栏 / 对白栏的栏名：用来界定"哪几行算台词"。
 # 钩子行**不是**栏名，所以它落在台词栏里时会被当成台词——这正是要拦的形状。
 _DIALOGUE_FIELD_HEAD = re.compile(r"^台词\s*[:：]")
-_FEED_FIELD_HEADS = re.compile(
-    r"^(总体描述|参考素材引用|分镜|台词|音效\s*/\s*BGM|风格\s*/\s*情绪|负向清单|duration)\s*[:：/]",
-    re.I,
-)
 _SPEAKER_COLON = re.compile(r"^([^：:]{1,16})(?:（[^）]{0,24}）)?[：:](.+)$")
 
 
@@ -797,7 +794,7 @@ def feed_dialogue_lines(text):
         if _DIALOGUE_FIELD_HEAD.match(stripped):
             inside = True
             continue
-        if inside and _FEED_FIELD_HEADS.match(stripped):
+        if inside and is_feed_section(stripped):
             break
         if inside:
             out.append(stripped)
