@@ -27,8 +27,11 @@
 """
 
 import importlib.util
+from pathlib import Path as _TornPath
 import inspect
 import json
+import time
+import threading
 import os
 import re
 import shutil
@@ -2498,10 +2501,42 @@ class PackResolverApiTest(unittest.TestCase):
                 roots.add(node.module.split(".")[0])
         allowed = {"__future__", "argparse", "collections", "dataclasses", "datetime", "functools",
                    "hashlib", "io", "itertools", "json", "math", "os", "pathlib", "re", "stat",
-                   "string", "sys", "textwrap", "typing"}
+                   "string", "sys", "textwrap", "typing",
+                   # `time` 也是标准库：`_load_json` 的撕裂读重试用它 sleep 一次。
+                   # 这条契约断的是"只用标准库、不 import end/AI/locks 以免成环"，不是穷举模块。
+                   "time"}
         self.assertEqual([], sorted(roots - allowed),
                          "pack_resolver 引入了非标准库/项目内模块：%s" % sorted(roots - allowed))
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TornReadTest(unittest.TestCase):
+    """活服务读到"别人正在写的半截 JSON"时不该把项目卡死。
+
+    实测：项目 813f56c83fe6 在 agent 编辑 config/route_packs.json 的几百毫秒窗口里
+    读到截断内容，报 `Expecting ',' delimiter: line 553` 并停住——
+    而那份文件事后 json.load 正常、与 HEAD 一字不差。
+    """
+
+    def test_a_a_genuinely_broken_file_still_raises(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = _TornPath(folder) / "broken.json"
+            path.write_text('{"a": 1,}', encoding="utf-8")
+            with self.assertRaises(pr.PackError) as box:
+                pr._load_json(path)
+            self.assertIn("不是合法 JSON", str(box.exception))
+
+    def test_b_a_torn_read_self_heals_on_the_retry(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = _TornPath(folder) / "packs.json"
+            path.write_text('{"a": 1,', encoding="utf-8")        # 半截
+
+            def finish():
+                time.sleep(0.1)
+                path.write_text('{"a": 1}', encoding="utf-8")    # 写完整
+
+            threading.Thread(target=finish).start()
+            self.assertEqual({"a": 1}, pr._load_json(path))

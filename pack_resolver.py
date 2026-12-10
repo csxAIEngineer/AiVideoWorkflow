@@ -83,6 +83,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 import math
 import re
 from dataclasses import dataclass, field
@@ -244,13 +245,30 @@ _MISSING = _Missing()
 # --------------------------------------------------------------------- 载入
 
 def _load_json(path: Path) -> Any:
+    """读 JSON，坏一次就重读一次。
+
+    为什么不是直接抛：活服务可能读到**别人正在写的半截文件**（实测：项目 813f56c83fe6
+    在 agent 编辑 `config/route_packs.json` 的几百毫秒窗口里读到截断内容，
+    报 `Expecting ',' delimiter: line 553` 并**把项目卡住**——而那份文件从头到尾是好的，
+    git 与 HEAD 一字不差、事后 json.load 也正常）。
+
+    这不是"容错掩盖错误"：真坏了（人或工具写坏了文件）重读一次照样坏，
+    于是仍然抛同一句原话。只有**瞬时撕裂**会被这道重试吃掉。
+    写侧的正解是原子替换（tmp + `os.replace`），但本仓库没有任何生产代码写这个文件，
+    写它的是编辑器/agent，所以只能在读侧兜一手。
+    """
     if not path.is_file():
         raise PackError("缺文件：%s" % path)
-    try:
-        with path.open(encoding="utf-8") as handle:
-            return json.load(handle)
-    except ValueError as exc:
-        raise PackError("%s 不是合法 JSON：%s" % (path, exc))
+    last: ValueError | None = None
+    for attempt in range(2):
+        try:
+            with path.open(encoding="utf-8") as handle:
+                return json.load(handle)
+        except ValueError as exc:
+            last = exc
+            if attempt == 0:
+                time.sleep(0.2)          # 只等一次，够跨过一次编辑器落盘
+    raise PackError("%s 不是合法 JSON：%s" % (path, last))
 
 
 def load_packs(path: Optional[str] = None) -> Dict[str, Any]:
