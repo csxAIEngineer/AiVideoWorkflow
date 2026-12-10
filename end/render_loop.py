@@ -26,6 +26,7 @@ from end.image_store import get_image_store, valid_image_filename
 # from end.render_loop import X 门面；单例与线程管理仍在本模块。
 from end.render.ffmpeg import (
     CAPTION_LIMIT,
+    CLIP_DURATION_TOLERANCE_SECONDS,
     FRAME_HEIGHT,
     FRAME_SIZES,
     FRAME_WIDTH,
@@ -38,16 +39,20 @@ from end.render.ffmpeg import (
     _ass_time,
     _clip_geometry,
     _ffmpeg_bin,
+    _ffprobe_bin,
     _missing_subtitle_glyphs,
     _normalize_join_command,
     build_subtitle_ass,
     burn_joined_subtitles,
+    clip_seconds_ledger,
     display_caption,
     ffmpeg_burn_subtitles,
     ffmpeg_join,
     ffmpeg_tail_clip,
     frame_size,
+    ffprobe_seconds,
     join_clips,
+    media_container_kind,
     resolve_aspect,
     split_caption,
     subtitle_cues,
@@ -1825,6 +1830,539 @@ def provider_tail_frame(task):
     return ""
 
 
+# ------------------------------------------------------- 成片秒数验收（结果门，接在 download 之后）
+#
+# 事故 79e5e6284835：提交 ``duration=45`` + 8 张参考图（厂商侧 ``reference_task_type=reference``），
+# 落盘的 ``outputs/clips/S01.mp4`` 与 ``joined.mp4`` 都是 **30.042s**，没有任何一层发现：
+# ``VideoTask.usage`` 已经跨到 end（``end/remote.py``、``AI/api.py:_video``）却没人持久化，
+# 下载后没有 ffprobe 对账，机检与 P5 信的是分镜写的秒数。代价：一次 20 元的 30 秒片子按 45 秒交付。
+# 下面这组函数把"厂商实际给了多少秒"变成一条会响的门：
+#   * ``submit`` 侧记下这一发**请求**了几秒、带了几个参考素材（``submit_profile``）；
+#   * ``download`` 之后量**实测**秒数并与厂商声明（usage）三方对齐，落进 run_state 的 step；
+#   * 短了 / 长了 / 该测出来却没测出来 → 停在拼接之前并 pause，**不重发**（同参数重发必然还是同一个秒数）。
+# 判据里唯一的常数是 0.5s 的容器容差：实测同一参数的容器时长比请求值多 **+0.042s**
+# （45→45.042、30→30.042，封装写进去的），真事故（45→30）差 15 秒，两个数量级的距离不会误伤。
+
+CLIP_USAGE_SECONDS_KEYS = ("input_video_duration", "fps", "SR", "ratio")
+# 拦下出片的四种判定。``unmeasured`` 只在**这份字节带视频容器签名**（或压根没落盘）时出现：
+# 没有容器签名 = 这本来就不是厂商回的成片（占位 / 非媒体附件），归下载完整性那一层，只留痕
+# 不拦也不编数——老项目与别的平台因此逐位不变。``clamped`` 是**我们自己的账不平**：
+# 稿面秒数与真发出去的秒数不等（提交链路丢了路线身份），云端给得再准也是事故，照拦。
+CLIP_DURATION_ACCEPT_STATUSES = ("short", "over", "unmeasured", "clamped")
+# 落进 ``run_state.steps[镜号].duration_check`` 的固定键位（``skipped`` 也写，值缺就是 ``null``）。
+CLIP_DURATION_CHECK_KEYS = (
+    "status", "kind", "requested", "planned", "actual", "declared", "declared_key", "delta",
+    "tolerance", "reference_task_type", "reference_images", "reference_videos", "video_mode",
+    "file", "container", "present", "size_bytes", "source", "probe_reason")
+
+
+def _fmt_seconds(value):
+    """秒数写成人话：``45.0`` → ``45``、``30.042`` → ``30.042``、没测出来 → ``未记录``。"""
+    if value is None:
+        return "未记录"
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return "未记录"
+    text = "%.3f" % number
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return text or "0"
+
+
+def clip_usage_record(task):
+    """这一发出镜任务的厂商 ``usage`` → 落盘形状。没给 = ``{"recorded": False}``，不造值。"""
+    from end.remote import usage_record
+
+    return usage_record(task)
+
+
+def _usage_clause(usage, declared, declared_key):
+    """文案里"厂商 usage 声明的秒数（若有）"那一句。"""
+    if not isinstance(usage, dict) or not usage.get("recorded"):
+        return "厂商 usage：未记录（这一发没有回 usage，不造值）"
+    others = []
+    for key in CLIP_USAGE_SECONDS_KEYS:
+        if usage.get(key) not in (None, ""):
+            others.append("%s=%s" % (key, usage.get(key)))
+    extras = [str(key) for key in usage
+              if key != "recorded" and key not in CLIP_USAGE_SECONDS_KEYS
+              and key not in ("duration", "output_video_duration", "video_duration")]
+    if declared is None:
+        return "厂商 usage：已记录但没写成片秒数（写了 %s）" % (
+            "、".join(others + extras) if (others or extras) else "空")
+    clause = "厂商 usage：声明 %s=%s 秒" % (declared_key or "output_video_duration",
+                                          _fmt_seconds(declared))
+    if others:
+        clause = "%s（其余 %s）" % (clause, "、".join(others))
+    if extras:
+        clause = "%s，另外写了 %s" % (clause, "、".join(sorted(extras)))
+    return clause
+
+
+def reference_task_type_of(media=None, requested=None):
+    """这一发在厂商侧的 ``reference_task_type``（end 侧读法）。
+
+    真源是 ``AI/qwen_api/video.py:resolve_reference_task_type``——出片链没有显式传这一位，
+    厂商参数由 media 组成推出来：带任一 ``reference_*`` 就是 ``reference``，否则 ``auto``。
+    end 与 AI 是两个进程（``end/minimax_video.py``、``end/trace.py`` 都写着「end must not
+    import AI」），所以这里按同一形状复述一遍，只用于**留痕与文案**，不参与发出去的参数。
+    """
+    text = str(requested or "").strip().lower()
+    if text:
+        return text
+    for item in media or []:
+        role = str((item or {}).get("role") or (item or {}).get("type") or "")
+        if role in ("reference_image", "reference_video", "reference_audio"):
+            return "reference"
+    return "auto"
+
+
+def planned_shot_seconds(spec, shot_id, fallback=None):
+    """稿面秒数：``spec.json`` 上这一镜**写着**几秒。
+
+    必须读原始那一行，不能读 ``collect_steps`` 出来的镜头——``collect_steps`` 没拿到路线身份时
+    会把 45 钳成 30，钳位就此在对比里自我抹平（"计划 30 = 请求 30"），事故恰好被藏进它发生
+    的那一步。读不到才退回调用方给的 ``fallback``。
+    """
+    for row in ((spec or {}).get("shots") or []):
+        if isinstance(row, dict) and str(row.get("id") or "") == str(shot_id):
+            value = row.get("duration")
+            if _is_number(value) and float(value) > 0:
+                return float(value)
+            break
+    if _is_number(fallback) and float(fallback) > 0:
+        return float(fallback)
+    return None
+
+
+def submit_reference_profile(media=None, mode="", continuity="", duration=None, planned=None):
+    """这一发**请求**的形状：请求秒数 + reference_task_type + 参考素材条数。
+
+    秒数只记真发出去的那一份（``current["duration"]``），参考素材条数只记截断之后
+    真进 media 的那一份——``assemble_shot_media`` 之后才是厂商看到的编号顺序。
+    """
+    entries = [item for item in (media or []) if isinstance(item, dict)]
+    images = [item for item in entries if str(item.get("role") or "") == "reference_image"]
+    videos = [item for item in entries if str(item.get("role") or "") == "reference_video"]
+    try:
+        asked = float(duration) if duration not in (None, "") else None
+    except (TypeError, ValueError):
+        asked = None
+    if asked is not None and asked <= 0:
+        asked = None
+    try:
+        want = float(planned) if planned not in (None, "") else None
+    except (TypeError, ValueError):
+        want = None
+    return {
+        "duration": asked,
+        "planned": want if want and want > 0 else asked,
+        "reference_task_type": reference_task_type_of(entries),
+        "reference_images": len(images),
+        "reference_videos": len(videos),
+        "video_mode": mode or "",
+        "continuity": continuity or "",
+    }
+
+
+def _remember_submit_profile(ctx, shot_id, profile):
+    """把这一发的请求形状钉在 step 上：断点续跑（不重走 ``submit``）也查得到。"""
+    with ctx.lock:
+        state = ctx.load_locked()
+        step = state["steps"].get(shot_id) or blank_step("video")
+        state["steps"][shot_id] = step
+        step["submit_profile"] = profile
+        ctx.write_locked()
+
+
+def measure_clip_seconds(path, duration_of=None):
+    """落盘成片的**实测**秒数 → ``(秒数 or None, 测不出的原因, 信源)``。
+
+    顺序：注入的 ``RenderContext.duration_of`` 钩子（``source="injected"``，测试与外部探针走这一位）
+    → ffprobe ``format=duration``（``"ffprobe"``）→ ffmpeg ``-i`` 的 ``Duration:``（``"ffmpeg"``）。
+    信源要带出去：``reconcile_clip_duration`` 只信"真工具从真容器里读出来的秒数"，
+    注入钩子给一个数而文件却不是视频容器时（老夹具、别的探针实现），这条对账不可信 → 只留痕。
+
+    三样都拿不到数就返回原因，由 ``reconcile_clip_duration`` 按"该测出来却没测出来 = 不能验收"
+    处置（同 ``end/asset_io.py`` 那句「测不出来的才不能发」的口径）。
+    """
+    target = Path(path)
+    if duration_of:
+        try:
+            seconds = float(duration_of(target))
+        except Exception as error:                              # noqa: BLE001 探针失败就是测不出
+            return None, "时长探针失败：%s：%s" % (type(error).__name__, error), "injected"
+        if seconds and seconds > 0:
+            return seconds, "", "injected"
+        return None, "时长探针给出了 %r" % (seconds,), "injected"
+    if not target.is_file():
+        return None, "落盘文件不存在：%s" % target.name, ""
+    if target.stat().st_size <= 0:
+        return None, "落盘文件是 0 字节：%s" % target.name, ""
+    probe = _ffprobe_bin()
+    if probe:
+        seconds = ffprobe_seconds(target, ffprobe=probe)
+        if seconds:
+            return seconds, "", "ffprobe"
+    ffmpeg = _ffmpeg_bin()
+    if ffmpeg:
+        seconds = (_clip_geometry(ffmpeg, target) or {}).get("duration")
+        if seconds:
+            return seconds, "", "ffmpeg"
+    missing = []
+    if not probe:
+        missing.append("本机没有 ffprobe")
+    if not ffmpeg:
+        missing.append("本机没有 ffmpeg")
+    if missing:
+        return None, "、".join(missing) + "，读不出 %s 的时长" % target.name, ""
+    return None, "ffprobe 与 ffmpeg 都读不出这条视频的时长（文件 %s 字节）" % (
+        target.stat().st_size if target.is_file() else 0), ""
+
+
+def reconcile_clip_duration(requested=None, actual=None, usage=None, profile=None,
+                            probe_reason="", name="", container="", present=True, source="",
+                            size_bytes=None):
+    """三方对账（请求 / 实测 / 厂商声明）→ 一条判定记录 + 文案。纯函数，不碰盘不碰网络。
+
+    ``status``：``ok``（含容器固有偏差）/ ``short``（少给）/ ``over``（多给）/
+    ``unmeasured``（该测出来却没测出来，拦）/ ``skipped``（没有可比基准，只留痕）。
+    ``short`` 再分两类，这是这条门最要紧的一刀：
+      * ``kind="provider"``——厂商自己就声明只给了这么秒（或没声明，无从翻案）：**云端少给**；
+      * ``kind="storage"``——厂商声明的就是请求值，文件却短了一截：**我们拿到了但没存对**
+        （半截下载 / 转码丢帧 / 写坏文件）。两类修法完全不同，混成一句就等于没查。
+
+    ``container`` / ``present`` 决定"该不该测得出来"：落盘文件带视频容器签名（或压根没落盘，
+    那就是事故）→ 测不出秒数是 ``unmeasured``，拦。字节没有容器签名（占位 / 非媒体附件，
+    老项目与别的平台也落在这里）→ 只留痕，不凭空报错、也不编一个秒数：这一类归下载完整性，
+    报成"秒数事故"只会把真的两条（云端少给 / 没有存对）盖掉。
+    """
+    tolerance = CLIP_DURATION_TOLERANCE_SECONDS
+    data = profile if isinstance(profile, dict) else {}
+    declared_key, declared = (("", None))
+    if isinstance(usage, dict) and usage.get("recorded"):
+        from end.remote import usage_output_claim
+
+        declared_key, declared = usage_output_claim(usage)
+    record = {
+        "requested": None if requested is None else float(requested) if _is_number(requested) else None,
+        "actual": float(actual) if actual is not None and _is_number(actual) else None,
+        "declared": declared,
+        "declared_key": declared_key,
+        "usage": usage if isinstance(usage, dict) else {"recorded": False},
+        "reference_task_type": str(data.get("reference_task_type") or "") or None,
+        "reference_images": data.get("reference_images"),
+        "reference_videos": data.get("reference_videos"),
+        "video_mode": data.get("video_mode") or "",
+        "tolerance": tolerance,
+        "file": name or "",
+        "container": container or "",
+        "present": bool(present),
+        "source": source or "",
+        "size_bytes": size_bytes,
+        "planned": float(data["planned"]) if _is_number(data.get("planned")) else None,
+    }
+    asked = record["requested"]
+    got = record["actual"]
+    shape = "这一发：reference_task_type=%s、参考图 %s 张、参考视频 %s 条" % (
+        record["reference_task_type"] or "未记录",
+        record["reference_images"] if record["reference_images"] is not None else "未记录",
+        record["reference_videos"] if record["reference_videos"] is not None else "未记录",
+    )
+    usage_clause = _usage_clause(record["usage"], declared, declared_key)
+    planned = record["planned"]
+    # 分镜写的秒数 vs 真发出去的秒数：两者不等说明这一发在提交前被钳过位。这条门只管"发出去
+    # 的请求 vs 落盘的成片"，但钳位必须写在同一条文案里——否则一次 45 秒的分镜被按 30 秒提交、
+    # 厂商给回 30.042 秒，对账显示"通过"，交付侧却仍以为自己拿到了一条 45 秒的片子。
+    clamp = ""
+    if planned is not None and asked is not None and abs(planned - asked) > tolerance:
+        clamp = ("**分镜写的是 %s 秒，这一发实际按 %s 秒提交（提交前被钳位，是我们自己减掉的）。**"
+                 "短掉的 %s 秒不是云端减的：提交链路拿不到路线身份时 `clip_limit` 会落回默认包，"
+                 "于是 45 秒的稿子按 30 秒发出去，厂商给回 30 秒、按它的口径完全正确。"
+                 "先查调用方有没有把 locks 传进 `collect_steps`，再谈云端。"
+                 % (_fmt_seconds(planned), _fmt_seconds(asked),
+                    _fmt_seconds(abs(float(planned) - float(asked)))))
+    # 可信信源 = 容器签名（真工具能在真容器上读数），或真工具（ffprobe / ffmpeg）给出的数。
+    # 注入钩子给一个数、字节却不是视频容器（老夹具、外部探针）时这条对账不可信：只留痕不拦，
+    # 免得把"探针说法"当成厂商行为。老项目与别的平台因此逐位不变。
+    trusted = bool(container) or source in ("ffprobe", "ffmpeg")
+    if got is None:
+        if present and not container:
+            record.update({
+                "status": "skipped",
+                "kind": "",
+                "delta": None,
+                "message": (
+                    "这一发没有对账：%s 不是可解析的视频容器（容器签名 无），%s。实测 %s。%s。"
+                    "已按未记录留痕，不当成已验收的秒数，也不在这里编一个数。"
+                    % (record["file"] or "这份字节", probe_reason or "读不出时长",
+                       (_fmt_seconds(got) + " 秒") if got is not None else "未记录", usage_clause)
+                ),
+            })
+            return record
+        record["status"] = "unmeasured"
+        record["kind"] = "probe"
+        record["delta"] = None
+        record["message"] = (
+            "测不出这一发成片的实际秒数：%s。文件 %s（%s，%s 字节）。%s。%s%s"
+            "测不出秒数就不能当已验收交付——停在拼接之前，既不重发也不放行。"
+            % (probe_reason or "ffprobe 与 ffmpeg 都没有读出时长",
+               record["file"] or "未命名",
+               ("容器签名 " + container) if container else "没有视频容器签名",
+               size_bytes if size_bytes is not None else 0,
+               shape, usage_clause + "。", clamp + " " if clamp else "")
+        )
+        return record
+    if not trusted:
+        record.update({
+            "status": "skipped",
+            "kind": "",
+            "delta": None,
+            "message": (
+                "这一发没有对账：实测 %s 秒来自注入探针（%s），而 %s 没有视频容器签名，"
+                "这条数不能当厂商行为。%s。已按未记录留痕。"
+                % (_fmt_seconds(got), source or "unknown", record["file"] or "这份字节", usage_clause)
+            ),
+        })
+        return record
+    if asked is None or asked <= 0:
+        record.update({"status": "skipped", "kind": "", "delta": None,
+                       "message": "这一发没有可比基准（请求秒数未记录），实测 %s 秒只留痕。%s。%s"
+                                  % (_fmt_seconds(got), shape, usage_clause)})
+        return record
+    delta = round(got - asked, 3)
+    record["delta"] = delta
+    gap = "差 %+.3f 秒（容差 ±%s 秒）" % (delta, _fmt_seconds(tolerance))
+    if abs(delta) <= tolerance:
+        # 请求与成片相符，但**稿面秒数与请求不符** → 是我们自己减的，不是云端少给。
+        # 这一格从前只把 clamp 写进 message 然后算"通过"，于是交付侧仍以为拿到 45 秒。
+        # 现在它是一条独立的判定（``clamped`` / ``local``）并计入拦下集：计划值 ≠ 请求值
+        # 本身就是事故，云端给得再准也不能放行一份"我们以为自己发了 45"的成片。
+        record.update({"status": "clamped" if clamp else "ok",
+                       "kind": "local" if clamp else "",
+                       "message": ("" if not clamp else (
+                           "这一发成片对不上稿：请求 %s 秒，落盘成片实测 %s 秒，%s。%s。%s。%s "
+                           "已停在拼接之前并暂停出片：先把路线身份补回提交链路再重跑——"
+                           "没修好之前重发也只会再被钳一次。"
+                           % (_fmt_seconds(asked), _fmt_seconds(got), gap, shape, usage_clause,
+                              clamp)))})
+        return record
+    if delta < 0:
+        if declared is not None and declared >= asked - tolerance:
+            kind = "storage"
+            verdict = (
+                "判定：「不是云端少给，而是我们拿到了却没有存对」——厂商声明这一发给的就是请求的 %s 秒，"
+                "短掉的这一截丢在我们这一侧：半截下载、转码或封装丢帧、写坏文件，都归这一类。"
+                "查下载与转码链，不要重发这一发请求。" % _fmt_seconds(declared)
+            )
+        else:
+            kind = "provider"
+            if declared is not None:
+                verdict = (
+                    "判定：云端少给——厂商 usage 自己就写着这一发只出了 %s 秒，落盘文件与厂商声明相符。"
+                    "短的这一截在云端：提交参数与厂商行为不一致，不是我们存坏了文件。"
+                    % _fmt_seconds(declared)
+                )
+            else:
+                verdict = (
+                    "判定：按落盘文件算云端少给——文件就是厂商给的那一份，短的这一截在云端。"
+                    "usage 没有记录，无法核对厂商当时声明了几秒；要重做就得改参数或换路线，"
+                    "同参数重发只会再拿到 %s 秒。" % _fmt_seconds(got)
+                )
+        record.update({
+            "status": "short",
+            "kind": kind,
+            "message": (
+                "这一发成片短了：请求 %s 秒，落盘成片实测 %s 秒，%s。%s。%s。%s%s"
+                "已停在拼接之前并暂停出片：不自动重试——同样参数再发一次只会拿到同一个秒数，白烧一发。"
+                % (_fmt_seconds(asked), _fmt_seconds(got), gap, shape, usage_clause, verdict,
+                   (" " + clamp) if clamp else "")
+            ),
+        })
+        return record
+    kind = "over"
+    verdict = (
+        "判定：云端多给——比请求的多了这一段。分镜、字幕与 P5 都按 %s 秒排时间轴，"
+        "多出来这一段会让字幕与口型错位，也要核对这一发按几秒计了费。%s"
+        % (_fmt_seconds(asked),
+           ("厂商声明 %s 秒与请求相符，多出来的这一段产生在我们这一侧（转码 / 拼接）。"
+            % _fmt_seconds(declared))
+           if declared is not None and abs(declared - asked) <= tolerance else "")
+    )
+    record.update({
+        "status": "over",
+        "kind": kind,
+        "message": (
+            "这一发成片长了：请求 %s 秒，落盘成片实测 %s 秒，%s。%s。%s。%s%s"
+            "已停在拼接之前并暂停出片：不自动重试——同样参数再发一次只会拿到同一个秒数，白烧一发。"
+            % (_fmt_seconds(asked), _fmt_seconds(got), gap, shape, usage_clause, verdict,
+               (" " + clamp) if clamp else "")
+        ),
+    })
+    return record
+
+
+def _is_number(value):
+    try:
+        return float(value) == float(value)
+    except (TypeError, ValueError):
+        return False
+
+
+def record_clip_acceptance(ctx, step_id, record):
+    """把这条判定落到 ``run_state.steps[<镜号>]``：``usage`` + ``duration_check`` + 实测秒数。
+
+    ``run_state.clip_seconds`` 是给下游（字幕 / P5 / 机检）的一眼可读的那一份：
+    ``{"S01": 30.042}``，测不出来的是 ``null``——缺就是缺，不写请求值冒充。
+    """
+    with ctx.lock:
+        state = ctx.load_locked()
+        step = state["steps"].get(step_id) or blank_step("video")
+        state["steps"][step_id] = step
+        step["usage"] = record.get("usage") or {"recorded": False}
+        step["measured_seconds"] = record.get("actual")
+        # 键位固定、缺值写 ``null``：下游要能分清"测出来是 null"和"这一格根本没跑过"。
+        step["duration_check"] = {key: record.get(key) for key in CLIP_DURATION_CHECK_KEYS}
+        if record.get("status") in CLIP_DURATION_ACCEPT_STATUSES:
+            step["status"] = "failed"
+            step["error"] = record.get("message") or ""
+            state["paused"] = True
+            state["pause_reason"] = record.get("message") or ""
+            state["paused_by"] = "failure"
+            state["current_step"] = step_id
+        seconds = state.get("clip_seconds")
+        if not isinstance(seconds, dict):
+            seconds = {}
+            state["clip_seconds"] = seconds
+        seconds[step_id] = record.get("actual")
+        ctx.write_locked()
+    return state
+
+
+def accept_downloaded_clip(ctx, step_id, task, path, captured=None):
+    """下载完成后这一格的验收：记 usage → 量实测秒数 → 对账 → 该停就停。
+
+    拦下时抛 ``GenerationBlocked``（``run_remote`` 已为它让路，不走 ``on_poll_error`` 的
+    重连重试），并把 ``remote_task_id`` 原样留在 step 上：**绝不重新提交**，那一发已经计过费。
+    """
+    from end.script_review import GenerationBlocked
+
+    usage = clip_usage_record(task)
+    step = ctx.reload_step(step_id, "video") or {}
+    profile = dict(step.get("submit_profile") or {})
+    if captured:
+        for key in ("duration", "reference_task_type", "reference_images",
+                    "reference_videos", "video_mode", "continuity"):
+            if captured.get(key) is not None:
+                profile.setdefault(key, captured.get(key))
+    target = Path(path)
+    requested = profile.get("duration")
+    if requested is None:
+        # 断点续跑没有重走 submit（``submit_once`` 见任务号就返回）：请求秒数退回 spec 上这一镜，
+        # 取法与提交侧同源（``find_shot`` → ``collect_steps``，钳位照样生效）。稿面写的秒数
+        # 另外记一份到 ``planned``，钳过位就会出现在文案里。
+        fresh = read_spec_file(ctx.work_dir)
+        if fresh:
+            current, _shots, _index = find_shot(fresh, step_id, None, locks=_read_locks_safe(ctx.work_dir))
+            if current:
+                requested = current.get("duration")
+            profile.setdefault("planned", planned_shot_seconds(fresh, step_id))
+    actual, reason, source = measure_clip_seconds(target, getattr(ctx, "duration_of", None))
+    try:
+        size = target.stat().st_size if target.is_file() else 0
+    except OSError:
+        size = 0
+    container = media_container_kind(target) if size > 0 else ""
+    record = reconcile_clip_duration(
+        requested=requested,
+        actual=actual,
+        usage=usage,
+        profile=profile,
+        probe_reason=reason,
+        name=target.name,
+        container=container,
+        present=bool(size),
+        source=source,
+        size_bytes=size,
+    )
+    record["probe_reason"] = reason or ""
+    record["path"] = str(target)
+    record_clip_acceptance(ctx, step_id, record)
+    if record["status"] == "ok":
+        ctx.note("秒数对账通过：%s 请求 %s 秒 / 实测 %s 秒（容差 ±%s 秒）%s" % (
+            step_id, _fmt_seconds(record.get("requested")), _fmt_seconds(record.get("actual")),
+            _fmt_seconds(record.get("tolerance")),
+            ("。" + record["message"]) if record.get("message") else ""))
+        return record
+    if record["status"] in CLIP_DURATION_ACCEPT_STATUSES:
+        ctx.emit("成片秒数对账没过：%s" % step_id, "videos", step_id, "error")
+        ctx.note(record.get("message") or "")
+        raise GenerationBlocked(
+            record.get("message") or "成片秒数对账没过",
+            {"ok": False, "status": "paused", "owner": "feed", "technical": True,
+             "reason": record.get("message") or "", "duration_check": record},
+        )
+    ctx.note("秒数对账留痕（未拦）：%s：%s" % (step_id, record.get("message") or record.get("status")))
+    return record
+
+
+def requested_seconds_map(ctx, clips=None):
+    """拼接前用的 ``{clip 路径: 这一发请求的秒数}``（``submit_profile``，断点续跑也在）。"""
+    state = ctx.load_locked()
+    out = {}
+    for step_id, step in (state.get("steps") or {}).items():
+        if not isinstance(step, dict) or step.get("kind") not in (None, "video"):
+            continue
+        profile = step.get("submit_profile")
+        seconds = (profile or {}).get("duration") if isinstance(profile, dict) else None
+        if seconds is None:
+            seconds = (step.get("duration_check") or {}).get("requested") \
+                if isinstance(step.get("duration_check"), dict) else None
+        if seconds is None:
+            continue
+        canonical, _relative = output_paths(ctx.work_dir, step_id, "video")
+        out[str(canonical)] = seconds
+        out[canonical.name] = seconds
+    for clip in clips or []:
+        name = Path(clip).name
+        if str(clip) not in out and name in out:
+            out[str(clip)] = out[name]
+    return out
+
+
+def clip_seconds_map(ctx, clips=None):
+    """拼接前用的 ``{clip 路径: 实测秒数}``（从 run_state 读，只认真秒数）。"""
+    state = ctx.load_locked()
+    steps = state.get("steps") or {}
+    out = {}
+    for step_id, step in steps.items():
+        if not isinstance(step, dict) or step.get("kind") not in (None, "video"):
+            continue
+        seconds = step.get("measured_seconds")
+        if seconds is None:
+            continue
+        canonical, _relative = output_paths(ctx.work_dir, step_id, "video")
+        out[str(canonical)] = seconds
+        out[canonical.name] = seconds
+    for clip in clips or []:
+        name = Path(clip).name
+        if str(clip) not in out and name in out:
+            out[str(clip)] = out[name]
+    return out
+
+
+def measured_clip_seconds(work_dir, step_id=None):
+    """事后查询入口：``run_state.clip_seconds``（或某一镜的实测秒数，缺 → ``None``）。"""
+    state = load_run_state(Path(work_dir))
+    table = state.get("clip_seconds")
+    if not isinstance(table, dict):
+        table = {}
+    if step_id is None:
+        return dict(table)
+    return table.get(step_id)
+
+
 def _fetch_media_bytes(url, limit=_TAIL_FRAME_LIMIT, timeout=20):
     """GET 一张厂商素材 → ``(bytes, 失败原因)``。超上限算失败：半截 JPEG 不进素材位。"""
     request = urllib.request.Request(str(url), headers={"User-Agent": "AiVideo/1.0"})
@@ -2561,6 +3099,9 @@ class RenderContext(object):
             if status in success:
                 try:
                     public_url = download(current, path) or ""
+                except GenerationBlocked:
+                    # 结果门（成片秒数对账）拦下来的：不重连、不重试、也不再提交那一发。
+                    raise
                 except (OSError, RuntimeError) as error:
                     self.on_poll_error(step_id, kind, label, error)
                     continue
@@ -2656,6 +3197,12 @@ class RenderContext(object):
                 self.pause_for_failure(step_id, "join", step.get("error") or "拼接失败")
                 continue
             self.emit("正在拼接成片", "join", step_id, "running")
+            # 拼接前这一格拿得到每一发的**实测**秒数（download 之后量出来的，见
+            # ``accept_downloaded_clip``）。台账随分镜 id 落进 run_state，字幕与 P5 从此
+            # 读真秒数；请求秒数同源，缺就是缺，不拿分镜值冒充实测值。
+            measured = clip_seconds_map(self, clips)
+            asked = requested_seconds_map(self, clips)
+            ledger = clip_seconds_ledger(clips, measured, requested=asked)
             try:
                 with self.lock:
                     state = self.load_locked()
@@ -2664,10 +3211,20 @@ class RenderContext(object):
                     step["attempts"] = self._attempts(step) + 1
                     step["status"] = "running"
                     step["kind"] = "join"
+                    step["duration_ledger"] = ledger
                     state["current_step"] = step_id
                     state["phase"] = "join"
                     self.write_locked()
-                join_clips(clips, path, self.joiner, self.aspect)
+                rows = []
+                join_clips(clips, path, self.joiner, self.aspect, measured=measured, report=rows)
+                if rows:
+                    # 去重之后真正进 concat 的那一份列表为准（同一路径不会拼两遍）。
+                    with self.lock:
+                        state = self.load_locked()
+                        step = state["steps"].get(step_id) or blank_step("join")
+                        state["steps"][step_id] = step
+                        step["duration_ledger"] = rows[0]
+                        self.write_locked()
             except (OSError, RuntimeError) as error:
                 reason = str(error)
                 with self.lock:
@@ -2756,7 +3313,7 @@ class RenderContext(object):
                 title = ""
                 if fresh:
                     from end.locks import read_locks
-                    _assets, fresh_shots = collect_steps(fresh, locks=read_locks(self.work_dir) if getattr(self, "work_dir", None) else None)
+                    _assets, fresh_shots = collect_steps(fresh, locks=_read_locks_safe(self.work_dir) if getattr(self, "work_dir", None) else None)
                     by_id = {shot["id"]: shot for shot in fresh_shots}
                     title = str(fresh.get("title") or "")
                 current_shots = [by_id.get(shot["id"], shot) for shot in shots]
@@ -2834,7 +3391,7 @@ class RenderContext(object):
             if self._attempts(step) >= MAX_ATTEMPTS and step.get("status") == "failed":
                 self.pause_for_failure(step_id, "subtitles", step.get("error") or "写出字幕失败")
                 continue
-            shots = shots_for_subtitles(self.work_dir, shots, spec)
+            shots = shots_for_subtitles(self.work_dir, shots, spec, locks=_read_locks_safe(self.work_dir))
             for shot in shots:
                 clip, _relative = output_paths(self.work_dir, shot["id"], "video")
                 if clip.is_file() and clip.stat().st_size > 0:
@@ -2910,19 +3467,35 @@ def read_spec_file(work_dir, fallback=None):
     return fallback if isinstance(fallback, dict) else None
 
 
-def find_asset(spec, asset_id, fallback):
+def find_asset(spec, asset_id, fallback, locks=None):
     if spec:
-        assets, _shots = collect_steps(spec)
+        assets, _shots = collect_steps(spec, locks=locks)
         for item in assets:
             if item["id"] == asset_id:
                 return item
     return fallback
 
 
-def find_shot(spec, shot_id, fallback):
+def _read_locks_safe(work_dir):
+    """读项目锁（拿不到就返回 {}）。
+
+    为什么要包一层：`collect_steps` 缺身份时会把 45 秒钳成 30（实测事故 79e5e6284835），
+    所以这些"重新读一遍 spec 再算"的路径**必须**带身份；而锁文件本身可能不存在
+    （老项目、半路夹具），那种情况宁可走显式降级 + 一次性 warning，
+    也不要在出片中途炸一个 NameError/ImportError。
+    """
+    try:
+        from end.locks import read_locks
+
+        return read_locks(work_dir) or {}
+    except Exception:      # noqa: BLE001（读不到锁 = 显式降级，由配额那侧发一次性 warning）
+        return {}
+
+
+def find_shot(spec, shot_id, fallback, locks=None):
     shots = []
     if spec:
-        _assets, shots = collect_steps(spec)
+        _assets, shots = collect_steps(spec, locks=locks)
         for index, item in enumerate(shots):
             if item["id"] == shot_id:
                 return item, shots, index
@@ -2931,12 +3504,12 @@ def find_shot(spec, shot_id, fallback):
     return None, [], 0
 
 
-def shots_for_subtitles(work_dir, shots, spec=None):
+def shots_for_subtitles(work_dir, shots, spec=None, locks=None):
     """Burn the script currently on disk. Finished runs never reach this."""
     fresh = read_spec_file(work_dir, spec)
     if not fresh:
         return shots
-    _assets, fresh_shots = collect_steps(fresh)
+    _assets, fresh_shots = collect_steps(fresh, locks=locks)
     if not fresh_shots:
         return shots
     groups = assign_dialogues(fresh, fresh_shots)
@@ -3548,7 +4121,8 @@ def run_local_pipeline(
 
         def submit(key, asset_id=asset["id"], fallback=asset):
             del key
-            current = find_asset(read_spec_file(ctx.work_dir, spec), asset_id, fallback)
+            current = find_asset(read_spec_file(ctx.work_dir, spec), asset_id, fallback,
+                                  locks=_read_locks_safe(ctx.work_dir))
             urls = image_input_urls(ctx, current)
             image = urls or None
             size = None
@@ -3654,7 +4228,8 @@ def run_local_pipeline(
 
         def submit(key, shot_id=shot["id"], fallback=shot, index=index):
             fresh = read_spec_file(ctx.work_dir, spec)
-            current, fresh_shots, shot_index = find_shot(fresh, shot_id, fallback)
+            current, fresh_shots, shot_index = find_shot(fresh, shot_id, fallback,
+                                                 locks=project_locks)
             if fresh and fresh_shots:
                 spoken_groups = assign_dialogues(fresh, fresh_shots)
                 spoken = spoken_groups[shot_index] if shot_index < len(spoken_groups) else []
@@ -3796,6 +4371,14 @@ def run_local_pipeline(
                 _record_media_failures(spec, numbering)
                 log.warning("参考素材编号与 media 分叉（%s）：%s", shot_id,
                             "；".join(str(item.line())[:120] for item in numbering[:2]))
+            # 结果门的输入：这一发**请求**了几秒、真带出去几个参考素材。写在截断与重签之后，
+            # 所以记的就是厂商看到的那一份；``captured`` 让同一轮 download 不必回读 run_state，
+            # 落进 step 的 ``submit_profile`` 让断点续跑（``submit`` 不再走）也查得到。
+            profile = submit_reference_profile(
+                media=media, mode=mode, continuity=continuity, duration=current["duration"],
+                planned=planned_shot_seconds(fresh, shot_id, fallback.get("duration")))
+            captured.update(profile)
+            _remember_submit_profile(ctx, shot_id, profile)
             return cr.submit_video(
                 text,
                 model=VIDEO_MODE_MODELS[mode],
@@ -3822,6 +4405,9 @@ def run_local_pipeline(
             provider_url = getattr(task, "url", "") or ""
             # 厂商尾帧随这一发一起记下来：本地抽帧用的是它，不是 24h 之后就过期的厂商地址。
             captured["tail_frame"] = provider_tail_frame(task)
+            # 结果门（**在上传之前**）：usage 落盘 + 实测秒数对账。没过就不上传、不记 done，
+            # 也不重发——停在拼接之前等人改参数或换路线。
+            accept_downloaded_clip(ctx, shot_id, task, path, captured)
             return _publish_generated_clip(ctx, path, provider_url)
 
         ctx.run_remote(

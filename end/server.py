@@ -1174,13 +1174,20 @@ def _hold_technical(project, decision):
     pipeline["semantic_owner"] = owner
     pipeline["report"] = decision.get("reason") or ""
     pipeline["repair"] = pipeline["report"]
-    # 前缀必须分情况：escalate 不是"技术校验没过"，而是"分镜里有一镜超上限、封装层无处下刀"。
-    # 用旧前缀会把一条结构问题说成一次校验失败，用户会去点"根据建议修改"（那是封装层返修），
-    # 而该改的是 P3 的镜头表。
+    # 前缀必须按"停在哪一步"分三类，混成一句就会把人指去错误的方向：
+    #   · `packing_escalate` —— 分镜里有一镜超上限、封装层无处下刀。这是**结构问题**，
+    #     说成"技术校验没过"，用户就会点「根据建议修改」（那是封装层返修），而该改的是 P3 镜头表。
+    #   · `clip_duration` —— 已经提交、也下载回来了，才发现秒数不对。**钱已经花了**，
+    #     说"没有继续出图"会让人以为重试能解决，而重试只会再拿到同一个秒数。
+    #   · 其余 —— 出图前的文件/提示词校验失败，确实还没花出片的钱。
     if decision.get("packing_escalate"):
         reply = str(decision.get("reason") or "").strip() or "单元划分退回 P3 分镜。"
+    elif decision.get("clip_duration"):
+        reply = ("成片秒数对账没过：这一发已经提交并下载回来了，钱已花，"
+                 "问题在秒数而不是参数格式。\n" + (decision.get("reason") or ""))
     else:
-        reply = "出图前的技术校验没过。没有调用出片语义审查，也没有继续出图。\n" + (decision.get("reason") or "")
+        reply = ("出图前的技术校验没过。没有调用出片语义审查，也没有继续出图。\n"
+                 + (decision.get("reason") or ""))
     options = ["根据建议修改"]
     question = {"id": owner, "kind": "single", "reply": reply, "options": options, "cards": []}
     messages = list(project.get("messages") or [])

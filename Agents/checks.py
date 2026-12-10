@@ -115,6 +115,32 @@ def check_storyboard_draft(text, state=None):
     return report(errors, needs_human=storyboard_stops_for_person(joined))
 
 
+def _project_spec(state):
+    """返修环里的账本：`spec.json` 里的 `packing_failures`。
+
+    为什么必须在这里读：`check_feed_draft` 把稿子写成**临时文件**再跑机检，
+    `gates.load_project_spec` 那套「从机检文件位置回推项目 spec.json」在这一路**必然失效**
+    ——于是 intake / board / board_numbering / submit_media 四本账在返修环里全部隐形，
+    模型看不到"为什么没过"，只能凭上一稿措辞猜。这正是 F1 那类振荡的燃料。
+
+    用 stdlib 直接读，不 import `end.*`：`Agents → end` 是冻结的跨层边
+    （`tests/import_baseline.json` 只减不增）。读不到 / 非 dict → `{}`，行为与改前相同。
+    """
+    import json
+    import os
+
+    folder = str((state or {}).get("project_folder") or "").strip()
+    if not folder:
+        return {}
+    target = os.path.join(folder, "spec.json")
+    try:
+        with open(target, encoding="utf-8") as handle:
+            data = json.load(handle)
+    except Exception:      # noqa: BLE001（老项目 / 还没落盘 / 坏 JSON：都按"没有账"走）
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 def check_feed_draft(text, state=None):
     """H3 ``check_feed`` / ``validate_prompt``, plus duration, style, and shot skeleton.
 
@@ -155,6 +181,7 @@ def check_feed_draft(text, state=None):
             (state.get("locks") or {}).get("model"),
             mode,
             (state.get("locks") or {}).get("track") or "1",
+            spec=_project_spec(state),
         )
     finally:
         try:
