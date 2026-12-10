@@ -348,7 +348,7 @@ class TimeoutCase(WatchdogCase):
         thread = None
         try:
             def gated(self):
-                events.append("gate")
+                events.append(("gate", threading.get_ident()))
                 seen.append(1)
                 return original(self)
 
@@ -357,12 +357,19 @@ class TimeoutCase(WatchdogCase):
                 real_poll = vendor.poll
 
                 def counted_poll(task_id, *a, **kw):
-                    events.append("poll")
+                    events.append(("poll", threading.get_ident()))
                     return real_poll(task_id, *a, **kw)
 
                 vendor.poll = counted_poll
                 thread, _box = self.start(ctx, vendor, pid=pid)
                 self.assertTrue(spin(lambda: len(vendor.polls) >= 3))
+                # **停机必须在 patch 还生效时做完。** 否则线程收尾时的那一次 poll 会记进
+                # events，而 `poll_slot` 的类补丁已经撤掉、不会记 gate —— 断言就会看到
+                # 一条"没闸的查询"。实测复现过：5 次闸 / 6 次查询，末尾 poll、poll 相邻，
+                # 且全部来自同一个线程（不是并发）。
+                rl.request_stop(pid)
+                gate_for(pid).resume()
+                thread.join(5)
         finally:
             rl.request_stop(pid)
             gate_for(pid).resume()
@@ -381,7 +388,10 @@ class TimeoutCase(WatchdogCase):
         gates, polls = len(seen), len(vendor.polls)
         unguarded = []
         for index, event in enumerate(events):
-            if event == "poll" and (index == 0 or events[index - 1] != "gate"):
+            kind = event[0] if isinstance(event, tuple) else event
+            prev = events[index - 1] if index else None
+            prev_kind = prev[0] if isinstance(prev, tuple) else prev
+            if kind == "poll" and (index == 0 or prev_kind != "gate"):
                 unguarded.append(index)
         self.assertEqual([], unguarded,
                          "有查询没先过一次闸（序列位置 %s）：%s｜合计 %s 次闸 / %s 次查询"
