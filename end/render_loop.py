@@ -398,22 +398,31 @@ def freshen_media_entries(entries):
         from end.asset_io import freshen_media_entries as _fresh
 
         return _fresh(entries or [])
-    except Exception as error:                                  # noqa: BLE001
+    except (ImportError, OSError, AttributeError) as error:
+        # 只兜"环境缺件"这一类（没有 store、路径不可用、老平台对象没这个方法）。
+        # **SyntaxError / NameError / TypeError 一律照原样抛**：那是代码坏了。
+        # 上一版用裸 Exception 兜住了一次瞬时语法错误，表现是一行 warning 然后**放行**——
+        # 一道会因为代码写坏而静默通过的闸门，比没有闸门更危险：它让人以为防住了。
         if not entries:
             return entries, []
-        log.warning("素材时效闸门没跑起来：%s", str(error)[:120])
+        log.warning("素材时效闸门没跑起来（环境缺件，留痕放行）：%s", str(error)[:120])
         return entries, []
 
 
-def audit_reference_numbering(prompt, media, scope="", context=""):
+def audit_reference_numbering(prompt, media, scope="", context="", assets=None, route=None):
     """编号 ↔ media 顺序对账。取不到实现时返回 ``[]``（不假装通过，也不误伤提交）。"""
     try:
         from end.board_shots import audit_reference_numbering as _audit
         from end.board_shots import OWNER_FEED
 
-        return _audit(prompt, media, scope=scope, owner=OWNER_FEED, context=context)
-    except Exception as error:                                  # noqa: BLE001
-        log.warning("编号对账没跑起来：%s", str(error)[:120])
+        # `assets` / `route` 必须传：不传时生产层问不出图册与配额，
+        # 三条话术只能降级成"未挂"这一种说法，**"被上限截断"永远说不出口**——
+        # 而这两种的修法完全不同（删引用/回 P3 挂 vs 减引用或换路线）。
+        return _audit(prompt, media, scope=scope, owner=OWNER_FEED, context=context,
+                      assets=assets, route=route)
+    except (ImportError, OSError, AttributeError) as error:
+        # 同上：只兜环境缺件。代码坏了必须抛——不能让"对账没跑"看起来像"对账通过"。
+        log.warning("编号对账没跑起来（环境缺件，本次不记账）：%s", str(error)[:120])
         return []
 
 
@@ -1916,6 +1925,88 @@ def reference_task_type_of(media=None, requested=None):
         if role in ("reference_image", "reference_video", "reference_audio"):
             return "reference"
     return "auto"
+
+
+def guard_planned_vs_requested(current, locks, shot_id):
+    """只拦一种签名：**同一份封装单元、同一套代码，只因为拿没拿到路线身份而算出不同秒数**。
+
+    判据是"用正确身份重算一遍"：`_duration_from_feed(unit_prompt, locks=真 locks)`
+    与本次要发的 `current["duration"]` 不等 → 说明那个值是某条**没带 locks** 的路径
+    算出来的（实测就是 `find_shot` 里的 `collect_steps(spec)`），于是这一发会把
+    稿面 45 秒按 30 秒发出去。这不是厂商行为，是我们自己减的，而且**发之前就知道**，
+    所以没有任何理由花一发 45 秒的钱去证明它。
+
+    为什么不用"稿面值 vs 请求值"直接比：稿面本身超窗（上游 P3 写错）时，
+    请求值就该是窗内值，那种不等是**四道门与 `feed_duration_failures` 的职责**，
+    在这里拦等于越权，还会把大量合法夹具打成假事故（实测 25 条红）。
+    """
+    prompt = str((current or {}).get("prompt") or "")
+    asked = (current or {}).get("duration")
+    if not prompt or asked in (None, ""):
+        return
+    from end.script_review import GenerationBlocked
+    from end.workflow_from_spec import _duration_from_feed
+
+    try:
+        expected = _duration_from_feed(prompt, locks=locks or {})
+    except Exception:      # noqa: BLE001（算不出就没有基准，不凭空拦；下载后那道门仍在）
+        return
+    if expected is None:
+        return
+    if abs(float(expected) - float(asked)) <= CLIP_DURATION_TOLERANCE_SECONDS:
+        return
+    raise GenerationBlocked({
+        "ok": False,
+        "status": "paused",
+        "owner": "feed",
+        "technical": True,
+        "clip_duration": True,
+        "reason": (
+            "这一发在提交前就被拦下：同一份封装单元，带路线身份重算是 %s 秒，"
+            "这次要按 %s 秒发（差 %s 秒）。这不是厂商行为，是提交链路里有一步"
+            "没把 locks 传给 `collect_steps`，`clip_limit` 因此落回默认包。"
+            "先修调用方再重跑——发出去也只是花一发钱证明同一个不等式。" % (
+                _fmt_seconds(expected), _fmt_seconds(asked),
+                _fmt_seconds(abs(float(expected) - float(asked)))))
+    })
+
+
+
+    """稿面秒数 ≠ 本次请求秒数（超容差）→ 不发这一发。
+
+    为什么必须在提交前：钳位是**我们这边**的问题（`collect_steps` 拿不到路线身份时
+    `clip_limit` 落回默认包），下载后的对账只能告知"钱已经花了"。
+    而 `profile` 里的 `planned` 读的是 `spec.json` 原始那一行（不是钳后的镜头值），
+    所以这里看得见钳位本身，不会像上一版那样在发生那一步自我抹平。
+
+    只拦这一类（计划与请求不等）。稿面本身超窗是上游 P3/P4 的事，由四道门与
+    `feed_duration_failures` 判，这里不越权——但文案会指出去哪查。
+    """
+    planned = (profile or {}).get("planned")
+    asked = (profile or {}).get("duration")
+    # 两者必须同粒度：**封装单元**的稿面值 vs 本次请求值。
+    # 从前这里读 `spec["shots"]` 里同名第一条——那是**分镜单镜**的秒数（如 7 秒），
+    # 而提交单位是一个单元（45 秒），粒度不同会在真实项目上大面积误报
+    # （实测 25 条既有测试红就是这个原因，不是它们钉着旧行为）。
+    if planned is None or asked is None:
+        return
+    if abs(float(planned) - float(asked)) <= CLIP_DURATION_TOLERANCE_SECONDS:
+        return
+    raise GenerationBlocked({
+        "ok": False,
+        "status": "paused",
+        "owner": "feed",
+        "technical": True,
+        "clip_duration": True,
+        "reason": (
+            "这一发在提交前就被拦下：稿面写 %s 秒，这次要按 %s 秒发（差 %s 秒）。"
+            "这不是厂商行为，是我们自己在提交链路里减掉了这一截——"
+            "`collect_steps` 拿不到路线身份时 `clip_limit` 会落回默认包。"
+            "先查调用方有没有把 locks 传进来；没修好之前不发，"
+            "因为发出去也只是花一发钱证明同一个不等式。" % (
+                _fmt_seconds(planned), _fmt_seconds(asked),
+                _fmt_seconds(abs(float(planned) - float(asked)))))
+    })
 
 
 def planned_shot_seconds(spec, shot_id, fallback=None):
@@ -4366,7 +4457,9 @@ def run_local_pipeline(
             if ttl_report:
                 log.warning("素材地址时效闸门（镜头 %s）：%s", shot_id, ttl_report)
             numbering = audit_reference_numbering(
-                text, media, scope="镜头 %s" % shot_id, context="提交前对账")
+                text, media, scope="镜头 %s" % shot_id, context="提交前对账",
+                assets=(spec or {}).get("assets"),
+                route=project_locks or (spec or {}).get("locks"))
             if numbering:
                 _record_media_failures(spec, numbering)
                 log.warning("参考素材编号与 media 分叉（%s）：%s", shot_id,
@@ -4376,9 +4469,15 @@ def run_local_pipeline(
             # 落进 step 的 ``submit_profile`` 让断点续跑（``submit`` 不再走）也查得到。
             profile = submit_reference_profile(
                 media=media, mode=mode, continuity=continuity, duration=current["duration"],
-                planned=planned_shot_seconds(fresh, shot_id, fallback.get("duration")))
+                planned=(current or {}).get("planned_duration")
+                or planned_shot_seconds(fresh, shot_id, fallback.get("duration")))
             captured.update(profile)
             _remember_submit_profile(ctx, shot_id, profile)
+            # **提交前**就把钳位拦下来。下载后那道对账是对的，但它发现得太晚：
+            # 稿面 45 被压成 30 发出去、厂商给回 30、钱已经花了才发现"对不上稿"。
+            # 这里 planned 与请求值都是刚算出来的现成数，没有任何理由花一发 45 秒的钱
+            # 去证明同一个不等式。下载后那道门保留（它管"云端真给了几秒"，这里管不到）。
+            guard_planned_vs_requested(current, project_locks, shot_id)
             return cr.submit_video(
                 text,
                 model=VIDEO_MODE_MODELS[mode],

@@ -30,6 +30,11 @@ _INNER_PUNCT = "，。、；："
 # import，且 tests/test_tail_clip.py 钉的是「值 15 + 两处同一个对象」。
 REFERENCE_VIDEO_TOTAL_LIMIT_SECONDS = reference_video_total_limit() or 15
 REFERENCE_VIDEO_TAIL_SECONDS = REFERENCE_VIDEO_TOTAL_LIMIT_SECONDS
+# 成片秒数对账的容器容差（秒）：实测同一参数的容器时长比请求值多 **+0.042s**
+# （45→45.042、30→30.042），这是封装写进去的，不是厂商少给。阈值必须容忍它，
+# 又要抓得住"请求 45 实拿 30"这种真事故，所以取 0.5s：比固有偏差大一个量级、比任何
+# 一档计费秒数小一个量级。
+CLIP_DURATION_TOLERANCE_SECONDS = 0.5
 
 
 def _ffmpeg_bin():
@@ -59,6 +64,149 @@ def _clip_geometry(ffmpeg, path):
         hours, minutes, secs = duration.groups()
         seconds = int(hours) * 3600 + int(minutes) * 60 + float(secs)
     return {"duration": seconds, "has_audio": "Audio:" in text}
+
+
+def _ffprobe_bin():
+    """ffprobe 与 ffmpeg 同目录装（``_ffmpeg_bin`` 找到的话它的兄弟就是 ffprobe）。"""
+    for candidate in (
+        shutil.which("ffprobe"),
+        str(Path.home() / ".local" / "bin" / "ffprobe"),
+        "/opt/homebrew/bin/ffprobe",
+        "/usr/local/bin/ffprobe",
+    ):
+        if candidate and Path(candidate).is_file():
+            return candidate
+    ffmpeg = _ffmpeg_bin()
+    if ffmpeg:
+        sibling = Path(ffmpeg).parent / "ffprobe"
+        if sibling.is_file():
+            return str(sibling)
+    return None
+
+
+def ffprobe_seconds(path, ffprobe=None):
+    """实测容器时长（秒）。测不出来返回 ``None``，**不抛也不编一个数**。
+
+    ``ffprobe`` 传空串 = 调用方已确认本机没有 ffprobe（不再自己找）；不传（``None``）才现找。
+
+    用 ``format=duration``：这是封装层写的总时长，正是"厂商到底给了多少秒"要对的那一位
+    （``+0.042s`` 的固有偏差就来自它）。``N/A``（无 moov 总时长的流式文件）与坏值都给 None，
+    由调用方决定要不要再退到 ``_clip_geometry``。
+    """
+    target = Path(path)
+    if not target.is_file() or target.stat().st_size <= 0:
+        return None
+    probe = _ffprobe_bin() if ffprobe is None else ffprobe
+    if not probe:
+        return None
+    try:
+        proc = subprocess.run(
+            [probe, "-v", "error", "-show_entries", "format=duration",
+             "-of", "default=noprint_wrappers=1:nokey=1", str(target)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=60,
+        )
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    if proc.returncode != 0:
+        return None
+    text = (proc.stdout or "").strip()
+    if not text or text.upper() in ("N/A", "NONE"):
+        return None
+    try:
+        seconds = float(text.splitlines()[0].strip())
+    except (TypeError, ValueError, IndexError):
+        return None
+    return seconds if seconds > 0 else None
+
+
+# 视频封装的文件头签名：有它才说明"这该是一条能测出秒数的视频"。
+_CONTAINER_MAGICS = (
+    ("webm/mkv", b"\x1a\x45\xdf\xa3"),
+    ("flv", b"FLV"),
+    ("avi", b"RIFF"),
+    ("mpeg-ps", b"\x00\x00\x01\xba"),
+)
+
+
+def media_container_kind(path):
+    """这份字节像不像一个视频容器 → ``mp4`` / ``webm/mkv`` / …；不像 → ``""``。
+
+    存在的意义只有一件事：把"**该测出来却没测出来**"（损坏的成片，必须拦）和
+    "这本来就不是厂商回的视频字节"（占位文件、非媒体附件）分成两类，不混成一句"测不出"。
+    """
+    try:
+        target = Path(path)
+        if not target.is_file():
+            return ""
+        with target.open("rb") as handle:
+            head = handle.read(64)
+    except OSError:
+        return ""
+    if len(head) >= 12 and head[4:8] == b"ftyp":
+        return "mp4"
+    for name, magic in _CONTAINER_MAGICS:
+        if head[:len(magic)] == magic:
+            return name
+    return ""
+
+
+def clip_seconds_ledger(clips, measured=None, requested=None):
+    """拼接前的秒数台账：把每一发**实测**秒数按拼接顺序排好。
+
+    ``measured`` / ``requested`` 都是 ``{clip 路径: 秒数}``（键也认文件名）；没有实测值
+    （键缺失或值为 ``None``）就记 ``None``，绝不拿请求秒数顶上。返回的形状是给 run_state 用的，
+    字幕 / P5 读同一份：
+
+        ``{"per_clip": [{"file", "seconds", "requested"}], "measured": [...], "missing": [...],
+           "measured_total", "requested_total", "clip_count", "tolerance"}``
+    """
+    def _lookup(table, clip):
+        if not table:
+            return None
+        value = table.get(str(Path(clip)))
+        if value is None:
+            value = table.get(Path(clip).name)
+        return value
+
+    rows = []
+    missing = []
+    total = 0.0
+    asked_total = 0.0
+    have_all = bool(measured)
+    have_asked = False
+    for clip in clips or []:
+        seconds = _lookup(measured, clip)
+        try:
+            wanted = _lookup(requested, clip)
+            wanted = float(wanted) if wanted is not None else None
+        except (TypeError, ValueError):
+            wanted = None
+        if wanted is not None and wanted > 0:
+            asked_total += wanted
+            have_asked = True
+        if seconds is None:
+            have_all = False
+            missing.append(Path(clip).name)
+        else:
+            try:
+                total += float(seconds)
+            except (TypeError, ValueError):
+                have_all = False
+                missing.append(Path(clip).name)
+                seconds = None
+        rows.append({"file": Path(clip).name, "seconds": seconds, "requested": wanted})
+    return {
+        "per_clip": rows,
+        "measured": [row["seconds"] for row in rows if row["seconds"] is not None],
+        "missing": missing,
+        "measured_total": round(total, 3) if (have_all and rows) else None,
+        "requested_total": round(asked_total, 3) if (have_asked and rows) else None,
+        "clip_count": len(rows),
+        "tolerance": CLIP_DURATION_TOLERANCE_SECONDS,
+    }
 
 
 def ffmpeg_tail_clip(source, dest, seconds=REFERENCE_VIDEO_TOTAL_LIMIT_SECONDS):
@@ -428,7 +576,15 @@ def burn_joined_subtitles(joined, ass_path, burner=None, source=None):
     return joined
 
 
-def join_clips(clips, target, joiner=None, aspect=""):
+def join_clips(clips, target, joiner=None, aspect="", measured=None, report=None):
+    """拼接。``measured`` 是每发的**实测秒数**（``{clip: 秒}``，测不出的缺项就是缺项）。
+
+    实测秒数在**拼接之前**必须在这一步可见：这里先把重复路径去掉（真正进 concat 的就是去重后
+    那一份），再按拼接顺序排出台账，用 ``report`` 那个列表带出来给调用方落 run_state
+    （形状同 ``end.workflow_from_spec.assemble_steps(report=...)``）。字幕与 P5 从此读真秒数，
+    而不是分镜写的秒数——30.042 秒的片段拼完仍被当 45 秒交付，就是这么漏掉的。
+    工艺本身不吃这份数据，``measured`` 缺省（老调用方 / 老项目）时行为与改动前逐位相同。
+    """
     target = Path(target)
     target.parent.mkdir(parents=True, exist_ok=True)
     # Same clip path twice means the same generated file plays twice in a row.
@@ -441,6 +597,10 @@ def join_clips(clips, target, joiner=None, aspect=""):
         seen.add(key)
         unique.append(clip)
     clips = unique
+    if measured is not None or report is not None:
+        row = clip_seconds_ledger(clips, measured)
+        if report is not None:
+            report.append(row)
     if len(clips) == 1:
         source = Path(clips[0])
         if source.resolve() != target.resolve():

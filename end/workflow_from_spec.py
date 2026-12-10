@@ -137,6 +137,24 @@ _FEED_CUT = re.compile(
 )
 
 
+def feed_declared_seconds(prompt):
+    """封装单元**自己声明**的秒数（`duration: N` 那一行），**不钳位、不兜底**。
+
+    为什么单独要这一格：`_duration_from_feed` 会按路线窗钳位，所以它的返回值
+    既可能是稿面原值也可能是钳后的值——拿它当"计划"去和"请求"比，
+    钳位就在比较发生之前被抹平了（这正是上一版 `planned` 的错）。
+    这里只回答一个问题：**稿子上写的是几秒**。读不到 → None（不编）。
+    """
+    match = re.search(r"(?m)^duration\s*:\s*(\d+)\s*$", str(prompt or ""))
+    if not match:
+        return None
+    try:
+        value = int(match.group(1))
+    except (TypeError, ValueError):
+        return None
+    return float(value) if value > 0 else None
+
+
 def _duration_from_feed(prompt, model=None, locks=None, report=None):
     """H3 feed units declare length as ``duration: N``. One unit = one API call.
 
@@ -497,6 +515,9 @@ def assemble_steps(spec, locks=None, report=None, stale_notes=None):
                     "duration": feed_duration
                     if feed_duration is not None
                     else int((template or {}).get("duration") or MIN_SECONDS),
+                    # 钳位前的稿面值。提交前拦截与下载后对账都吃这一格——
+                    # 用 `duration` 自己比自己是看不出钳位的。
+                    "planned_duration": feed_declared_seconds(unit),
                     "prompt": unit,
                     "dialogue": unit_dialogue,
                     "narration": unit_narration,

@@ -2,6 +2,56 @@
 
 from end.ai_client import RemoteError, await_job, call
 
+# 厂商 ``usage`` 里按秒计费要用的那几位（原样存，不换算、不补默认值）。
+# 名字照厂商回体：``duration`` / ``output_video_duration`` / ``input_video_duration`` /
+# ``fps`` / ``SR`` / ``ratio``。表外的键也一并留着——事后要查的就是"它当时到底写了什么"。
+USAGE_FIELDS = ("duration", "output_video_duration", "input_video_duration", "fps", "SR", "ratio")
+# usage 里"这一发**成片**给了几秒"的候选键，按优先级。``input_video_duration`` 不在列：
+# 那是参考视频的秒数，拿它当成片秒数会把 extend 那一支对账对反。
+USAGE_OUTPUT_KEYS = ("output_video_duration", "duration", "video_duration")
+
+
+def usage_record(task):
+    """把这一发出镜任务的 ``usage`` 落成可查的形状。
+
+    厂商没给（老项目 / 别的平台 / 老 ``VideoTask`` 根本没有这个属性）→ ``{"recorded": False}``，
+    **一个字段都不编**：与前端 ``ROUTE_UNRECORDED_TEXT`` 同一纪律，宁可说未记录，
+    也不拿 0 或请求秒数冒充厂商声明值——冒充一次，"厂商真给了 45"和"我们不知道给没给"就混了。
+    """
+    raw = getattr(task, "usage", None)
+    if raw is None and isinstance(task, dict):
+        raw = task.get("usage")
+    if not isinstance(raw, dict) or not raw:
+        return {"recorded": False}
+    record = {"recorded": True}
+    for key in USAGE_FIELDS:
+        if raw.get(key) not in (None, ""):
+            record[key] = raw.get(key)
+    for key, value in raw.items():
+        name = str(key)
+        if name not in record and value not in (None, ""):
+            record[name] = value
+    return record
+
+
+def usage_output_claim(usage):
+    """``(键名, 秒数)``：厂商在 usage 里用哪一位声明了成片秒数。没声明 → ``("", None)``。"""
+    if not isinstance(usage, dict) or not usage.get("recorded"):
+        return "", None
+    for key in USAGE_OUTPUT_KEYS:
+        try:
+            seconds = float(usage.get(key))
+        except (TypeError, ValueError):
+            continue
+        if seconds > 0:
+            return str(key), seconds
+    return "", None
+
+
+def usage_output_seconds(usage):
+    """厂商在 usage 里声明的**成片**秒数。没声明 → ``None``（不猜、不按请求值补）。"""
+    return usage_output_claim(usage)[1]
+
 
 class RemoteTask(object):
     def __init__(self, payload):
@@ -149,4 +199,9 @@ __all__ = [
     "RemoteImageClient",
     "RemoteTask",
     "RemoteVideoClient",
+    "USAGE_FIELDS",
+    "USAGE_OUTPUT_KEYS",
+    "usage_output_claim",
+    "usage_output_seconds",
+    "usage_record",
 ]
