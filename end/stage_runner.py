@@ -2921,6 +2921,10 @@ def _finish(folder, locks, pipeline):
     spec = _load_spec(folder)
     feed_path = folder / "_内部_" / "feed.md"
     if feed_path.is_file():
+        # 机检自己读 spec["packing_failures"]（end/gates.py 的 consume_recorded_failures →
+        # 由 <项目>/_内部_/feed.md 回推 <项目>/spec.json）。这里**不能**改成传 spec=：
+        # tests/test_repair_rules.py 把 end.stage_runner.check_feed 打成四位置参数的假函数，
+        # 多一个关键字就是 TypeError → 整条自动流程变 error。
         code, report = check_feed(feed_path, locks.get("model") or "h3", locks.get("material_mode") or "M1", locks.get("track") or "1")
         if code != 0:
             failed = dict(pipeline or {})

@@ -254,7 +254,7 @@ def auto_gate_action(outcome):
     return "advance"
 
 
-def _spec_patch(stage, result, previous):
+def _spec_patch(stage, result, previous, locks=None):
     merged = dict(previous or {})
     result = result or {}
     if stage == "script":
@@ -300,7 +300,10 @@ def _spec_patch(stage, result, previous):
                 merged["shots"] = incoming
             merged = apply_storyboard_shots(merged)
             merged = apply_feed_binding(merged)
-        merged["feed_units"] = packed_units(merged)
+        # 身份必须在 ``merged.pop("locks", None)`` **之前**取走：这一格写下的 feed_units 是
+        # 后续提交与台账的读数的来源，无身份收口就等于把默认包的条数钉成这条项目的事实。
+        # 调用方（``stage_runner``）手里有 ``read_locks(folder)``，带不带由那一路决定。
+        merged["feed_units"] = packed_units(merged, locks=locks or merged.get("locks"))
     merged.pop("locks", None)
     return merged
 
@@ -435,7 +438,9 @@ def check_stage(folder, stage, locks, title=""):
         spec = dict(spec)
         if feed_text:
             spec["feed"] = feed_text
-        units = packed_units(spec)
+        # ``check_stage(folder, stage, locks, ...)`` 的形参里就有身份 —— 这道门从前没带进去，
+        # 于是它按默认包的条数判这条路线的越界（配额 20 的路线会误报第 9 张起越界）。
+        units = packed_units(spec, locks=locks)
         if not units:
             return False, "还没有提示词封装，不能做分镜衔接"
         path = internal / "分镜衔接.json"

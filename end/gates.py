@@ -1,5 +1,6 @@
 """Run the skill's own checkers. A non-zero exit stops the pipeline and does not rewrite."""
 
+import json
 import re
 import subprocess
 import sys
@@ -447,16 +448,331 @@ def packing_gate_lines(failures):
     return lines
 
 
-def with_packing_gate_lines(result, failures):
-    """把门侧行并进 ``(code, report)``。有 FAIL 就把退出码抬成 1；只剩 warning 不改判。"""
-    lines = packing_gate_lines(failures)
+def merge_gate_lines(result, lines):
+    """把现成的机检行并进 ``(code, report)``。有 FAIL 就把退出码抬成 1；只剩 warning 不改判。
+
+    行由调用方给（``packing_gate_lines`` 是唯一分级处），这里只负责追加与抬码——
+    空行表**原样返回**同一个 ``(code, report)``，不重新 strip 报告，老项目的输出逐字不变。
+    """
     code, report = result
     if not lines:
         return code, report
-    body = "\n".join([str(report or "").strip()] + lines).strip()
+    body = "\n".join([str(report or "").strip()] + list(lines)).strip()
     if any("[-] FAIL" in line for line in lines):
         code = code or 1
     return code, body
+
+
+def with_packing_gate_lines(result, failures):
+    """把门侧行并进 ``(code, report)``。有 FAIL 就把退出码抬成 1；只剩 warning 不改判。"""
+    return merge_gate_lines(result, packing_gate_lines(failures))
+
+
+# ---------------------------------------------------------------- P4 挂载之三：已记账的失败进机检
+#
+# 三个记账处（``end/intake.py`` 超额被拒 / ``end/board_shots.apply_feed_binding`` 编号对账 /
+# ``end/render_loop`` 提交前 media 对账，外加看板时长账 ``board``）都把
+# ``extensibility.Failure`` 落成 ``spec["packing_failures"]`` 的六键条目。**记账那半边全接好了，
+# 消费那半边一处都没有**——于是实测项目 79e5e6284835（资产 图1…图10、镜头只挂 图1…图9、
+# 稿面「参考素材引用」写到 图10）账上有 EXT-PACK-05、机检照样返回 0，一路出片完成。
+# 记账而不拦人 = 给事故写日记。这里补消费点，四条纪律：
+#   1. 分级**复用** ``packing_gate_lines``：只有 owner 认得且 code 在 ``packing_gate.GATE_CODES``
+#      里才出 FAIL；只有 warning 不抬成失败（沿用上面 P2 挂载那一段的同一口径）；
+#   2. ``owner=storyboard`` 走既有那句「路由：storyboard（L4 escalate，封装层不重试）」并把单元号
+#      摘成「本单元」——封装层没有可改的那一格，不点封装返修循环；
+#   3. **幂等**：条目按 ``(code, scope)`` 去重，行再按「机检头」与报告里已印过的比一遍，
+#      同一条账在多轮机检 / 多个来源里重复出现都不许累加成两条 FAIL；
+#   4. 键不存在（老项目）或账为空 → 原样返回 ``(code, report)``，一个字节都不动。
+
+PACKING_FAILURES_KEY = "packing_failures"
+# 已接线的分账名 → 这一格归谁看。新增 source 必须在这里补一行，并且真的过得了下面的消费
+# （``tests/test_gate_consume.py`` 两头扫：记账处漏登记 → 红；这里凭空多一行 → 也红）。
+# 常量真源在记账处：``intake.INTAKE_SOURCE`` / ``board_shots.BOARD_SOURCE`` /
+# ``board_shots.NUMBERING_SOURCE`` / ``render_loop.SUBMIT_MEDIA_SOURCE``。
+PACKING_FAILURE_SOURCES = {
+    "intake": "立项素材绑定（上传图旁白换算出的时长越本路线窗，intake 不压数）",
+    "board": "看板时长账（分镜行的秒数越窗，看板只投影不裁决）",
+    "board_numbering": "看板编号对账（稿面 图N ↔ 镜头实际挂上的 media 位置）",
+    "submit_media": "提交前 media 对账（真要发出去的那一份）",
+}
+# 时长越窗那一类：落点永远在分镜的时长格，不在封装稿。
+DURATION_CODES = frozenset(("EXT-PACK-01",))
+
+
+def packing_failure_records(spec, sources=None):
+    """``spec["packing_failures"]`` → 只读条目列表。键不存在 / 不是列表 / 条目不是 dict → ``[]``。
+
+    只交已登记来源（``sources`` 传 None 时用 ``PACKING_FAILURE_SOURCES``）：没登记过的 source
+    在这里被挡下，由守卫测试逼着人来接线——而不是悄悄放行，也不是悄悄拦人。
+    """
+    entries = (spec or {}).get(PACKING_FAILURES_KEY) if isinstance(spec, dict) else None
+    if not isinstance(entries, list):
+        return []
+    allowed = set(sources or PACKING_FAILURE_SOURCES)
+    return [entry for entry in entries
+            if isinstance(entry, dict) and str(entry.get("source") or "").strip() in allowed]
+
+
+def _mounted_reference_numbers(spec):
+    """镜头参考栏实际挂上的编号账 ``{类: [编号, …]}``（看板行是真源，不是稿面）。"""
+    from end.board_shots import parse_reference_numbers
+
+    names = []
+    for shot in (spec or {}).get("shots") or []:
+        if not isinstance(shot, dict):
+            continue
+        for name in shot.get("images") or []:
+            if isinstance(name, str):
+                names.append(name)
+            elif isinstance(name, dict):
+                names.append(str(name.get("asset_id") or name.get("id") or name.get("url") or ""))
+    return parse_reference_numbers(" ".join(names))
+
+
+def _asset_title_lookup(spec):
+    """资产 id → 标题，用来说人话（``图10`` 后面跟的是「图10 是什么」）。"""
+    titles = {}
+    for asset in (spec or {}).get("assets") or []:
+        if isinstance(asset, dict) and asset.get("id"):
+            titles[str(asset["id"]).strip()] = str(asset.get("title") or "").strip()
+    return titles
+
+
+def _number_range_text(cls, numbers):
+    """``[1..9]`` → ``图1…图9``；两三个 → ``图1、图2``。"""
+    nums = sorted(set(int(n) for n in (numbers or [])))
+    if not nums:
+        return "（一个都没挂）"
+    if len(nums) <= 3:
+        return "、".join("%s%d" % (cls, n) for n in nums)
+    return "%s%d…%s%d" % (cls, nums[0], cls, nums[-1])
+
+
+def _numbering_ledgers(spec, text):
+    """现稿引用的编号 ↔ 镜头参考栏实际挂上的编号（同一套解析口径）。"""
+    from end.board_shots import parse_reference_numbers
+
+    draft = str(text or "").strip() or str((spec or {}).get("feed") or "")
+    if not draft:
+        return {}, {}
+    return parse_reference_numbers(draft), _mounted_reference_numbers(spec)
+
+
+# 账上那句「提示词引用 X（本单元 media 只有 N 个槽）」里被点名的编号（R1 越界那一类）。
+_OVER_RANGE = re.compile(r"提示词引用\s+([^（\n]+)")
+_REF_TOKEN = re.compile(r"(视频|音频|图)[ \t]*([0-9]{1,3})")
+# 记账处已过期时改用的码：**不登记进 GATE_CODES**，于是走 ``packing_gate_lines`` 既有那条
+# 「没登记的 code 出 WARN」的分级 —— 与 ``board_shots.REFERENCE_ORDER_HINT_CODE`` 同一手法，
+# 不在这里新造第三种 severity。
+STALE_BOOK_CODE = "PACK-BOOK-STALE"
+
+
+def _record_named_numbers(entry):
+    """账里点名的编号（只在越界／未挂那一类说得准）。别的形状（顺序分叉、跨类连号）返回空。"""
+    message = str(entry.get("message") or "")
+    match = _OVER_RANGE.search(message)
+    if not match:
+        return []
+    return [(cls, int(digits)) for cls, digits in _REF_TOKEN.findall(match.group(1))]
+
+
+def _book_entry_is_stale(entry, spec, text):
+    """账说的那几个编号，现稿已经不引了 / 镜头已经挂上了 → 这本账过期。
+
+    记账处（``apply_feed_binding``）在 ``store_stage`` 时刷新，而封装自审环每一轮都拿同一本账
+    拦当前的稿：模型把 图10 从引用行删掉之后，账还是旧的。拿过期的账拦人 = 把返修环空点到
+    预算耗尽（白花模型调用），所以这里用**现稿 + 现镜头行**复核一遍。复核不了（账里没点名
+    编号）就照账拦——宁可拦，不放过。
+    """
+    named = _record_named_numbers(entry)
+    if not named:
+        return False
+    cited, mounted = _numbering_ledgers(spec, text)
+    for cls, number in named:
+        if number in (cited.get(cls) or []):
+            if number not in (mounted.get(cls) or []):
+                return False                 # 还在稿上、也还没挂 → 账成立
+        # 已经不引了 → 这一条不构成拦人的理由，继续看下一个
+    return True
+
+
+def _stale_book_failure(entry, numbers):
+    """过期的账降级成可见的 WARN：说清是哪几个编号、怎么销账。"""
+    from extensibility import Failure
+
+    scope = str(entry.get("scope") or "").strip()
+    named = "、".join("%s%d" % (cls, number) for cls, number in numbers[:5])
+    return Failure(str(entry.get("owner") or "").strip(), STALE_BOOK_CODE,
+                   "看板编号账已过时（%s 已不在稿面引用里、或镜头已经挂上它），本次不拦人"
+                   % (named or "该格"),
+                   scope=scope,
+                   fix_hint="下一次 store 会重跑看板对账自动销账；不用为这条改稿。")
+
+
+def _packing_cell_hint(entry, spec, text):
+    """把账上那句「编号不对 / 时长越窗」落到具体那一格的改法。
+
+    落点是从现稿与看板行**重算**出来的（``spec["shots"]`` 的参考栏 ↔ 稿面引用的编号），
+    不靠复述 message 文案：账写得多粗都不影响这里点得到名。改不动 ``end/board_shots.py``
+    （并行 agent 名下），所以补一句落在组装层。算不出落点就返回空串——宁可少说一句，
+    不编一句把人往错格子里指。
+    """
+    source = str(entry.get("source") or "").strip()
+    code = str(entry.get("code") or "").strip()
+    message = str(entry.get("message") or "").strip()
+    scope = str(entry.get("scope") or "").strip()
+    if code in DURATION_CODES or source in ("intake", "board"):
+        where = scope or ("旁白占位" if source == "intake" else "越窗的那一镜")
+        if source == "intake":
+            return ("落点：%s 的秒数是旁白量换算出来的——回 P3 分镜把这条旁白压短或另起一镜，"
+                    "intake 与封装层都不替你压数。" % where)
+        return ("落点：%s 的时长格越了本路线单段窗——回 P3 分镜把这一镜拆短或压旁白，"
+                "封装层不替你改秒数。" % where)
+    if source not in ("board_numbering", "submit_media"):
+        return ""
+    cited, mounted = _numbering_ledgers(spec, text)
+    if not cited:
+        return ""
+    titles = _asset_title_lookup(spec)
+    missing = []
+    for cls in ("图", "视频", "音频"):
+        nums = cited.get(cls) or []
+        have = mounted.get(cls) or []
+        for number in nums:
+            if number not in have:
+                missing.append((cls, number, have))
+    if missing:
+        named = []
+        for cls, number, _have in missing[:4]:
+            title = titles.get("%s%d" % (cls, number)) or titles.get("%s %d" % (cls, number)) or ""
+            named.append("%s%d%s" % (cls, number, "「%s」" % title if title else ""))
+        more = "…共 %d 个" % len(missing) if len(missing) > 4 else ""
+        actual = "、".join(_number_range_text(cls, mounted.get(cls))
+                          for cls in ("图", "视频", "音频")
+                          if any(item[0] == cls for item in missing))
+        return ("落点：%s%s在资产图册里有、但 P3 分镜没有任何镜头把它挂进参考素材栏"
+                "（镜头实际挂的是 %s，共 %d 张）。二选一：① 回 P3 分镜把它挂进那一镜的参考素材栏；"
+                "② 把 P4 稿面「参考素材引用」改成实际挂上的 %s。"
+                "只把稿面编号改成别的数字去迁就 media 位置不算修好。"
+                % ("、".join(named), more, actual, len(mounted.get(missing[0][0]) or []), actual))
+    if "顺序分叉" in message:
+        return ("落点：稿面「参考素材引用」的行序与镜头参考栏的挂图顺序不是同一套——"
+                "改稿面那一格的行序／编号（镜头参考栏是创作决定，本层不替你重排素材）。")
+    if "跨类连号" in message:
+        return ("落点：稿面把两类素材接成了一串编号——每一类都从 1 重新起，"
+                "与该类在 media 数组里的第 k 项对齐。")
+    return ""
+
+
+def consume_packing_failures(spec, text=""):
+    """账 → ``[Failure]``（补落点句、过一遍现稿复核、按 ``(code, scope)`` 去重，保持先来后到）。
+
+    返回的是 ``packing_gate_lines`` 吃得下的形状，分级完全交给它，这里不判 FAIL／WARN。
+    """
+    from extensibility import Failure
+
+    if isinstance(spec, list):                   # 调用方直接交账（条目列表，不是整份 spec）
+        spec = {PACKING_FAILURES_KEY: spec}
+    seen = set()
+    failures = []
+    for entry in packing_failure_records(spec):
+        owner = str(entry.get("owner") or "").strip()
+        code = str(entry.get("code") or "").strip()
+        message = str(entry.get("message") or "").strip()
+        scope = str(entry.get("scope") or "").strip()
+        hint = str(entry.get("fix_hint") or "").strip()
+        if not message:
+            continue
+        try:
+            if str(entry.get("source") or "").strip() in ("board_numbering", "submit_media") \
+                    and _book_entry_is_stale(entry, spec, text):
+                fresh = _stale_book_failure(entry, _record_named_numbers(entry))
+            else:
+                fresh = Failure(owner, code, message, scope=scope,
+                                fix_hint=" ".join(x for x in (hint, _packing_cell_hint(entry, spec, text))
+                                                  if x))
+        except Exception:                        # noqa: BLE001 落点算不出不能让闸门崩
+            fresh = Failure(owner, code, message, scope=scope, fix_hint=hint)
+        key = (fresh.code, scope)
+        if key in seen:                          # 同一格记过两次（多来源 / 多轮）→ 只留一条
+            continue
+        seen.add(key)
+        failures.append(fresh)
+    return failures
+
+
+def _gate_line_head(line):
+    """机检行的「头」= 到第一个全角冒号为止（``[-] FAIL: [code] owner=x scope``）。
+
+    同一头的两行说的是同一格，差的可能只是修订文案——多轮机检里不许各留一条。
+    """
+    return str(line or "").split("：", 1)[0].strip()
+
+
+def with_packing_failure_records(result, spec, text=""):
+    """把 ``spec["packing_failures"]`` 的账并进 ``(code, report)``；老项目逐字不变。
+
+    去重两道：条目级 ``(code, scope)``（``consume_packing_failures`` 里），行级机检头
+    （与报告里已印过的比）——所以同一份账连过两轮、或 CLI 自己已经印过同一格，都不会再累加。
+    """
+    code, report = result
+    failures = consume_packing_failures(spec, text=text)
+    if not failures:
+        return code, report
+    body = str(report or "")
+    fresh = []
+    for failure in failures:
+        if failure.message and failure.message in body:
+            continue                             # 同一句话已经在报告里（CLI 自己印的也算）
+        fresh.append(failure)
+    if not fresh:
+        return code, report
+    lines = [line for line in packing_gate_lines(fresh)
+             if _gate_line_head(line) not in {_gate_line_head(other)
+                                              for other in body.splitlines()}]
+    return merge_gate_lines((code, report), lines)
+
+
+def load_project_spec(path, spec=None):
+    """显式 ``spec`` 优先；否则从机检文件的位置回推项目 ``spec.json``。
+
+    ``check_feed`` 现网的调用点有一半只传路径（``end/stage_gates.py`` 的 feed 门、
+    ``end/server.py`` 的规则复检），这里不让消费点依赖调用方记得传账本：
+    ``<项目>/_内部_/feed.md`` → ``<项目>/spec.json``。读不到 / 不是 dict → ``{}``，
+    与「老项目没有这个键」走同一条路径。``spec`` 直接给条目列表时也认（包一层同名的键）。
+    """
+    if isinstance(spec, list):
+        return {PACKING_FAILURES_KEY: spec}
+    if isinstance(spec, dict):
+        return spec
+    if spec is not None:
+        return {}
+    folder = Path(path).resolve().parent
+    for candidate in (folder / "spec.json", folder.parent / "spec.json"):
+        if not candidate.is_file():
+            continue
+        try:
+            data = json.loads(candidate.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+    return {}
+
+
+def consume_recorded_failures(result, path, spec=None, text=None):
+    """机检出口的统一消费点：``(code, report)`` + 项目目录 → 并上已记账的失败。
+
+    账为空 / 键不存在 → **原样返回** ``(code, report)``，不重新排版报告。
+    """
+    records = load_project_spec(path, spec)
+    if not packing_failure_records(records):
+        return result
+    if text is None:
+        try:
+            text = Path(path).read_text(encoding="utf-8")
+        except OSError:
+            text = ""
+    return with_packing_failure_records(result, records, text=text)
 
 
 def _prepare_h3_feed(path, text, model=None, failures=None):
@@ -554,7 +870,7 @@ def wan_structure_report(text):
     return "\n".join(lines)
 
 
-def check_feed(path, model, mode, track):
+def _check_feed_cli(path, model, mode, track):
     text = ""
     try:
         text = Path(path).read_text(encoding="utf-8")
@@ -598,6 +914,17 @@ def check_feed(path, model, mode, track):
         code, report = check_prompt(path, model, track or "1", failures=gate_failures)
         return with_packing_gate_lines(_drop_hidden_c31(code, report), gate_failures)
     return check_gate(path, model, mode)
+
+
+def check_feed(path, model, mode, track, spec=None):
+    """P4 封装机检。``(code, report)``，``code != 0`` 就拦住出片。
+
+    在 CLI／四道门之外，这一层还**消费已记账的结构化失败**（``spec["packing_failures"]``：
+    intake / board / board_numbering / submit_media 四本账）。``spec`` 不传时从机检文件的位置
+    回推 ``<项目>/spec.json``——现网调用点有一半只传路径，消费点不能建在「调用方记得传账本」上。
+    没有这本账（老项目 / 空账）→ 与改名前逐字相同。
+    """
+    return consume_recorded_failures(_check_feed_cli(path, model, mode, track), path, spec=spec)
 
 
 def check_prompt(path, model, track, failures=None):

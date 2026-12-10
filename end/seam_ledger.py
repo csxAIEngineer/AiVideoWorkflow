@@ -19,6 +19,12 @@ from extensibility import Failure
 # 本文件不再自己写死 9、也不再另算一次 min，免得三处各写各的、哪天漂开。
 # H3_MAX_REFERENCE_IMAGES = 厂商天花板（包 limits.ref.image，现值 9）；提交链路的**有效值**
 # 是 8（素材链路 MAX_SHOT_REFERENCES 还压着），走 reference_id_cap() / effective_ref_image_cap()。
+#
+# S5 更新：这个名字**只作为导出面留着**（tests/test_ws1_equivalence.py:368 与
+# tests/test_p2_equivalence.py 的基线钉的就是 ``seam_ledger.H3_MAX_REFERENCE_IMAGES == 9``），
+# 本文件已经不再拿它做任何收口——从前 ``_listed_ids`` 的 break 与 ``_bound_images`` 的切片都
+# 用它（= 第八处路线无关写法），现在两处都改走 ``reference_quota(route)``。
+# 守卫：tests/test_stale_records.py::NoRouteBlindSliceTest（切片 / 比较 / min 都不许再出现常数）。
 from end.render.prompts import H3_MAX_REFERENCE_IMAGES, effective_ref_image_cap
 
 _LOG = logging.getLogger(__name__)
@@ -233,13 +239,14 @@ def _lock(value):
     return text
 
 
-def _bound_images(shot):
+def _bound_images(shot, route=None):
+    """一条镜头行绑上的静帧。收口交给 ``_listed_ids``：**本文件不再自己数 9**。"""
     found = []
     for item in (shot or {}).get("images") or []:
         text = _text(item)
         if text and text not in found:
             found.append(text)
-    return found[:H3_MAX_REFERENCE_IMAGES]
+    return _listed_ids(found, route=route)
 
 
 def _size_class(value):
@@ -285,13 +292,30 @@ def _flag(value):
     return _text(value).lower() in ("1", "true", "yes", "y", "是")
 
 
-def _listed_ids(ids):
+def _listed_ids(ids, route=None, kind="image"):
+    """去空、去重、保序，并按**这条路线的交付配额**收口。
+
+    S5：这里从前无条件 break 在 ``H3_MAX_REFERENCE_IMAGES``——**第八个写法**（S4 那轮只找了
+    七处切片）。9 是 import 期从**默认包**读的厂商天花板：换路线它不变，既不是本路线交付位
+    （happywan-45 = 20），也不是无身份口径（8）。实测项目 79e5e6284835 的 10 条稿引正是被它
+    砍成 9 条的，而读数路径（``packed_units``）拿到的就是这个 9。
+
+    **选择：没带身份 = 显式降级，不静默。** ``route=None`` 直接走 ``reference_quota(None)``，
+    即"读不到路线包"那条既有出口——一次性 WARNING（``_warn_quota_fallback_once``）+ 落
+    ``MAX_MATERIALS``。理由三条：
+      ① 与 ``cap_reference_ids`` / ``_reference_cap`` **同一条口径**，不再另立第四个数字；
+      ② 静默用常数正是这一路在反的暗渠，warning 让"调用方没带身份"在日志里看得见；
+      ③ 数值 9→8 只会更保守（少挂一张），不会把配额放大去撞厂商天花板。
+    代价是**没带身份的调用方会少一张**——所以 ``packed_units`` 那一族全部加了 ``locks`` 形参，
+    带身份才是正解（见 ``stale_submit_records`` 与本文件顶部那格）。
+    """
+    limit = reference_quota(route, kind)
     images = []
     for item in ids or []:
         text = _text(item)
         if text and text not in images:
             images.append(text)
-        if len(images) >= H3_MAX_REFERENCE_IMAGES:
+        if len(images) >= limit:
             break
     return images
 
@@ -464,11 +488,175 @@ def cap_reference_ids(ids, label="", route=None, kind="image", report=None):
     return found
 
 
-def _reference(ids):
+# ---------------------------------------------------------- 历史记录的两类事实（S5 规则）
+#
+# 规则一句话：**历史记录里"派生出来的事实"不许覆盖当场可重算的事实。**
+#
+# 事故（项目 79e5e6284835，happywan-45）：交付配额已从 8 放开到 20、七处收口点都带上了路线
+# 身份，用户那一发**仍然只发 8 张**。根因不在代码里，而在盘上那条旧提交记录——它的
+# ``video_images`` / ``images`` 是 bug 期间写进去的 8 条，``workflow_from_spec`` 的
+# ``mode == "reference"`` 分支照"记录优先"如实沿用，于是刚修好的 ``_reference_cap(locks)=20``
+# 根本没机会被问到。清掉那条记录，同一份 spec 就按稿引算出 10 条。
+#
+# 通用形态：**"存下来的旧事实"覆盖"当场算出的新事实"**。用户看到的现象是"我明明修好了，
+# 怎么还是老行为"——它不是 bug（代码是对的），所以比 bug 难查得多。
+# 更早那次（项目 fc88537177c8）是这条规则的**半截**：那回记录里是**空列表**，
+# 旧写法 ``kept if kept else 现算`` 侥幸让了位；当时只补了"空才让位"，没把原则立起来，
+# 于是记录非空时旧事实照样赢——也就是本格这次的 8 张。现在整格按**类型**判，不看空不空。
+#
+# 判据不是字段名，而是**换一个时刻重算，答案会不会变**：
+#   · **创作决定**（用户/模型当场选的）→ 重算等于程序替用户改主意 → **照实沿用**；
+#   · **派生事实**（素材表 + 路线配额算出来的）→ 配置一改答案就变 → **现算优先**，
+#     历史记录只做两件事：① 校验（不一致必须留痕，不一致本身就是"配置/素材表动过"的证据）
+#     ② 现算拿不出东西时的兜底。
+#
+# 这张表是**唯一出处**：下一轮进来新字段，改这里，不要把判据散进各个 if。
+# 认不出的字段一律按 ``creative`` 处理（宁可沿用旧账，也不让程序悄悄替用户改决定），
+# 但 ``submit_field_class`` 把口径摊开了，``tests/test_stale_records.py`` 钉住
+# "``SHOT_VIDEO_FIELDS`` 每一格都归过类"——加了字段没归类，测试先红。
+SUBMIT_FIELD_KINDS = (
+    # 创作决定：只有当事人能改。
+    ("video_mode", "creative", "走 reference 还是 first_frame 是连贯性判定 + 用户改过的走法"),
+    ("first_frame_source", "creative", "首帧取哪一格（none/previous_tail/指定资产）是当场选的"),
+    ("end_image", "creative", "尾帧点的是哪张图，素材表里没有它的出处，重算算不出来"),
+    ("seam_d_lock", "creative", "入缝强度是台账行的决定，不随配额变"),
+    ("writing_mode", "creative", "写法档位是人选的枚举"),
+    ("redraw_still", "creative", "要不要重画那张静帧是人的决定"),
+    # 派生事实：素材表 + 路线配额，任何时候都能重算，且重算才是当前真相。
+    ("images", "derived", "参考图列表 = 稿引/资产栏 ∩ 素材表，再按本路线交付配额收口"),
+    ("video_images", "derived", "提交记录里那串 id 只是 images 的另一张脸，不是新事实"),
+)
+CREATIVE_SUBMIT_FIELDS = tuple(n for n, k, _w in SUBMIT_FIELD_KINDS if k == "creative")
+DERIVED_SUBMIT_FIELDS = tuple(n for n, k, _w in SUBMIT_FIELD_KINDS if k == "derived")
+SUBMIT_FIELD_REASON = {name: why for name, _k, why in SUBMIT_FIELD_KINDS}
+# 没归类的字段走保守侧：沿用记录，不重算。
+UNKNOWN_SUBMIT_FIELD_KIND = "creative"
+
+
+def submit_field_class(name):
+    """这一格属于哪一类：``creative``（沿用）/ ``derived``（重算）。未归类 → ``creative``。"""
+    for field_name, kind, _why in SUBMIT_FIELD_KINDS:
+        if field_name == _text(name):
+            return kind
+    return UNKNOWN_SUBMIT_FIELD_KIND
+
+
+def _plain_ids(ids):
+    """去空、去重、保序，**不钳位**。
+
+    这里不套 ``_listed_ids``：那一格会按**配额**再收一次口，而现算的那条路
+    （``cap_reference_ids`` / ``_reference_cap``）已经按同一条路线收过口了——重复收口正是
+    "同一件事第二个写法"的温床（S4 的七处、S5 的第八处都是这么长出来的）。
+    """
+    out = []
+    for item in ids or []:
+        text = _text(item)
+        if text and text not in out:
+            out.append(text)
+    return out
+
+
+def record_diff_entry(unit_id, field, record_ids, current_ids, route=None, used="current"):
+    """一条对账条目（**留痕，不阻断**）。形状固定，CLI / 排障 / 测试都读这一份。
+
+    ``delta`` = 现值条数 - 记录条数，就是人要问的"差几条"（事故那一发：10 - 8 = +2）。
+    ``blocking`` 恒为 ``False``：这一层只报事实，能不能出片是 gate 层的职权，
+    把"记录过期"升级成暂停等于用旧账否决新配置。
+    """
+    record = _plain_ids(record_ids)
+    current = _plain_ids(current_ids)
+    missing = [item for item in current if item not in record]
+    extra = [item for item in record if item not in current]
+    if not record:
+        reason = "record_empty"          # 记录那格是空的（多半写于收口修好之前）
+    elif not missing and not extra:
+        reason = "record_reordered"      # 同一批 id，顺序不同
+    elif not extra:
+        reason = "record_shorter"        # 事故那一发：现值比记录长（配额放开 / 素材表加了）
+    elif not missing:
+        reason = "record_longer"         # 现值比记录短（素材表删了 / 配额收紧）
+    else:
+        reason = "record_drifted"        # 两侧各有对方没有的 id
+    kind = submit_field_class(field)
+    quota = reference_quota(route, "image") if route is not None else reference_id_cap()
+    detail = "%s 的参考素材：提交记录 %d 条（%s），当前路线算出 %d 条（%s），差 %+d 条，配额 %d；" \
+             "这一发按%s，依据 %s" % (
+        unit_id or "本单元", len(record), "、".join(record) or "空",
+        len(current), "、".join(current) or "空", len(current) - len(record), quota,
+        "现算值" if used == "current" else "记录兜底",
+        SUBMIT_FIELD_REASON.get(field, "未归类字段按创作决定沿用记录"),
+    )
+    return {
+        "unit_id": _text(unit_id),
+        "field": _text(field),
+        "kind": kind,                       # creative / derived
+        "record": record,
+        "current": current,
+        "record_count": len(record),
+        "current_count": len(current),
+        "delta": len(current) - len(record),  # 差几条（正数 = 记录偏少）
+        "missing": missing,                 # 现值有、记录没有
+        "extra": extra,                     # 记录有、现值没有
+        "quota": quota,
+        "reason": reason,
+        "used": used,
+        "blocking": False,
+        "detail": detail,
+    }
+
+
+def reconcile_reference_stills(current_ids, record_ids, *, unit_id="", field="video_images",
+                              route=None, notes=None, authoritative=True):
+    """reference 单元这一发带哪串参考图：**现算优先**，记录只做校验与兜底。
+
+    返回可直接当 ``images`` 的列表；``notes`` 传 list 就追加一条 ``record_diff_entry``
+    （不传也照样 WARNING 留痕）。三条口径：
+      ① 现算拿得出东西 → 用现算，**记录条数绝不是上限**（旧写法 ``kept or 现算`` 正是把
+         记录当成了上限）；
+      ② 现算拿不出东西（资产表空、稿引解析不出）→ 回落到记录，行为与改前逐字一致；
+      ③ 两侧不一致 → 只留痕，不阻断（``blocking=False``）。
+
+    ``authoritative=False`` = 现算那一路其实没算出东西，只是**按索引抄了相邻镜头行**
+    （``storyboard_index_fallback``）。猜来的值没有资格压过既有事实，所以这一格退回旧口径：
+    记录优先、记录空才用现值，也不留痕（不一致的是"猜测 vs 记录"，不是新旧事实）。
+    """
+    current = _plain_ids(current_ids)
+    record = _plain_ids(record_ids)
+    if not authoritative:
+        return record or current
+    if not current:
+        return record
+    if current != record:
+        entry = record_diff_entry(unit_id, field, record, current, route=route, used="current")
+        _LOG.warning("%s（%s，不阻断出片）", entry["detail"], entry["reason"])
+        if isinstance(notes, list):
+            notes.append(entry)
+    return current
+
+
+def stale_submit_records(spec, locks=None):
+    """排障出口：这个项目**哪些单元**的参考素材记录与当前路线算出的现值不一致、差几条。
+
+    纯函数：只读 ``spec``，**不改写**。不改写的理由是"改写等于程序替用户做决定"——
+    记录里混着创作决定（``video_mode`` / ``end_image`` / ``seam_d_lock``），一次静默重写
+    会连带把用户改过的走法按现在的素材表重算掉；而且盘上那条旧账本身是证据，抹掉它下次
+    排障就再也看不到"当初存的到底是几条"。要落盘，请由人显式发起（CLI 拿到这些条目后自己
+    决定改哪几格），这里只提供判断与数据。
+
+    返回 ``[record_diff_entry 形状的 dict]``，只含不一致的单元；一致或没有封装单元 → ``[]``。
+    """
+    from end.workflow_from_spec import assemble_steps   # 惰性：顶层 import 会与它互指成环
+
+    notes = []
+    assemble_steps(spec or {}, locks=locks, stale_notes=notes)
+    return list(notes)
+
+
+def _reference(ids, route=None):
     """Reference mode even when no still is bound yet. Never falls back to text."""
     return {
         "video_mode": "reference",
-        "images": _listed_ids(ids),
+        "images": _listed_ids(ids, route=route),
         "end_image": "",
         "first_frame_source": "none",
     }
@@ -804,12 +992,34 @@ def _union_shot_images(shots, text_ids, label="", route=None):
     return cap_reference_ids(ordered, label, route=route)
 
 
-def unit_storyboard_images(spec, unit_count):
+def spec_route(spec, locks=None):
+    """这一族函数的路线身份从哪儿来：**调用方给的优先**，其次才吃 ``spec["locks"]``。
+
+    盘上的事实（实测 304 个项目）：``spec.json`` **从不含** ``locks`` 这一格——
+    ``end/stage_gates._spec_patch`` 在落盘前 ``merged.pop("locks", None)``，身份住在
+    ``locks.json`` 里。所以只拿得到 spec 的读数路径**永远**是路线无关的：
+    ``spec.get("locks")`` 一律 None → 落默认包口径（实测 79e5e6284835 读出 8 条，
+    而这条路线的配额是 20）。修法不是往 spec 里塞一份 locks 快照（那等于把派生事实
+    复制成第二个真源，正是这一路在反的东西），而是**让调用方把身份带进来**——
+    于是有了这个形参。
+    """
+    if locks is not None:
+        return locks
+    value = (spec or {}).get("locks")
+    return value if isinstance(value, dict) and value else None
+
+
+def unit_storyboard_images(spec, unit_count, locks=None):
     """One id list per packed unit, or ``None`` when shots cannot be placed on those units.
 
     The list is the storyboard 资产栏 of the shots that unit covers. Prompt
     aliases are not consulted.
+
+    ``locks`` = 这条项目的路线身份（``locks.json`` 那份字典、pack id、旧锁值都吃）。
+    不给就退 ``spec["locks"]``；两处都没有 → 无身份口径（``reference_quota`` 显式降级：
+    一次性 WARNING + ``MAX_MATERIALS``）。
     """
+    route = spec_route(spec, locks)
     board = _board_rows(spec)
     slices = _shot_slices(board, unit_count)
     if not any(slices):
@@ -824,12 +1034,18 @@ def unit_storyboard_images(spec, unit_count):
         )
         # 身份必须一路带到收口那一格；这里漏传就会让 happywan-45 的 20 个交付位
         # 在「分镜资产并集」这条来源上重新变回 8（同一类暗渠）。
-        rows.append(_union_shot_images(shots, text_ids, label, route=(spec or {}).get("locks")))
+        rows.append(_union_shot_images(shots, text_ids, label, route=route))
     return rows
 
 
-def packed_units(spec):
+def packed_units(spec, locks=None):
     """Packed feed units, with stills and any video fields already stored on them.
+
+    ``locks`` = 路线身份，**读数的条数全靠它**：不给就退 ``spec["locks"]``，两处都没有就落
+    无身份口径（显式降级 + 一次性 WARNING）。盘上的 spec 从不带 ``locks``（见
+    ``spec_route``），所以 ``packed_units(spec)`` 这种单参调用在 79e5e6284835 上读出 8 条，
+    而带身份读出 10 条——生产提交路径带身份（``collect_steps`` 一路传 ``locks``），
+    读数/门禁路径**必须**由调用方把 ``locks.json`` 那份传进来。
 
     The id is the heading form ``封装单元 N/M``. A stored row whose id is that
     unit without the total is read as the heading id. D-lock and the other
@@ -850,7 +1066,8 @@ def packed_units(spec):
     by_id = {str(item.get("id")): item for item in stored}
     if not derived:
         return [dict(item) for item in stored]
-    unions = unit_storyboard_images(spec, len(derived))
+    route = spec_route(spec, locks)
+    unions = unit_storyboard_images(spec, len(derived), locks=route)
     from end.storyboard_contract import asset_ids_from_text
 
     slices = _shot_slices(_board_rows(spec), len(derived))
@@ -867,12 +1084,12 @@ def packed_units(spec):
             if listed is None:
                 listed = ids_from_reference_cite(row.get("prompt") or "")
             if listed is not None:
-                images = cap_reference_ids(listed, row["id"], route=spec.get("locks"))
+                images = cap_reference_ids(listed, row["id"], route=route)
             elif isinstance(saved, dict):
                 images = list(saved.get("images") or [])
             else:
                 images = []
-        row["images"] = _listed_ids(images)
+        row["images"] = _listed_ids(images, route=route)
         if isinstance(saved, dict):
             for key in SHOT_VIDEO_FIELDS:
                 if key in saved and saved.get(key) not in (None, ""):
@@ -924,9 +1141,14 @@ def normalize_entry_ids(entries, units):
     return aligned
 
 
-def units_for_submit(spec):
-    """Unit records End submits. A ledger that does not match is not copied on."""
-    units = packed_units(spec)
+def units_for_submit(spec, locks=None):
+    """Unit records End submits. A ledger that does not match is not copied on.
+
+    ``locks`` 一路带到 ``packed_units`` 与 ``apply_submit_params``：这一格是**提交**读的那份记录，
+    身份不给就等于用默认包的条数当本路线的事实（S4 那七处暗渠的同族）。
+    """
+    route = spec_route(spec, locks)
+    units = packed_units(spec, locks=route)
     ledger = spec.get("seam_ledger") if isinstance(spec.get("seam_ledger"), dict) else {}
     entries = ledger.get("entries") if isinstance(ledger.get("entries"), list) else []
     if not units or not entries:
@@ -935,23 +1157,24 @@ def units_for_submit(spec):
     report = check_seam_ledger({"entries": aligned}, units)
     if not report.get("ok"):
         return units
-    return write_unit_fields(units, apply_submit_params(aligned, units))
+    return write_unit_fields(units, apply_submit_params(aligned, units, route=route),
+                             route=route)
 
 
-def _reference_ids(entry, shot):
+def _reference_ids(entry, shot, route=None):
     """Stills for reference mode. An empty unit list does not become text.
 
     Prompt tags and storyboard bindings are already on the packed unit.
     ``scene_images`` fills a unit that is still empty, such as an empty shot
     that named its scene still on the ledger.
     """
-    bound = _bound_images(shot)
+    bound = _bound_images(shot, route=route)
     if bound:
         return bound
-    return _listed_ids((entry or {}).get("scene_images"))
+    return _listed_ids((entry or {}).get("scene_images"), route=route)
 
 
-def map_submit_params(entry, shot=None, *, first=False):
+def map_submit_params(entry, shot=None, *, first=False, route=None):
     """Official H3 fields for one packed unit.
 
     The first unit is always ``reference``. 角色一致是底线：只有分镜标明连贯动作
@@ -961,11 +1184,11 @@ def map_submit_params(entry, shot=None, *, first=False):
     """
     entry = entry or {}
     if first or not needs_first_frame(entry, shot, first=False):
-        return _reference(_reference_ids(entry, shot))
+        return _reference(_reference_ids(entry, shot, route=route), route=route)
     return _first_frame()
 
 
-def apply_submit_params(entries, shots):
+def apply_submit_params(entries, shots, route=None):
     """Copy official fields onto each entry. Bound stills stay on bound_images.
 
     scene_relation is stored as a SCENE_RELATIONS token. The first packed
@@ -995,9 +1218,9 @@ def apply_submit_params(entries, shots):
             first=is_first,
         )
         shot = by_id.get(row["shot_id"]) or {}
-        row["bound_images"] = _bound_images(shot)
+        row["bound_images"] = _bound_images(shot, route=route)
         row["empty_use"] = _empty_use(row.get("empty_use"))
-        official = map_submit_params(row, shot, first=is_first)
+        official = map_submit_params(row, shot, first=is_first, route=route)
         row.update(official)
         applied.append(row)
     return applied
@@ -1076,7 +1299,7 @@ def _align_seam_entries(entries, rows):
     return matched
 
 
-def fold_seam_entries(entries, units):
+def fold_seam_entries(entries, units, route=None):
     """One skeleton row per packed unit, with every required slot name.
 
     ``shot_id``, ``prev_id``, ``scene_relation``, and the official submit
@@ -1134,13 +1357,13 @@ def fold_seam_entries(entries, units):
             if row["d_lock"] in ("", "3"):
                 row["d_lock"] = "2"
         built.append(row)
-    applied = apply_submit_params(built, rows)
+    applied = apply_submit_params(built, rows, route=route)
     for index, row in enumerate(applied):
         for key in SEAM_SLOT_KEYS:
             if key not in row:
                 row[key] = [] if key == "images" else ""
         if not isinstance(row.get("images"), list):
-            row["images"] = _listed_ids(row.get("images"))
+            row["images"] = _listed_ids(row.get("images"), route=route)
         if index > 0 and _lock(row.get("d_lock")) == "1":
             prev_end = _size_class(applied[index - 1].get("end_size"))
             if prev_end:
@@ -1336,11 +1559,14 @@ def check_seam_ledger(ledger, units):
     }
 
 
-def write_unit_fields(units, entries):
+def write_unit_fields(units, entries, route=None):
     """Stamp official submit fields onto packed feed units.
 
     Reference mode keeps the bound stills on ``images`` and ``video_images``.
     A first-frame unit keeps neither, so the call does not also send asset refs.
+
+    ``route`` 只是把身份带到下面那格 ``_listed_ids``：台账条目里的 ``images`` 是**派生事实**，
+    收几条由本路线配额说了算，不是由 import 期那个默认包常数（旧写法 ``[:H3_MAX]`` = 9）。
     """
     by_id = {}
     for entry in entries or []:
@@ -1388,9 +1614,9 @@ def write_unit_fields(units, entries):
     return updated
 
 
-def write_shot_fields(shots, entries):
+def write_shot_fields(shots, entries, route=None):
     """Stamp official submit fields onto records keyed by id. Units use this too."""
-    return write_unit_fields(shots, entries)
+    return write_unit_fields(shots, entries, route=route)
 
 
 def _strip_video_rows(rows):
@@ -1457,18 +1683,21 @@ def designed_still_assets(spec):
     return extra
 
 
-def seam_blocks_render(spec, shots=None):
+def seam_blocks_render(spec, shots=None, locks=None):
     """Locked storyboards cannot 出图 or 出片 until a unit-level ledger passes.
 
     Packing may already exist. A shot-level ledger, or a ledger shorter than
     the packed units, does not open stills or video.
+
+    ``locks``：这道门自己也要带身份——它拿 ``packed_units`` 的条数当判据，无身份时那份读数是
+    默认包口径（实测少一张），门就会对着**根本没打算交付**的那几条报越界。
     """
     spec = spec or {}
     if spec.get("storyboard_contract") != CONTRACT:
         return ""
     if not _text(spec.get("storyboard")):
         return ""
-    units = packed_units(spec)
+    units = packed_units(spec, locks=locks)
     if not units:
         return "分镜已锁定，还没有提示词封装，不能出图或出片。"
     ledger = spec.get("seam_ledger") if isinstance(spec.get("seam_ledger"), dict) else {}

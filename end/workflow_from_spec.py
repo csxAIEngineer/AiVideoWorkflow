@@ -328,7 +328,7 @@ def _unit_spoken_fields(covered, template, shots_by_id):
     return "\n".join(dialogue), "\n".join(narration)
 
 
-def assemble_steps(spec, locks=None, report=None):
+def assemble_steps(spec, locks=None, report=None, stale_notes=None):
     """Assets, shots, and how each shot's images were chosen.
 
     The shot dicts match ``collect_steps``. Image-source rows are for the
@@ -337,6 +337,10 @@ def assemble_steps(spec, locks=None, report=None):
     ``report`` 是 list → 走「不钳位」那条路：镜头行越窗出 ``owner=storyboard`` 的失败（根因在
     镜头表，L4 的对象），封装单元跨度越窗出 ``owner=feed`` 的失败（模型收一刀就能修）。
     不传 = 旧静默钳位，行为与迁移前逐字节一致。
+
+    ``stale_notes`` 是 list → 收集「提交记录与现算值不一致」的对账条目（见
+    ``end.seam_ledger.reconcile_reference_stills``）。不传也照样 WARNING 留痕；
+    这一格**永不阻断**，条目只是给人看/给 ``stale_submit_records`` 用的证据。
     """
     from end.prompt_gate import delivery_units
 
@@ -449,8 +453,12 @@ def assemble_steps(spec, locks=None, report=None):
             units_for_submit,
         )
 
-        packed = units_for_submit(spec)
-        unions = unit_storyboard_images(spec, len(units))
+        # 身份从这一格往下走：``units_for_submit`` / ``unit_storyboard_images`` 从前只吃
+        # ``spec.get("locks")``，而盘上的 spec **从不含** locks（``stage_gates._spec_patch``
+        # 落盘前 pop 掉，身份住在 locks.json）→ 读数与并集全按默认包收口，happywan-45 的
+        # 20 个交付位在这两格又变回 8/9。生产提交路径手里就有 locks，必须带上。
+        packed = units_for_submit(spec, locks=locks)
+        unions = unit_storyboard_images(spec, len(units), locks=locks)
         # Same packed groups as feed packing: which shots each unit covers.
         covered_shots = _shot_slices(_board_rows(spec), len(units))
         shots_by_id = {}
@@ -511,35 +519,54 @@ def assemble_steps(spec, locks=None, report=None):
                 if mode in ("first_frame", "first_last_frame"):
                     rebuilt[-1]["images"] = []
                 elif mode == "reference":
+                    # 这一格从前是"**记录优先**"：`kept = 记录 ∩ known`，然后 `kept if kept else 现算`。
+                    # 于是 happywan-45 那次（项目 79e5e6284835）配额已经放开到 20、七处收口点都带了
+                    # 路线身份，这一发仍然只发 8 张——因为盘上那条提交记录的 ``video_images`` 是 bug
+                    # 期间写的 8 条，它把刚按稿引算出的现值**当成候选之外的事实**盖了回去。
+                    # 现在按 ``end.seam_ledger.SUBMIT_FIELD_KINDS`` 的分工走：
+                    #   ``images`` / ``video_images`` 是**派生事实** → 现算优先，记录只用于
+                    #   ① 对账留痕（``stale_notes`` + WARNING，``blocking=False``，不阻断出片）
+                    #   ② 现算拿不出东西时的兜底（行为与改前逐字一致）；
+                    #   ``video_mode`` / ``first_frame_source`` / ``end_image`` / ``seam_d_lock``
+                    #   是**创作决定** → 上面那几行照实沿用，不被重算覆盖。
+                    # 记录里那串 id 从此**不是上限**，也不再是无声的赢家。
+                    from end.board_shots import _reference_cap
+                    from end.seam_ledger import reconcile_reference_stills
+
                     listed = chosen.get("video_images")
+                    field = "video_images"
                     if not isinstance(listed, list):
                         listed = chosen.get("images") or []
-                    from end.board_shots import _reference_cap
-
-                    kept = [
+                        field = "images"
+                    record = [
                         name
                         for name in listed
                         if name in known or _is_upload_id(name)
                     ][:_reference_cap(locks)]
-                    # ↑ 这里是**第六处**写死 8：前五处都通了之后，最终单元仍是 8 张，
-                    #   因为存下来的提交记录走这一格。教训不是"再找一处"，而是
-                    #   **交付上限不该有第六个写法**——见回报里的收敛建议。
-                    # 存下来的提交记录说"这单元走 reference"，但它的 images 是空的——
-                    # 这**不等于**"这单元不该有参考图"。实测项目 fc88537177c8：那条记录
-                    # 是在 `ids_from_reference_cite` 还只解析第一行、且不剥 `（说明）` 的时候
-                    # 写的，空列表把刚按封装稿引用算出的 5 张全部抹掉 → 「参考模式没有可用的
-                    # 参考图」→ 已暂停。空的历史列表就让位给现算的结果，不反过来。
-                    rebuilt[-1]["images"] = kept if kept else rebuilt[-1].get("images") or []
+                    # ↑ 兜底侧才用这条切片：它钳的是**本路线的交付位**（``_reference_cap``），
+                    #   不是记录自己的条数。现算那一路早在 ``_feed_shot_images`` 里按同一条路线
+                    #   收过口，所以这里不需要、也绝不能再钳第二次（守卫见
+                    #   tests/test_s4_quota.py::NoSeventhSliceTest）。
+                    rebuilt[-1]["images"] = reconcile_reference_stills(
+                        rebuilt[-1].get("images") or [], record,
+                        unit_id=str(chosen.get("id") or rebuilt[-1].get("id") or ""),
+                        field=field, route=locks, notes=stale_notes,
+                        # 现值真是「素材表 + 配额」算出来的才算数。`storyboard_index_fallback`
+                        # 只是按索引抄了相邻镜头行，那是猜测不是重算，不许压过记录。
+                        authoritative=image_kind != "storyboard_index_fallback",
+                    )
         shots = rebuilt
     return assets, shots, sources
 
 
-def collect_steps(spec, locks=None, report=None):
+def collect_steps(spec, locks=None, report=None, stale_notes=None):
     """Assets and shots that actually become nodes, in run order.
 
     ``report`` 是 list → 越窗时长不钳位，改成把 ``Failure`` 交回调用方（见 ``_clamp_duration``）。
+    ``stale_notes`` 是 list → 收集参考素材的「记录 vs 现算」对账条目（见 ``assemble_steps``）。
     """
-    assets, shots, _sources = assemble_steps(spec, locks=locks, report=report)
+    assets, shots, _sources = assemble_steps(spec, locks=locks, report=report,
+                                             stale_notes=stale_notes)
     return assets, shots
 
 
@@ -863,9 +890,14 @@ def build_join_workflow(clip_names):
     return _shell(nodes, links, "aivideo-join")
 
 
-def build_workflow(spec):
-    """Downloadable review graph. Cloud runner uses split workflow0 / workflow1 instead."""
-    assets, shots = collect_steps(spec)
+def build_workflow(spec, locks=None):
+    """Downloadable review graph. Cloud runner uses split workflow0 / workflow1 instead.
+
+    ``locks``：这张图是按**同一批提交单位**画的，条数就得按同一条路线收口。不带身份时
+    ``collect_steps`` 走显式降级（一次性 WARNING + ``MAX_MATERIALS``），于是"下载下来看图"
+    的条数可能与真发出去的那一发不一致——排障时这是最容易被误读成"图错了"的地方。
+    """
+    assets, shots = collect_steps(spec, locks=locks)
     if not assets or not shots:
         raise ValueError("生成结果里没有可用的资产图或镜头")
 

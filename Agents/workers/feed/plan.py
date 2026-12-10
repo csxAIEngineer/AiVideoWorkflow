@@ -942,12 +942,14 @@ def packing_unit_asset_lines(state):
     groups = plan_groups(state)
     if not groups:
         return []
+    # 身份走 ``locks=`` 形参，不塞进这份临时 spec：派生事实只留一份真源（见 seam_ledger.spec_route）。
     unions = unit_storyboard_images(
         {
             "shots": (state or {}).get("shots") or [],
             "storyboard": _storyboard_text(state),
         },
         len(groups),
+        locks=(state or {}).get("locks") or None,   # 封装稿的「资产：」行按本路线配额收口
     )
     if unions is None:
         return []
