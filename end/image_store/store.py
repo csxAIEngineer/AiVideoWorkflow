@@ -16,7 +16,24 @@ from pathlib import Path
 _PROJECT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 _IMAGE_SUFFIX = re.compile(r"\.(?:png|jpe?g|webp)\Z", re.IGNORECASE)
 _VIDEO_SUFFIX = re.compile(r"\.(?:mp4|webm|mov)\Z", re.IGNORECASE)
+# 音频白名单**照厂商的口径**，只放 wav 与 mp3。happywan 官方只接这两种：m4a / aac / flac / ogg
+# 发出去一定被拒（厂商只回一句 parameter invalid），所以在这里就拒，不等远端报错。
+# 别"顺手"放宽——加了后缀不等于厂商收。
+_AUDIO_SUFFIX = re.compile(r"\.(?:wav|mp3)\Z", re.IGNORECASE)
 _MAX_STEM = 64
+# 三类素材各自的目录名（本地 outputs 下的一层 = OSS/COS key 里的一层）。加一类只补这一行。
+_MEDIA_FOLDERS = {
+    "image": "images",
+    "video": "clips",
+    "audio": "audio",
+}
+
+
+def _media_folder(kind):
+    try:
+        return _MEDIA_FOLDERS[kind]
+    except KeyError:
+        raise ImageStoreError("未知的素材类型：%s" % kind)
 
 
 class ImageStoreError(RuntimeError):
@@ -71,6 +88,20 @@ class ImageStore(object):
     def access_video(self, project_id, filename, source=None):
         """Return a usable film URL if already published. Does not upload."""
         return self.ensure_video(project_id, filename, source=source)
+
+    def publish_audio(self, project_id, filename, payload):
+        """第三条素材通道：音频。形状与 publish / publish_clip 一致（PUT 一个对象，回地址）。"""
+        del project_id, filename, payload
+        raise NotImplementedError
+
+    def ensure_audio(self, project_id, filename, source=None):
+        """把本地音频发出去并给一个**当下能打开**的地址（OSS 上是带签名的）。"""
+        del project_id, filename, source
+        raise NotImplementedError
+
+    def access_audio(self, project_id, filename, source=None):
+        """已发布就返回地址，不上传。"""
+        return self.ensure_audio(project_id, filename, source=source)
 
 
 class LocalImageStore(ImageStore):
@@ -144,8 +175,35 @@ class LocalImageStore(ImageStore):
     def access_video(self, project_id, filename, source=None):
         return self.ensure_video(project_id, filename, source=source)
 
+    def save_audio(self, project_id, filename, payload):
+        """落 ``outputs/audio/<name>`` 并给出地址，形状照 save（图片）那一条。"""
+        project_id = _project_id(project_id)
+        filename = _audio_filename(filename)
+        if not payload:
+            raise ImageStoreError("没有这段音频")
+        self.public_base()
+        _write_local(self.root(), project_id, filename, payload, _media_folder("audio"))
+        return self.publish_audio(project_id, filename, payload)
+
+    def publish_audio(self, project_id, filename, payload):
+        del payload
+        return self._audio_join(_project_id(project_id), _audio_filename(filename))
+
+    def url_audio(self, project_id, filename):
+        """文件已经在 outputs/audio 下：只给地址，不上传。"""
+        return self._audio_join(_project_id(project_id), _audio_filename(filename))
+
+    def ensure_audio(self, project_id, filename, source=None):
+        """本地 store 的地址本来就是公网可读的（AIVIDEO_PUBLIC_BASE），没有 TTL 要续。"""
+        del source
+        return self.url_audio(project_id, filename)
+
     def _join(self, project_id, filename):
-        key = "media/projects/%s/images/%s" % (project_id, filename)
+        key = "media/projects/%s/%s/%s" % (project_id, _media_folder("image"), filename)
+        return _http_object_url(self.public_base(), key)
+
+    def _audio_join(self, project_id, filename):
+        key = "media/projects/%s/%s/%s" % (project_id, _media_folder("audio"), filename)
         return _http_object_url(self.public_base(), key)
 
 
@@ -273,6 +331,70 @@ class OssImageStore(ImageStore):
         if path.is_file():
             write_publish_marker(path, self.persistent_url(url) or url, payload, "oss", before=before)
         return url
+
+    def audio_url(self, project_id, filename):
+        """已发布音频的**当下可读**地址：重新 presign，不上传。"""
+        return self._access_url(self._audio_key(_project_id(project_id), _audio_filename(filename)))
+
+    def _audio_key(self, project_id, filename):
+        return self._object_key(_media_folder("audio"), project_id, filename)
+
+    def publish_audio(self, project_id, filename, payload, before=None):
+        """第三条素材通道，形状照 publish_clip：PUT 到 ``projects/<pid>/audio/<name>``，
+        本地同名文件在时补 `.oss.json` 发布凭据，回**未签名**的规范地址（要交给人打开先 refresh_url）。
+
+        payload 可以是 bytes，也可以是已打开的文件对象——一段音频不必整块进内存，
+        与 publish_clip 走的是同一条流式 PUT。
+        """
+        project_id = _project_id(project_id)
+        filename = _audio_filename(filename)
+        if not payload:
+            raise ImageStoreError("没有这段音频")
+        url = self._put(self._audio_key(project_id, filename), payload, _content_type(filename))
+        path = self.root() / project_id / "outputs" / _media_folder("audio") / filename
+        if path.is_file():
+            write_publish_marker(path, self.persistent_url(url) or url, payload, "oss", before=before)
+        return url
+
+    def save_audio(self, project_id, filename, payload):
+        """先落 ``outputs/audio/<name>`` 再发布，形状照 save（图片）那一条。
+
+        回的是**当下就能打开**的地址（桶是私有的，所以是 presign 过的），不是规范地址：
+        音频这一步的产物直接就是要交给厂商的素材 URL，留一个 403 的裸地址在手里，
+        等于把"提交时才想起来要签名"的坑留给调用方。签名有 TTL，所以提交前仍要过
+        ``end.asset_io.freshen_media_urls`` 续一次期。
+        """
+        project_id = _project_id(project_id)
+        filename = _audio_filename(filename)
+        if not payload:
+            raise ImageStoreError("没有这段音频")
+        _write_local(self.root(), project_id, filename, payload, _media_folder("audio"))
+        self.publish_audio(project_id, filename, payload)
+        return self.audio_url(project_id, filename)
+
+    def ensure_audio(self, project_id, filename, source=None):
+        return self._ensure_video_object(
+            project_id,
+            filename,
+            source=source,
+            folder=_media_folder("audio"),
+            publish=self.publish_audio,
+            upload=True,
+            validate=_audio_filename,
+            missing="这段音频",
+        )
+
+    def access_audio(self, project_id, filename, source=None):
+        return self._ensure_video_object(
+            project_id,
+            filename,
+            source=source,
+            folder=_media_folder("audio"),
+            publish=self.publish_audio,
+            upload=False,
+            validate=_audio_filename,
+            missing="这段音频",
+        )
 
     def ensure_clip(self, project_id, filename, source=None):
         return self._ensure_video_object(
@@ -423,18 +545,25 @@ class OssImageStore(ImageStore):
         )
         return self._canonical_url(key)
 
-    def _ensure_video_object(self, project_id, filename, source, folder, publish, upload=True):
+    def _ensure_video_object(self, project_id, filename, source, folder, publish, upload=True,
+                             validate=None, missing="这段视频"):
+        """素材已在桶上且凭据对得上 → 只重签；否则流式 PUT 一次再补凭据。视频与音频共用这一条。
+
+        ``folder`` 同时是本地 ``outputs`` 下那一层和对象 key 里那一层；``validate`` 决定后缀白名单
+        （None = 视频那条 `_clip_filename`；校验器定义在文件尾部，所以走默认参数延迟绑定）。
+        成片（``video``）落在 outputs 根，那是历史形状，照旧不动。
+        """
         project_id = _project_id(project_id)
-        filename = _clip_filename(filename)
+        filename = (validate or _clip_filename)(filename)
         if source:
             path = Path(source)
-        elif folder == "clips":
-            path = self.root() / project_id / "outputs" / "clips" / filename
-        else:
+        elif folder == "video":
             path = self.root() / project_id / "outputs" / filename
+        else:
+            path = self.root() / project_id / "outputs" / folder / filename
         if not path.is_file():
             if upload:
-                raise ImageStoreError("本地没有这段视频，不能上传到 OSS")
+                raise ImageStoreError("本地没有%s，不能上传到 OSS" % missing)
             return ""
         key = self._object_key(folder, project_id, filename)
         expected = self._canonical_url(key)
@@ -445,7 +574,7 @@ class OssImageStore(ImageStore):
             return ""
         before = path.stat()
         if before.st_size <= 0:
-            raise ImageStoreError("没有这段视频")
+            raise ImageStoreError("没有%s" % missing)
         # Stream the file instead of read_bytes: a film must not sit whole in
         # memory. The marker is guarded by the pre-upload stat, so a rewrite
         # during the upload does not get a "published" voucher.
@@ -564,6 +693,59 @@ class CosImageStore(ImageStore):
             write_publish_marker(path, url, payload, "cos")
         return url
 
+    def audio_url(self, project_id, filename):
+        project_id = _project_id(project_id)
+        filename = _audio_filename(filename)
+        return _http_object_url(self.domain(), "projects/%s/%s/%s"
+                                % (project_id, _media_folder("audio"), filename))
+
+    def publish_audio(self, project_id, filename, payload):
+        """COS 桶是 public-read-write：回的就是能直接打开的地址，没有 TTL 要续。"""
+        project_id = _project_id(project_id)
+        filename = _audio_filename(filename)
+        if not payload:
+            raise ImageStoreError("没有这段音频")
+        key = "projects/%s/%s/%s" % (project_id, _media_folder("audio"), filename)
+        url = _put_cos(self.domain(), self.bucket(), key, payload, _content_type(filename))
+        path = self.root() / project_id / "outputs" / _media_folder("audio") / filename
+        if path.is_file():
+            write_publish_marker(path, url, payload, "cos")
+        return url
+
+    def save_audio(self, project_id, filename, payload):
+        project_id = _project_id(project_id)
+        filename = _audio_filename(filename)
+        if not payload:
+            raise ImageStoreError("没有这段音频")
+        _write_local(self.root(), project_id, filename, payload, _media_folder("audio"))
+        return self.publish_audio(project_id, filename, payload)
+
+    def ensure_audio(self, project_id, filename, source=None):
+        return self._ensure_video_object(
+            project_id,
+            filename,
+            source=source,
+            folder=_media_folder("audio"),
+            publish=self.publish_audio,
+            url_for=self.audio_url,
+            upload=True,
+            validate=_audio_filename,
+            missing="这段音频",
+        )
+
+    def access_audio(self, project_id, filename, source=None):
+        return self._ensure_video_object(
+            project_id,
+            filename,
+            source=source,
+            folder=_media_folder("audio"),
+            publish=self.publish_audio,
+            url_for=self.audio_url,
+            upload=False,
+            validate=_audio_filename,
+            missing="这段音频",
+        )
+
     def ensure_clip(self, project_id, filename, source=None):
         return self._ensure_video_object(
             project_id,
@@ -639,18 +821,19 @@ class CosImageStore(ImageStore):
             return self.publish(project_id, filename, path.read_bytes())
         raise ImageStoreError("本地没有这张图，不能上传到 COS")
 
-    def _ensure_video_object(self, project_id, filename, source, folder, publish, url_for, upload=True):
+    def _ensure_video_object(self, project_id, filename, source, folder, publish, url_for, upload=True,
+                             validate=None, missing="这段视频"):
         project_id = _project_id(project_id)
-        filename = _clip_filename(filename)
+        filename = (validate or _clip_filename)(filename)
         if source:
             path = Path(source)
-        elif folder == "clips":
-            path = self.root() / project_id / "outputs" / "clips" / filename
-        else:
+        elif folder == "video":
             path = self.root() / project_id / "outputs" / filename
+        else:
+            path = self.root() / project_id / "outputs" / folder / filename
         if not path.is_file():
             if upload:
-                raise ImageStoreError("本地没有这段视频，不能上传到 COS")
+                raise ImageStoreError("本地没有%s，不能上传到 COS" % missing)
             return ""
         expected = url_for(project_id, filename)
         data = read_publish_marker(path, "cos")
@@ -794,14 +977,18 @@ def _configured_public_base():
         return ""
 
 
-def _write_local(root, project_id, filename, payload):
-    folder = Path(root) / project_id / "outputs" / "images"
-    folder.mkdir(parents=True, exist_ok=True)
-    target = folder / filename
+def _write_local(root, project_id, filename, payload, folder="images"):
+    target = _local_media_path(root, project_id, filename, folder)
+    target.parent.mkdir(parents=True, exist_ok=True)
     temporary = target.with_name(target.name + ".part")
     temporary.write_bytes(payload)
     temporary.replace(target)
     return target
+
+
+def _local_media_path(root, project_id, filename, folder="images"):
+    """本地素材的统一落点：``<root>/<pid>/outputs/<folder>/<filename>``。"""
+    return Path(root) / project_id / "outputs" / folder / filename
 
 
 def _content_type(filename):
@@ -812,6 +999,12 @@ def _content_type(filename):
         return "video/webm"
     if suffix == ".mov":
         return "video/quicktime"
+    # 音频这两条是 happywan 白名单里的两种格式；x-wav 与 audio/wav 厂商都接，
+    # 这里给 OSS 记的是对象元数据，取更常见的写法。
+    if suffix == ".wav":
+        return "audio/x-wav"
+    if suffix == ".mp3":
+        return "audio/mpeg"
     if suffix in (".jpg", ".jpeg"):
         return "image/jpeg"
     if suffix == ".webp":
@@ -1064,6 +1257,8 @@ def _image_id(value):
 
 
 def _filename(value):
+    """图片文件名校验。文案按**类型**说话：以前拿 mp3/wav 走这条路会顶着一句「图片文件名无效」，
+    那是这条链路上用户唯一能看到的线索，说错了就等于把人往错的方向支。"""
     text = str(value or "").strip()
     suffix = Path(text).suffix
     if (
@@ -1071,11 +1266,16 @@ def _filename(value):
         or not _IMAGE_SUFFIX.fullmatch(suffix)
         or not _safe_stem(Path(text).stem)
     ):
-        raise ImageStoreError("图片文件名无效")
+        if _AUDIO_SUFFIX.fullmatch(suffix):
+            raise ImageStoreError("这是音频文件名，不能用图片通道发布：音频走 publish_audio / ensure_audio")
+        if _VIDEO_SUFFIX.fullmatch(suffix):
+            raise ImageStoreError("这是视频文件名，不能用图片通道发布：视频走 publish_clip")
+        raise ImageStoreError("图片文件名无效（png、jpg、jpeg、webp）")
     return text
 
 
 def _clip_filename(value):
+    """视频文件名校验（mp4、webm、mov）。"""
     text = str(value or "").strip()
     suffix = Path(text).suffix
     if (
@@ -1083,8 +1283,33 @@ def _clip_filename(value):
         or not _VIDEO_SUFFIX.fullmatch(suffix)
         or not _safe_stem(Path(text).stem)
     ):
-        raise ImageStoreError("视频文件名无效")
+        if _AUDIO_SUFFIX.fullmatch(suffix):
+            raise ImageStoreError("这是音频文件名，不能用视频通道发布：音频走 publish_audio / ensure_audio")
+        raise ImageStoreError("视频文件名无效（mp4、webm、mov）")
     return text
+
+
+def _audio_filename(value):
+    """音频文件名校验。后缀白名单只有 wav 与 mp3（=happywan 官方口径），
+    m4a / aac / flac / ogg 在这里就拒——厂商会拒，我们该在发出前就拒。"""
+    text = str(value or "").strip()
+    suffix = Path(text).suffix
+    if (
+        text != Path(text).name
+        or not _AUDIO_SUFFIX.fullmatch(suffix)
+        or not _safe_stem(Path(text).stem)
+    ):
+        raise ImageStoreError("音频文件名无效，这条路线支持 wav、mp3")
+    return text
+
+
+def valid_audio_filename(value):
+    """True when this name can be published on the audio channel, including 配音1.wav."""
+    try:
+        _audio_filename(value)
+    except ImageStoreError:
+        return False
+    return True
 
 
 def valid_image_filename(value):

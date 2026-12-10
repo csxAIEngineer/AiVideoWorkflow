@@ -534,7 +534,10 @@ def asset_workflow():
                 }
             )
         inputs.append({"label": "video_1", "name": "model.reference_videos.video_1", "shape": 7, "type": "VIDEO", "link": None})
-        inputs.append({"label": "audio_1", "name": "model.reference_audios.audio_1", "shape": 7, "type": "AUDIO", "link": None})
+        # audio_1 这个输入槽删掉了（S4）：MiniMax H3 的画布 call script 一见 audio 就抛
+        # （research/infinite-canvas/.../call-scripts/hailuo.ts 的 SCRIPT_VIDEO_REFERENCES_UNSUPPORTED），
+        # 而这张图里没有任何能产出 AUDIO 的节点，link 永远为 null —— 挂着一个恒空的音频参考位
+        # 是假接口，比缺功能更坏。参考音频走 API 侧：end/asset_io.py:publish_reference_audio。
         video_link = add_link(nid, 0, save_id, 0, "VIDEO")
         concat_link = add_link(nid, 0, 300, index, "VIDEO")
         y = 80 + index * 640

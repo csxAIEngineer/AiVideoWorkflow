@@ -35,6 +35,7 @@ the built-in value. API keys stay in .env.
 """
 
 import os
+import time
 import urllib.parse
 from pathlib import Path
 
@@ -68,6 +69,71 @@ DOCUMENTED_RATIOS = {"adaptive", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"}
 FRAME_ROLES = frozenset(("first_frame", "last_frame"))
 REFERENCE_ROLES = frozenset(("reference_image", "reference_video", "reference_audio"))
 MEDIA_ROLES = FRAME_ROLES | REFERENCE_ROLES
+
+
+# --- 素材地址的时效闸门（S4）---------------------------------------------------
+# 我们自己桶上的地址是 presign 出来的：TTL 在 end/image_store/store.py 的 `_oss_url_expires`
+# （实测出厂 14400 秒 = 4 小时，env AIVIDEO_OSS_URL_EXPIRES 可覆盖，钳在 60 秒..7 天）。
+# 而提交 POST 明确**不重试**（AI/qwen_api/client.py 里 retry_download 的注释：生成类 POST
+# 不幂等，重试就是重复计费）。happywan 允许 50 图 + 10 视频 + 10 音频，"上传/签发 → 提交"
+# 之间攒够几十条时窗口会被拉长，地址在厂商真正去拉之前先过期，这一发就只能整步重来。
+# 所以发出前最后看一眼每条素材地址的剩余有效期，不够就**重新签发**，而不是带着过期地址发。
+#
+# 阈值 1800 秒的算法（写死在这儿，理由跟着数字走）：
+#   · 提交 POST 自身超时 timeout=180 秒 → 受理阶段最坏吃掉 3 分钟；
+#   · DashScope 是异步任务：受理 ≠ 拉素材。URL 真正被取走发生在排队之后，队列可达几分钟，
+#     百炼侧参考素材还要过一遍下载/转码；
+#   · 几十条地址串行重签是本地 HMAC（实测微秒级），但一次"整步重来"的代价是**已计费的这一发**
+#     白扔 + 重跑整步，所以宁可多签一次，也别省这一下。
+#   1800 = 180 × 10：一个"提交 + 排队 + 开始拉取"的量级上限。剩余不足就重签，重签后必然
+#   又回到满 4 小时——同一步里不会反复触发。
+# 判据本体在仓库根 `media_ttl.py`（纯函数，end 与 AI 共读；签名能力在 end 进程、
+# 提交在 AI 进程，callable 过不去 RPC —— 这与 locks.py / pack_resolver.py 的先例同形）。
+# 这里只留两样：进程内的重签注入点，以及"未修复要不要失败"的决定（AI 抛 QwenError）。
+import media_ttl as _ttl
+
+SUBMIT_MIN_REMAINING_S = _ttl.SUBMIT_MIN_REMAINING_S
+
+# 谁来重签：生产上是 end 侧把自己的 store 通道装进来（同进程调用/测试用），
+# 跨进程提交那条路由 end 在拼 media 时自己刷（end.asset_io.freshen_media_entries）。
+# 没装 = 闸门不动作（保持接入前的行为），不把"忘了装钩子"变成线上一条必然的报错。
+_MEDIA_REFRESHER = None
+
+
+def set_media_refresher(refresher):
+    """装一个 ``url -> 新 url`` 的刷新通道（同进程调用方与测试用）。"""
+    global _MEDIA_REFRESHER
+    _MEDIA_REFRESHER = refresher
+    return _MEDIA_REFRESHER
+
+
+url_expiry = _ttl.url_expiry
+url_remaining_s = _ttl.url_remaining_s
+
+
+def freshen_media_urls(media, refresher=None, now=None, min_remaining_s=None, strict=True):
+    """提交前把剩余有效期不够的素材地址换成新签的。返回 ``(media, report)``。
+
+    判据在 `media_ttl.freshen_urls`（**不抛异常**）；本函数只多做一件事：
+    ``strict`` 且存在"没修好且必须拦"的条目时抛 `QwenError`。preflight 那一路传
+    ``strict=False``，要的是"只看不炸"。
+    """
+    hook = refresher if refresher is not None else _MEDIA_REFRESHER
+    items, report = _ttl.freshen_urls(
+        media, refresher=hook, now=now, min_remaining_s=min_remaining_s
+    )
+    if strict:
+        broken = _ttl.broken_entries(report)
+        if broken:
+            raise QwenError(
+                "%d 条素材地址的剩余有效期不够这一发提交，且重签没有修好它：%s"
+                % (len(broken), "; ".join(
+                    "%s(%s)" % (entry["role"] or "media", entry.get("error") or "") for entry in broken[:3]
+                ))
+            )
+    return items, report
+
+
 DEFAULT_LOCAL_VIDEO_URL = "http://127.0.0.1:8765"
 # Visual roles OmniRef will start a job from. Audio alone is not enough.
 LOCAL_VISUAL_REFERENCE_ROLES = frozenset(("reference_image", "reference_video"))
@@ -640,6 +706,7 @@ class QwenVideoClient(object):
         timeout=180,
         mode=None,
         parameters=None,
+        refresh_media=None,
     ):
         """Submit one clip. mode selects a parameter profile. Omitted mode is generate.
 
@@ -650,6 +717,10 @@ class QwenVideoClient(object):
         selected model emits survive, so it cannot smuggle MiniMax's preset
         into a HappyWan body. reference_task_type 走这里显式指定（edit / extend
         是成本决策，必须由上层授权，程序不替它推）。
+
+        ``refresh_media`` 是这一发的重签通道（``url -> 新 url``）。给了就用它，没给就用
+        模块级的 set_media_refresher。提交 POST 不重试，素材地址又带着 TTL，
+        所以"剩余够不够这一发"必须在这里、请求发出之前判。
         """
         del model, idempotency_key
         prompt = str(text or "").strip()
@@ -681,6 +752,9 @@ class QwenVideoClient(object):
         # 条数 / 总时长按这条路线的 media_limits 判。传原始素材表：_media() 只留
         # type 和 url，本地知道的素材时长（reference_video 的秒数）进不了请求体。
         enforce_media_limits(images, plan.model.get("media_limits"), plan.model_id)
+        # 时效闸门：POST 不重试，地址又带 TTL，剩余不够这一发就**就地重签**再发，
+        # 而不是赌厂商来得及取。report 挂在 task 上给上层记账/排障看。
+        media, refreshed = freshen_media_urls(media, refresher=refresh_media)
         parameters = wire_parameters(
             plan.parameters,
             plan.emit_local_defaults,
@@ -706,6 +780,7 @@ class QwenVideoClient(object):
             headers=plan.headers,
         )
         task = self._finish(VideoTask(data), "", plan.base_url, plan.task_prefix)
+        task.media_refresh = refreshed
         if plan.explicit:
             task.platform = plan.platform
         if not task.id:
