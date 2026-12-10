@@ -222,7 +222,11 @@ def candidate_question(row):
         if not detail.endswith("。"):
             detail += "。"
         reply = "需要人工确认。阶段 %s，来源 %s。%s正式剧本没有改。" % (stage or "judge", source or "needs_human", detail)
-        return _with_saved(reply, saved), _repair_options(row, saved)
+        options = _repair_options(row, saved)
+        if str(row.get("candidate") or "").strip():
+            # 人工确认放行：这处改动由人拍板采用（动作细化或情节变更都可），不是自动绕过。
+            options = ["确认放行"] + options
+        return _with_saved(reply, saved), options
     if status == "passed":
         reply = "修订候选已通过独立审稿。正式剧本还没改，确认后才会换成这一版。\n" + str(row.get("candidate") or "")
         return reply, ["采用这版剧本", "保持原稿"]
@@ -663,11 +667,15 @@ def _run_repair_story(folder, requirements, complete, model, before, issues, ide
     return row
 
 
-def promote_candidate(folder, requirements, project_id=""):
+def promote_candidate(folder, requirements, project_id="", human_confirmed=False):
     """Replace the official script only when this candidate still matches.
 
     The hash check and the write share the project lock. A manuscript that
     changes while this waits is read again and rejected.
+
+    ``human_confirmed=True``：judge 拦下的候选（分不清动作细化/情节变更）由**人工确认放行**。
+    这是显式的人的决定，不是自动绕过——仍过原稿/要求/问题清单三重哈希校验，并在候选上
+    记录 ``human_confirmed`` 留痕。自动放行（动作细化免确认）是另一回事，不在此列。
     """
     from end.render_loop import project_lock
 
@@ -675,7 +683,9 @@ def promote_candidate(folder, requirements, project_id=""):
     lock = project_lock(str(project_id or folder))
     with lock:
         row = load_candidate(folder)
-        if row.get("status") != "passed" or not row.get("candidate"):
+        if not row.get("candidate"):
+            return False, row.get("reason") or "没有可确认的候选"
+        if row.get("status") != "passed" and not human_confirmed:
             return False, row.get("reason") or "没有可确认的候选"
         current = official_script(folder)
         issues = issue_rows(folder)
@@ -705,6 +715,8 @@ def promote_candidate(folder, requirements, project_id=""):
         save_reviews(folder, state)
         row = dict(row)
         row["promoted"] = True
+        if human_confirmed:
+            row["human_confirmed"] = True
         _save_candidate(folder, row)
         return True, ""
 

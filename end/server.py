@@ -863,6 +863,14 @@ def _answer_script_candidate(project, body, brief):
     from end.script_repair import MAX_ATTEMPTS, load_candidate, promote_candidate
 
     folder = project_dir(project["id"])
+    if body == "确认放行":
+        # judge 拦下的候选由人工拍板采用（动作细化/情节变更都可）。显式人的决定，留痕。
+        ok, reason = promote_candidate(folder, brief or project.get("brief") or "",
+                                       project_id=project["id"], human_confirmed=True)
+        if not ok:
+            return _repeat_gate(project, reason)
+        fresh = read_project(project["id"]) or project
+        return _present_script_gate(fresh, force=True)
     if body == "采用这版剧本":
         ok, reason = promote_candidate(folder, brief or project.get("brief") or "", project_id=project["id"])
         if not ok:
