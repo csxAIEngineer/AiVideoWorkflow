@@ -72,6 +72,7 @@ from end.render_loop import (
     mark_user_pause,
     note_local_image,
     output_paths,
+    pending_packing_escalate,
     project_lock,
     register_thread,
     release_asset_for_generation,
@@ -126,6 +127,10 @@ from end.stage_runner import (
     accept_pipeline,
     auto_gate_action,
     detect_only,
+    escalate_auto_arm,
+    escalate_auto_human_takeover,
+    escalate_auto_manual_edit,
+    escalate_auto_unarm,
     execute,
     initial_pipeline,
     question_message,
@@ -1211,7 +1216,77 @@ def _hold_technical(project, decision):
             "semantic": public_semantic(folder, load_spec(project["id"]), project.get("brief") or ""),
         },
     )
+    if decision.get("packing_escalate"):
+        # 退回已经落进文案与闸门，这一格只补后面那一跳：**改完自动接着跑**。
+        # 这一跳坏了绝不能反过来影响停点本身——闸门与那句人话文案已经写完了。
+        try:
+            _auto_continue_escalate(project, folder, decision.get("packing_escalate") or {})
+        except Exception:                    # noqa: BLE001 - 停点优先，续跑失败就退回"等人点"
+            pass
     return public_view(read_project(project["id"]) or project)
+
+
+def _auto_continue_escalate(project, folder, route):
+    """``escalate`` 退回 P3 之后自动续跑那一跳（判定与留痕在 ``end/stage_runner.py``）。
+
+    这一跳只排 **一个 write task**：跑退回目标那一轮（分镜 / 封装稿），后面 asset→feed→seam
+    由既有自动链一路带到 ``prompts_ready``。出片这一步**一次都不发** —— 既不动"已计费的
+    提交不重试"这条纪律，也不需要谁来再点一次「出片」；要出片，仍然是人点 ``projects.render``。
+
+    不自动的四种情况（暂停 / 人工改过 / 预算用满 / 失败集合变了）由
+    ``escalate_auto_arm`` 判，判完把原因落到 ``run_state.packing_escalate_auto``，
+    项目状态一字不改（仍旧停在 ``action=wait`` 等人），所以"没自己动"也可回答。
+    """
+    project_id = project["id"]
+    if project.get("status") in ("writing", "building", "rendering"):
+        blocked = "busy"                     # 已经有线程在跑：不插队，不排第二个 task
+    elif project.get("status") == "paused" or render_stopped(project_id) or not is_running(project_id):
+        blocked = "paused"                   # 用户显式暂停 / 已叫停
+    else:
+        blocked = ""
+    plan = escalate_auto_arm(project, folder, read_locks(folder), route, blocked=blocked)
+    if not plan.get("auto"):
+        return plan
+    fresh = read_project(project_id) or project
+    stage = plan.get("stage") or "storyboard"
+    pipeline = dict((fresh.get("progress") or {}).get("pipeline") or {})
+    pipeline["current"] = stage
+    pipeline["action"] = "rewrite"
+    pipeline["passed"] = False
+    pipeline["check"] = ""
+    pipeline["retry_write"] = False
+    pipeline["repairs"] = 0
+    pipeline["auto_retries"] = 0
+    pipeline["machine_repairs"] = 0
+    pipeline.pop("worker_exhausted", None)
+    # 停点标记要跟着撤：这一轮不再是"等你处理的失败"，而是"系统自己接着跑"。
+    pipeline.pop("generation_hold", None)
+    pipeline["report"] = str(route.get("reason") or pipeline.get("report") or "")
+    pipeline["repair"] = pipeline["report"]
+    pipeline["escalate_auto"] = {
+        "seq": int(plan.get("seq") or 0),
+        "budget": int(plan.get("budget") or 0),
+        "budget_key": str(plan.get("budget_key") or ""),
+        "at": now(),
+        "fingerprint": str(route.get("fingerprint") or ""),
+        "basis": [[item.get("scope") or "", "/".join(item.get("shots") or [])]
+                  for item in (route.get("items") or [])[:6] if isinstance(item, dict)],
+    }
+    label = "%s（自动续跑 %d/%d）" % (
+        _AUTO_LABEL.get(stage, "退回的那一段"), int(plan.get("seq") or 0), int(plan.get("budget") or 0))
+    # 排队之前先把 writer 那一侧要用的模块引一遍。主线程这时还在 ``public_view`` 里做惰性
+    # import，两个线程同时**首次**导入同一批模块会撞 CPython 的 per-module import lock
+    # （实测 ``_DeadlockError: Agents.workers.feed.wan_format`` —— 整条自动链在第一轮就炸，
+    # 项目停在分镜门上，看起来倒像"自动续跑没生效"）。不是新跨层边：这两条在
+    # ``tests/import_baseline.json`` 里早就有（end → Agents.workers.*）。
+    import Agents.workers.feed                # noqa: F401  预热
+    import Agents.workers.storyboard          # noqa: F401  预热
+    try:
+        _enqueue_stage(fresh, pipeline, label)
+    except Exception as error:                # noqa: BLE001 - 排不上队就把刚才那一轮退回去
+        escalate_auto_unarm(folder, "%s: %s" % (type(error).__name__, error))
+        return dict(plan, auto=False, reason="queue_failed")
+    return plan
 
 
 def _pipeline_of(project, pipeline=None):
@@ -1344,6 +1419,11 @@ def answer_gate(project, text):
     question = progress.get("question") or {}
     if _retired_delivery_gate(project, pipeline):
         return _reject_retired_delivery(project, body)
+    if str(pipeline.get("generation_hold") or "") == "technical":
+        # 人工在这道退回门上答了一次（自己改稿、或点了「根据建议修改」）：这条退回 episode
+        # 就此归人工——账上"依据哪一批失败"清掉，下一次再退回可以重新自动一轮。
+        # 总次数 ``used`` 不清零：人工接手不给项目加自动轮次（判定在 end/stage_runner.py）。
+        escalate_auto_human_takeover(project_dir(project["id"]), "人工答了这道退回门")
     if question.get("id") == "script_revise" and body not in ("继续", "接受", "确认"):
         note = "" if body == "其他" else body
         if not note:
@@ -2814,6 +2894,10 @@ def save_project_content(project_id, body):
         write_project(project)
         if "script" in body:
             _refresh_gate_after_script_save(project, previous_script, spec.get("script") or "")
+        if "storyboard" in body and pending_packing_escalate(folder):
+            # 有人在画布上手改了镜头表 —— 这一条退回记录就归人工了。
+            # 自动续跑不许再排一轮模型去盖掉手改的稿子（判定在 end/stage_runner.py）。
+            escalate_auto_manual_edit(folder, "storyboard")
         return read_project(project_id) or project
 
 
@@ -3090,6 +3174,25 @@ def resume_rendering_projects():
                 )
             continue
         if not should_resume_project(project, folder):
+            continue
+        # 任务号过期就别自动去碰它：见 `expired_task_reason` 的注释——
+        # 那条路径的终点是「清任务号 + 重发」，也就是**再计一次费**。
+        from end.render_loop import expired_task_reason, load_run_state as _load_rs
+
+        reason = expired_task_reason(_load_rs(folder))
+        if reason:
+            remember(
+                project,
+                "paused",
+                reason,
+                progress={
+                    "phase": "paused",
+                    "message": reason.split("。")[0] + "。",
+                    "project_status": "paused",
+                    "paused_from": "rendering",
+                    "percent": (project.get("progress") or {}).get("percent") or 0,
+                },
+            )
             continue
         if start_render_thread(project["id"]):
             started += 1

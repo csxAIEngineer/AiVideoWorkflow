@@ -15,6 +15,7 @@ from Agents.worker import (
     compile_worker,
     critic_only,
     decide,
+    escalate_revision_note,
     extract_json_object,
     missing_skill_state,
     normalize_machine,
@@ -128,13 +129,30 @@ def _with_skeleton(text, state):
     return "%s\n\n%s" % (body, skeleton.strip())
 
 
+def _with_escalate(text, state):
+    """退回那一轮的**第一稿**简报也要带上这份账，不只返修轮。
+
+    ``escalate_revision_note`` 过去只挂在 ``revision_brief``（attempt ≥ 2）里，而分镜机检从不
+    因为"某一镜装不进单段上限"打 FAIL——那是出片侧 packing 门的账，不是镜头字段的账。于是
+    退回后的第一次落笔看不到"哪一镜 / 超了多少 / 建议拆几段"，改完还是同一笔账。
+    没有退回记录（``machine_report`` 不带 packing）时**一字不加**，现行为不变。
+    """
+    note = escalate_revision_note((state or {}).get("machine_report"))
+    body = str(text or "").strip()
+    if not note:
+        return body
+    if note in body:
+        return body
+    return "%s\n\n%s" % (body, note) if body else note
+
+
 def _first_write_user(state):
     opening = str(state.get("opening") or "").strip()
     if opening:
         user = opening
     else:
         user = "任务：分镜\n\n剧本：\n%s" % str(state.get("source") or "").strip()
-    return _with_skeleton(user, state)
+    return _with_skeleton(_with_escalate(user, state), state)
 
 
 def generator_messages(state):
@@ -166,7 +184,7 @@ def compile_storyboard_graph(complete, checker=None):
 
     def generate(state):
         attempt = int(state.get("attempt") or 0) + 1
-        brief = _with_skeleton(opening_or_fallback(state, _first_write_user(state)), state)
+        brief = _with_skeleton(_with_escalate(opening_or_fallback(state, _first_write_user(state)), state), state)
         repair_text = _with_skeleton(revision_brief(
             STAGE,
             "任务：分镜",

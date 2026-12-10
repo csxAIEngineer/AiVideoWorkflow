@@ -97,6 +97,7 @@ class SeamState(TypedDict, total=False):
     units: list
     feed: str
     ledger: dict
+    locks: dict
     partials: list
     attempt: int
     max_attempts: int
@@ -208,6 +209,27 @@ def _with_scene_relation(text):
     return "%s\n\n%s" % (body, rule)
 
 
+def _route_of(state):
+    """这一轮的路线身份（pack id）。**优先 locks，其次旧锁值 ``model``**。
+
+    ``Agents → end`` 是冻结边，所以这里只 import 根级 ``locks.py``（与
+    ``end/seam_ledger.quota_route`` 同一个真源，不算新增跨层边：见
+    ``tests/import_edges.py`` 顶部那段"根级中性模块"）。两条都读不到 → ``None``，
+    下游按"无身份"显式降级（一次性 WARNING + ``MAX_MATERIALS``），不在这里编一个数字。
+    """
+    locks = (state or {}).get("locks")
+    model = (state or {}).get("model")
+    if not locks and not model:
+        return None
+    try:
+        import locks as _locks
+
+        route = _locks.route_pack_id(model=str(model or ""), locks=locks if isinstance(locks, dict) else None)
+    except Exception:                                      # noqa: BLE001 - 包表读不到就落无身份
+        return None
+    return str(route or "").strip() or None
+
+
 def seam_skeleton_entries(state):
     """The ledger rows the model is editing, folded onto the packed units."""
     state = state or {}
@@ -218,7 +240,7 @@ def seam_skeleton_entries(state):
     entries = []
     if isinstance(parsed, dict):
         entries = parsed.get("entries") or []
-    return fold_seam_entries(entries, units)
+    return fold_seam_entries(entries, units, route=_route_of(state))
 
 
 def format_seam_skeleton(state):
@@ -352,7 +374,7 @@ def compile_seam_graph(complete, checker=None):
             ledger = state.get("ledger") or {}
         else:
             units = state.get("units") or []
-            entries = fold_seam_entries(parsed.get("entries") or [], units)
+            entries = fold_seam_entries(parsed.get("entries") or [], units, route=_route_of(state))
             ledger = {"entries": entries}
             draft = json.dumps({"seam_ledger": ledger}, ensure_ascii=False)
             if previous.strip() and draft.strip() == previous.strip() and attempt > 1:
@@ -444,6 +466,7 @@ def run_seam_loop(
     opening="",
     prior_draft="",
     model=None,
+    locks=None,
     max_attempts=DEFAULT_MAX_ATTEMPTS,
     client=None,
     timeout=None,
@@ -454,6 +477,11 @@ def run_seam_loop(
 
     ``units`` are the packed feed units. ``shots`` is accepted only as a
     fallback name for those same unit records.
+
+    ``locks`` 是这条项目的路线身份（``locks.json`` 那份字典）。段缝这一环收几张参考图、
+    按哪个交付窗收，全靠它；过去这里只有 ``model``，于是三处收口点（骨架折叠、生成分折、
+    写回单元字段）都按**无身份口径**在判 —— 见 ``_route_of`` 的注释。调用方手里就有
+    那份 locks（``end/stage_runner.py`` 的分镜衔接分支），传进来即可。
     """
     rows = list(units if units is not None else (shots or []))
     state = base_state(
@@ -470,6 +498,7 @@ def run_seam_loop(
             "shots": rows,
             "feed": str(feed or ""),
             "ledger": {},
+            "locks": dict(locks or {}),
         },
     )
     if not rows and not str(opening or "").strip():
@@ -485,6 +514,6 @@ def run_seam_loop(
     result = result_from_state(final, draft_key="seam_ledger")
     ledger = final.get("ledger") if isinstance(final.get("ledger"), dict) else {}
     result["seam_ledger"] = ledger
-    result["feed_units"] = write_unit_fields(rows, ledger.get("entries") or [])
+    result["feed_units"] = write_unit_fields(rows, ledger.get("entries") or [], route=_route_of(state))
     result["units"] = result["feed_units"]
     return result

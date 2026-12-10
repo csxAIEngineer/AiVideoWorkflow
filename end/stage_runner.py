@@ -2149,6 +2149,321 @@ def _packing_escalate_io():
 pending_packing_escalate, clear_packing_escalate = _packing_escalate_io()
 
 
+# ---------------------------------------------------------------- escalate 之后的自动续跑
+#
+# 退回（``record_packing_escalate``）与销账（``clear_packing_escalate``）都已经在了，缺的是
+# 中间那一跳：项目在 ``end/server.py:_hold_technical`` 里被写成 ``action=wait``，之后就没人推它，
+# 用户必须再点一次才往下走。下面这一格补的就是这一跳，并把它关死在三件事里：
+#
+#   ① **只跑免费的那一段**：自动续跑排的是一个 write task（退回目标那一轮 + 后续阶段），
+#      一次都不发出片 POST —— 已计费的提交不重试是既有纪律，``projects.render`` 永远是人在点。
+#   ② **次数有上限**，上限从路线包读（``escalate_auto_budget``），代码里不出现写死的数字。
+#   ③ **每一步都留痕**：``run_state.packing_escalate_auto.trail`` 一次一条，带"谁触发的 /
+#      第几次 / 依据哪几条失败 / 预算从哪个键读来 / 后来销账没有"。不自动时也留一条停痕，
+#      所以"为什么我的项目没自己动"同样可回答。
+ESCALATE_AUTO_KEY = "packing_escalate_auto"
+# 能自动续跑的目标段：退回分镜就重跑分镜那一轮，退回封装稿就重跑封装那一轮。两者都是
+# "重写一份稿子"，都不碰出片提交。
+ESCALATE_AUTO_STAGES = ("storyboard", "feed")
+
+
+def _escalate_auto_now():
+    from datetime import datetime, timezone
+
+    return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+def _board_stamp(folder):
+    """分镜现在这一稿的指纹。"是不是被人手改过"只认这个，不认时间戳。"""
+    import hashlib
+
+    body = _read(Path(folder) / "_内部_" / "分镜.md")
+    if not str(body or "").strip():
+        body = str(_load_spec(folder).get("storyboard") or "")
+    return hashlib.sha1(str(body or "").encode("utf-8")).hexdigest()[:16]
+
+
+def escalate_auto_state(folder):
+    """自动续跑那本账（``run_state.packing_escalate_auto``；没有 → ``{}``，只读不写）。"""
+    from end.render_loop import load_run_state
+
+    row = load_run_state(Path(folder)).get(ESCALATE_AUTO_KEY)
+    return dict(row) if isinstance(row, dict) else {}
+
+
+def _escalate_auto_update(folder, mutate):
+    """project_lock 里读改写那本账。``mutate(row, state)`` 返回要落盘的 row（None = 删格）。"""
+    from end.render_loop import load_run_state, project_lock, save_run_state
+
+    folder = Path(folder)
+    with project_lock(folder.name):
+        state = load_run_state(folder)
+        current = state.get(ESCALATE_AUTO_KEY)
+        row = mutate(dict(current) if isinstance(current, dict) else {}, state)
+        if row is None:
+            state.pop(ESCALATE_AUTO_KEY, None)
+        elif isinstance(row, dict):
+            state[ESCALATE_AUTO_KEY] = row
+        save_run_state(folder, state)
+    return row if isinstance(row, dict) else {}
+
+
+def escalate_auto_budget(folder, locks=None):
+    """``(次数上限, 这个数是从哪个键读来的)``。真源 = 路线包 ``packing.max_repair[mode]``。
+
+    **复用 max_repair，不新增包字段**。理由不是省事：``packing.max_repair`` 这一族的语义
+    就是"这条路线允许自动再修几轮"，L2 那一档把轮子花在封装层改切点，escalate 续跑把轮子花在
+    上游改镜头表——同一件事的两端，预算也本来就该同涨同跌（45 秒路线改一次不够就多给几次）。
+    新增一个 ``packing.escalate_auto`` 要先进 ``pack_resolver`` 的 PACKING_KEYS 与 lint
+    （那是另一路 agent 的文件），还会让"自动改几轮"有两个可以互相打脸的数字。
+    分档按项目自己那一格读（``end/gate_policy.read_mode``）：快出通道 = fast 档，
+    精修 = refine 档，所以同一仓里 fast 项目只自动续 1 次、refine 项目续 3 次。
+    **读不到包 → 0 = 不自动**：预算未知时宁可停下等人，也不自己发轮次（这里不许写死数字）。
+    """
+    from end import gate_policy
+    from end.packing_gate import repair_budget
+
+    try:
+        mode = gate_policy.normalize_mode(gate_policy.read_mode(folder))
+        budget = int(repair_budget(locks=dict(locks or {}), mode=mode) or 0)
+    except Exception:                                    # noqa: BLE001 - 包表读不到 = 没有预算
+        return 0, "packing.max_repair"
+    return max(0, budget), "packing.max_repair.%s" % mode
+
+
+def _escalate_basis(route):
+    """这一轮自动续跑**依据了哪几条失败**（进留痕，也进不自动时的说明）。"""
+    basis = []
+    for item in (route or {}).get("items") or []:
+        if not isinstance(item, dict):
+            continue
+        basis.append({
+            "code": str(item.get("code") or ""),
+            "scope": str(item.get("scope") or ""),
+            "shots": [str(name) for name in (item.get("shots") or []) if name],
+            "fix_hint": str(item.get("fix_hint") or "").strip()[:120],
+        })
+    if not basis:
+        for failure in (route or {}).get("failures") or []:
+            if isinstance(failure, dict):
+                basis.append({
+                    "code": str(failure.get("code") or ""),
+                    "scope": str(failure.get("scope") or ""),
+                    "shots": [],
+                    "fix_hint": str(failure.get("fix_hint") or "").strip()[:120],
+                })
+    return basis[:6]
+
+
+def escalate_auto_unarm(folder, why=""):
+    """排队失败时把刚才那一轮退回去：不留"账上跑过、实际没跑"的假痕。
+
+    ``escalate_auto_arm`` 是"先记账再排队"（这样并发第二次上报一定看不到空账可自动），
+    所以 ``_enqueue_stage`` 真的抛了就得回滚一格 ``used``，并把原因留在 trail 最后一条上。
+    """
+
+    def mutate(row, state):
+        used = int(row.get("used") or 0)
+        if used > 0:
+            row["used"] = used - 1
+        trail = [item for item in (row.get("trail") or []) if isinstance(item, dict)]
+        if trail:
+            last = dict(trail[-1])
+            last["queued"] = False
+            last["queue_error"] = str(why or "")[:200]
+            trail = trail[:-1] + [last]
+        row["trail"] = trail
+        if int(row.get("used") or 0) == 0:
+            row.pop("basis_fingerprint", None)
+        return row
+
+    return _escalate_auto_update(folder, mutate)
+
+
+def escalate_auto_stop_text(row, reason, budget=0, budget_key=""):
+    """停在人工确认时的那句人话（同一个 reason 只有一种说法，别处不再编第二份）。"""
+    used = int((row or {}).get("used") or 0)
+    if reason == "paused":
+        return "项目已被显式暂停，自动续跑停手，等人继续。"
+    if reason == "manual_edit":
+        return "分镜已被人工改过（改动人 not 自动链），自动续跑不覆盖手改，停在人工确认。"
+    if reason == "budget_exhausted":
+        return "自动续跑已用满 %d 次（上限来自路线包的 %s），这一轮起需要人工确认。" % (
+            max(used, budget), budget_key or "packing.max_repair")
+    if reason == "no_budget":
+        return "路线包没有给自动续跑预算（%s 读不到或为 0），停在人工确认。" % (
+            budget_key or "packing.max_repair")
+    if reason == "failures_changed":
+        return "这一轮报的是**新的**失败（上一轮按 %s 改的）：说明上一轮没修对，自动再跑只会绕圈，停在人工确认。" % (
+            str((row or {}).get("basis_fingerprint") or "")[:8] or "上一批失败")
+    if reason == "failures_repeated":
+        return "同一批失败原样又回来了（上一轮自动改稿没有生效），不再自动重跑，停在人工确认。"
+    if reason == "already_armed":
+        return "这一批失败的自动续跑还挂着（退回记录没销账），不再排第二轮，停在人工确认。"
+    if reason == "busy":
+        return "项目还有线程在跑，自动续跑不插队（不排第二个 task），停在人工确认。"
+    if reason == "stopped":
+        return "这一条项目已经被停掉/删除，自动续跑不启动。"
+    return "自动续跑条件不成立，停在人工确认。"
+
+
+def escalate_auto_arm(project, folder, locks, route=None, blocked=""):
+    """这条"退回 P3"的记录该不该自动接着跑：判定 + 计数 + 留痕，一次读改写完。
+
+    ``blocked`` 是调用方（``end/server.py``）先看到的那两类外部状态：``"busy"`` = 还有
+    线程在跑，``"paused"`` = 项目已被停掉。它们和下面的四条判定一样进留痕，
+    这样"为什么没自己动"永远有一条记录，而不是悄悄什么都不做。
+
+    返回 ``{"auto": bool, "reason": str, "text": 人话, "seq": int, "budget": int,
+    "budget_key": str, "stage": str, "phase": str}``。**不自动时项目状态一字不改**
+    （仍旧停在 ``action=wait`` 等人），只在账上留一条停痕。
+    """
+    data = route if isinstance(route, dict) and route else pending_packing_escalate(folder)
+    stage = str(((data or {}).get("return_to") or {}).get("stage") or "")
+    phase = str(((data or {}).get("return_to") or {}).get("phase") or "")
+    if not data or not data.get("pending") or stage not in ESCALATE_AUTO_STAGES:
+        return {"auto": False, "reason": "no_route", "text": "没有待退回的记录，行为与改前相同。",
+                "seq": 0, "budget": 0, "budget_key": "", "stage": stage, "phase": phase}
+    budget, budget_key = escalate_auto_budget(folder, locks)
+    stamp = _board_stamp(folder)
+    fingerprint = str(data.get("fingerprint") or "")
+    basis = _escalate_basis(data)
+    holder = {}
+
+    def mutate(row, state):
+        trail = [item for item in (row.get("trail") or []) if isinstance(item, dict)]
+        used = int(row.get("used") or 0)
+        seq = used + 1
+        reason = ""
+        # ⓪ 调用方先看到的外部状态：还有线程在跑 / 项目已被停掉。
+        if blocked in ("busy", "paused", "stopped"):
+            reason = blocked
+        # ① 用户显式暂停：run_state.paused 不是这条 escalate 自己挂上去的那个。
+        elif (state.get("paused") and str(state.get("paused_by") or "") not in ("", "packing_escalate")) \
+                or (project or {}).get("status") == "paused":
+            reason = "paused"
+        # ② 已人工改过：账上挂着人工改动的痕，或盘上的分镜稿与上一次自动轮记下的指纹不一样。
+        elif row.get("manual_edit") or (row.get("board_stamp") and row.get("board_stamp") != stamp):
+            reason = "manual_edit"
+        # ③ 预算：上限从包读，用满就停（0 也算用满：读不到包就不许自己发轮次）。
+        elif used >= budget:
+            reason = "no_budget" if not budget else "budget_exhausted"
+        else:
+            # ④ 失败集合：与上一轮自动续跑**所依据的那一批**（``basis_fingerprint``）比。
+            #    换了新的一批 → 上一轮没修对，自动再跑只会绕圈；
+            #    同一批原样回来 → 改了等于没改；还没销账就再报一次 → 上一轮的自动轮还挂着，
+            #    再排一轮就是重复劳动（也是最容易变成"二次提交"的那个缝）。三种都不自动。
+            basis_fp = str(row.get("basis_fingerprint") or "")
+            if basis_fp and fingerprint and basis_fp != fingerprint:
+                reason = "failures_changed"
+            elif basis_fp and fingerprint and basis_fp == fingerprint:
+                reason = "failures_repeated" if row.get("cleared") else "already_armed"
+        row["budget"] = budget
+        row["budget_key"] = budget_key
+        row["pack_id"] = str(data.get("pack_id") or "")
+        if reason:
+            row["stop"] = {"reason": reason, "at": _escalate_auto_now(), "seq": seq,
+                           "fingerprint": fingerprint}
+            holder["out"] = {"auto": False, "reason": reason, "seq": used, "budget": budget,
+                             "budget_key": budget_key, "stage": stage, "phase": phase,
+                             "text": escalate_auto_stop_text(row, reason, budget, budget_key)}
+            return row
+        row["used"] = seq
+        row["fingerprint"] = fingerprint
+        row["basis_fingerprint"] = fingerprint
+        row["board_stamp"] = stamp
+        row.pop("cleared", None)
+        row["trail"] = trail + [{
+            "seq": seq,
+            "at": _escalate_auto_now(),
+            "by": "packing_escalate_auto",
+            "trigger": "packing_escalate_hold",
+            "stage": stage,
+            "phase": phase,
+            "fingerprint": fingerprint,
+            "basis": basis,
+            "budget": budget,
+            "budget_key": budget_key,
+            "pack_id": str(data.get("pack_id") or ""),
+        }]
+        holder["out"] = {"auto": True, "reason": "", "seq": seq, "budget": budget,
+                         "budget_key": budget_key, "stage": stage, "phase": phase,
+                         "text": "已自动续跑：从 %s %s 重跑这一轮（第 %d/%d 次，上限读自 %s）。"
+                                 % (phase or "P3", stage, seq, budget, budget_key)}
+        return row
+
+    row = _escalate_auto_update(folder, mutate)
+    out = holder.get("out") or {"auto": False, "reason": "ledger_error", "seq": 0, "text": "",
+                                "budget": budget, "budget_key": budget_key, "stage": stage,
+                                "phase": phase}
+    return out
+
+
+def escalate_auto_cleared(folder, route=None, by="", auto=True):
+    """销账那一刻把账合上：留痕里补"这一轮确实跑完并过了机检"。
+
+    ``auto`` = 这一轮是不是自动续跑排起来的那一轮。是 → **保留** ``basis_fingerprint``：
+    下一回再撞见同一批失败就是"改了等于没改"，那条绕圈判定要能咬住。
+    不是（人是自己点的「根据建议修改」/自己改的稿）→ **清掉**它：从这一刻起是一条新的人工
+    episode，预算 ``used`` 不清零（人工接手不给项目加自动轮次），但下一轮退回可以重新自动一次。
+    """
+    stamp = _board_stamp(folder)
+    fingerprint = str((route or {}).get("fingerprint") or "")
+
+    def mutate(row, state):
+        trail = [item for item in (row.get("trail") or []) if isinstance(item, dict)]
+        if trail:
+            last = dict(trail[-1])
+            last["cleared_at"] = _escalate_auto_now()
+            last["cleared_by"] = by or "分镜已过机检，退回记录销账"
+            last["by"] = "packing_escalate_auto" if auto else "human"
+            trail[-1] = last
+        row["trail"] = trail
+        row["cleared"] = {"at": _escalate_auto_now(), "fingerprint": fingerprint, "by": by}
+        row["board_stamp"] = stamp
+        row.pop("manual_edit", None)
+        row.pop("stop", None)
+        if not auto:
+            row["basis_fingerprint"] = ""
+        return row
+
+    return _escalate_auto_update(folder, mutate)
+
+
+def escalate_auto_manual_edit(folder, stage="storyboard"):
+    """人工动过这一段的稿子 → 自动续跑让位（``end/server.py`` 的保存路径调用）。
+
+    没有待退回记录时**一个字节都不写**：老项目的保存路径必须与改前逐字相同。
+    """
+    if not pending_packing_escalate(folder):
+        return {}
+
+    def mutate(row, state):
+        row["manual_edit"] = {"at": _escalate_auto_now(), "stage": str(stage or "")}
+        row["board_stamp"] = _board_stamp(folder)
+        return row
+
+    return _escalate_auto_update(folder, mutate)
+
+
+def escalate_auto_human_takeover(folder, by=""):
+    """人工已经答过这道门（自己改 / 自己点了继续）→ 下一次退回重新算一次自动续跑。
+
+    只清"依据的那一批失败"与"稿子指纹"这一对判据，**不清 ``used``**：预算是这条项目
+    一生能自动续跑的总次数，人工接手不会给它加次数，只是把"绕圈"的判定重置掉。
+    """
+
+    def mutate(row, state):
+        row["basis_fingerprint"] = ""
+        row["board_stamp"] = _board_stamp(folder)
+        row.pop("cleared", None)
+        row["takeover_at"] = _escalate_auto_now()
+        row["takeover_by"] = str(by or "")
+        return row
+
+    return _escalate_auto_update(folder, mutate)
+
+
 def storyboard_has_draft(folder):
     return bool(_read(Path(folder) / "_内部_" / "分镜.md").strip())
 
@@ -2619,7 +2934,7 @@ def _produce_with_worker(stage, project, folder, locks, write_model, opening, pr
         viewed = dict(spec)
         if feed:
             viewed["feed"] = feed
-        units = packed_units(viewed)
+        units = packed_units(viewed, locks=locks)
         if not units:
             raise RuntimeError("还没有提示词封装，不能做分镜衔接")
         outcome = run_seam_loop(
@@ -2630,6 +2945,9 @@ def _produce_with_worker(stage, project, folder, locks, write_model, opening, pr
             opening=opening,
             prior_draft=_read(Path(folder) / "_内部_" / "分镜衔接.json"),
             model=project.get("model"),
+            # 身份要一路带到段缝那一环：这里手里就有 locks，过去只往下传了 model，
+            # 于是收参考图的那一格读的是默认包的数字（见 Agents/workers/seam.py）。
+            locks=locks,
             complete=complete,
             checker=check_seam_ledger,
         )
@@ -3618,7 +3936,18 @@ def execute(project, folder, locks, write_model, load_pack):
             if current == "storyboard":
                 # 销账：分镜这一稿已经过机检，那条"退回 P3"的记录就没理由再留着。
                 # 不清的话项目会一直挂着同一条旧账（下一次出片还会被它拦住）。
+                cleared = pending_packing_escalate(folder)
                 clear_packing_escalate(folder, "分镜已过机检，退回记录销账")
+                if cleared:
+                    # 账合上 + 留痕：这一轮是自动排的还是人工点的，只有这里看得出来。
+                    escalate_auto_cleared(
+                        folder,
+                        cleared,
+                        by="分镜已过机检，退回记录销账",
+                        auto=bool(pipeline.get("escalate_auto")),
+                    )
+                    pipeline.pop("escalate_auto", None)
+                    pipeline.pop("generation_hold", None)
         first_check = attempts == 0
         if healed_feed:
             pipeline["rule_repairs"] = int(pipeline.get("rule_repairs") or 0) + 1
