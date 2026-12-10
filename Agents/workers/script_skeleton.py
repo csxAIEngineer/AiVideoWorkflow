@@ -126,7 +126,16 @@ def format_script_skeleton(skeleton):
         for scene in scenes:
             heading = str(scene.get("heading") or "").strip()
             if heading:
-                lines.append("- %s" % heading)
+                if _locked_heading(scene):
+                    lines.append("- %s" % heading)
+                else:
+                    # 上一稿的坏标题不能印成「只读」：模型会照着它写，与失败项里的
+                    # 「须为 ## EP001-SC01｜内·地点·日（0s - 15s）」直接对撞。
+                    lines.append(
+                        "- %s（这一行标题不是锁定格式，必须改写成 "
+                        "「## %s｜内·地点·日（起s - 止s）」再写正文；场号与时段不变）"
+                        % (heading, _scene_id(heading) or "EP001-SC01")
+                    )
                 cast = str(scene.get("cast") or "").strip()
                 if cast and cast != "【填写】":
                     lines.append("  出场：%s" % cast)
@@ -894,7 +903,10 @@ def script_skeleton_failures(text, skeleton):
             errors.append("锁定场次缺失：%s" % scene_id)
             continue
         if scene.get("heading") and current.get("heading") != scene.get("heading"):
-            errors.append("锁定场次被改写：%s" % scene_id)
+            # 只有合规标题才是锁；上一稿的坏标题在模型改对后必然「不等」，
+            # 不排除就会把「标题已修好」误报成「锁定场次被改写」，重新钉回坏标题。
+            if _locked_heading(scene):
+                errors.append("锁定场次被改写：%s" % scene_id)
     nonconforming = _nonconforming_scene_headings(raw)
     if nonconforming:
         # 稿里已有锁定格式的真场次时，Segment N 标题是模型**多写**的旧格式分段表
@@ -974,6 +986,20 @@ def _is_scene_like_heading(heading):
     if _TIME_RANGE.search(heading) or _TIME_SPAN.search(heading):
         return True
     return bool(_scene_id(heading))
+
+
+def _locked_heading(scene):
+    """骨架里**够格当锁**的场次标题；不合规的返回 ""。
+
+    骨架的场次来自上一稿（或用户已确认稿）。上一稿标题不合规时（模型自造
+    ``## EP001-SC01（0s-45s）``），它不是确认过的结构，只是待改的坏标题。
+    旧代码把它当锁回写，于是模型把标题改对也会被 restore 拽回坏标题、机检
+    永远报「场次标题不是锁定格式」——8643b1844c21 的闭环死结就在这里。
+    """
+    heading = str((scene or {}).get("heading") or "").strip()
+    if heading and _CONFORMING_HEADING.match("## %s" % heading):
+        return heading
+    return ""
 
 
 def _header_value(pattern, text):
@@ -1085,13 +1111,22 @@ def _restore_scene_headings(text, scenes):
         scene_id = _scene_id(match.group(1).strip())
         for scene in scenes:
             if scene_id and scene_id == scene.get("id"):
+                locked = _locked_heading(scene)
+                if not locked:
+                    # 骨架里这一场的标题不合规：它不是锁，交给模型按失败项改标题，
+                    # 别用坏标题覆盖模型已经改对的标题。
+                    seen.add(scene["id"])
+                    break
                 prefix = line[: len(line) - len(line.lstrip())]
                 hashes = re.match(r"#+", line.strip())
                 mark = hashes.group(0) if hashes else "##"
-                lines[index] = "%s%s %s" % (prefix, mark, scene.get("heading") or match.group(1).strip())
+                lines[index] = "%s%s %s" % (prefix, mark, locked)
                 seen.add(scene["id"])
                 break
-    missing = [scene for scene in scenes if scene.get("id") and scene["id"] not in seen]
+    missing = [
+        scene for scene in scenes
+        if scene.get("id") and scene["id"] not in seen and _locked_heading(scene)
+    ]
     if missing:
         insert_at = len(lines)
         for index, line in enumerate(lines):

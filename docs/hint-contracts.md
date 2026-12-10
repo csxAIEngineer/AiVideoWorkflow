@@ -155,6 +155,15 @@ L1 注册表已保证它不是说话人；加【】会 FAIL），本轮未改。
 | 2 | `packing.g1.unit_under_min` | **有害**：文案「并进相邻单元」在合计>unit_max 时撞 over_cap 振荡 | **待修**：改文案为「重平衡切点」。测试已钉安全修法(13+22)与振荡本身，改文案即可止住烧钱振荡 |
 | 3 | `board.numbering.divergence` | **错侧**：R2 读的是 `media` 数组的位置账（`slots=ledger.get(cls)`），不是稿面文字；fix_hint 让「改写引用行行序」（改散文）很可能清不掉 R2 | **已修**（实测 4b7d1f1bc667）。查清后是**两个叠加 bug**：① R1/R2 把参考清单的**图册号**当位置号——非连续选取（图1-6+图11）图册号≠位置号是必然，被误判分叉/越界，模型改编号会 `url_for` 取错图，改无可改；② `feed_media_ledgers` 按索引把封装单元映到**分镜镜头**（11 镜头对 2 单元），单元2/2 拿到单元1/2 的 media。修：**R1 改成员判定**（引用的图册资产在不在 media：图11 挂着=合法、图10 没挂=报，用 `_asset_class_number` 从 slot 提取图册号，不再用"号>个数"）；**R2 只判「清单顺序≠media顺序」**（真重排）；`feed_media_ledgers` 优先用每单元 `feed_units[index].images`。**不需要交付侧转编号**：参考图整组作 media 发出，正文用名字，图册号只是标签。⚠️ 中途走过弯路：先试"R1 只查正文号"，放走了真"图10 没挂"案例（`test_gate_consume` 红），改成员判定才对 |
 | 4 | `feed.format.single_shot_over_cap` | **跨层振荡**：拆镜后不重划单元会撞 declared_over_cap | **待修**：文案补「拆完要把这些镜头重划成多个≤上限的单元」。测试已钉「拆+重划」 |
+| 5 | `board.numbering.truncated` | **误归因**（wan3 循环审计发现，本次未撞到）：`truncated = len(slots)>=limit`（board_shots.py:~1008）在单元满配额时，把「图册里有、P3 没挂」误说成「被配额截断」，同码 EXT-PACK-05 但修法相反 | **待修**：截断证据改用「该单元声明清单长度 > media 长度」，而非「slots 数≥配额」。低配额路线(wan3=8)更易撞 |
+| 6 | `board.numbering.divergence` 陈旧账 | **陈旧账拦人**（wan3 循环审计）：R2「分叉」类账不点名编号，`_book_entry_is_stale` 判不出过期；①修好后不再新产生，但历史陈旧账仍可能拦 | **待修**：让 R2 账也带可判过期的指纹，或①修复后清一次历史陈旧账 |
+
+### 双 pack 真实循环打通（2026-12-11，Agents Team）
+brief《绿肥红瘦·半生漱玉》60s，分别跑 happywan-45 / wan3-30 到 prompts_ready（出图出片前），全程无 FAIL：
+- **happywan-45**（311503b0de1c）：feed 2 单元 45s+15s，参考图 11 张（≤20 配额），repairs=0。
+- **wan3-30**（739ed8866cbc）：feed 2 单元各 30s，参考图 7+5 张（≤8 配额），repairs=0，check_feed/check_seam_ledger/check_stage(feed/seam) 全过。
+关键修复：① `apply_feed_binding` 在 feed_units 落盘前对账→按索引拿错图误报分叉（`submitted_media_ledgers` 按覆盖面 capped=False）；② `strip_hook_dialogue` 补无引号「钩子：类型：抓点」（EXT-HOOK-02）；③ 剧本坏标题不再当锁回写；④ 路线身份 locks 透传（否则按默认包 8张/30s 判）。
+⚠️ 测试隔离缺口：PG 模式下后端测试读真实共享 DB，真实跑的项目会污染 resume 类测试（需 conftest 隔离）。
 
 ### #3 的概念备忘（为什么「重排素材」有意义）
 厂商只认**位置**不认我们贴的编号：发送数组第 k 张 = 厂商的 图k。若剧本写「图3 是剑」

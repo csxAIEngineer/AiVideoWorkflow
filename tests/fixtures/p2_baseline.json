@@ -450,8 +450,8 @@
   "feed_instruction": {
     "FEED_SEEDANCE_last_cut": [],
     "FEED_SEEDANCE_sha": "d9608075957b00f2",
-    "INSTRUCTION_feed_length": 630,
-    "INSTRUCTION_feed_sha": "75348449ca66c0f9",
+    "INSTRUCTION_feed_length": 737,
+    "INSTRUCTION_feed_sha": "4bf6a5d1e5a86a11",
     "bare_pack_limit": 30,
     "last_cut_N": [
       "30"
@@ -514,8 +514,8 @@
         "last_cut": [
           "30"
         ],
-        "length": 1316,
-        "sha": "daf94b668b72660b",
+        "length": 1423,
+        "sha": "52efef5689b102cc",
         "shell": "wan_h3_shell"
       },
       "<empty>": {
@@ -523,8 +523,8 @@
         "last_cut": [
           "30"
         ],
-        "length": 1316,
-        "sha": "daf94b668b72660b",
+        "length": 1423,
+        "sha": "52efef5689b102cc",
         "shell": "wan_h3_shell"
       },
       "<float:2.0>": {
@@ -553,8 +553,8 @@
         "last_cut": [
           "30"
         ],
-        "length": 1316,
-        "sha": "daf94b668b72660b",
+        "length": 1423,
+        "sha": "52efef5689b102cc",
         "shell": "wan_h3_shell"
       },
       "h3": {
@@ -562,8 +562,8 @@
         "last_cut": [
           "30"
         ],
-        "length": 1316,
-        "sha": "daf94b668b72660b",
+        "length": 1423,
+        "sha": "52efef5689b102cc",
         "shell": "wan_h3_shell"
       },
       "unknown-model": {
@@ -1496,8 +1496,8 @@
       "last_cut_seconds": [
         "30"
       ],
-      "length": 630,
-      "sha": "75348449ca66c0f9",
+      "length": 737,
+      "sha": "4bf6a5d1e5a86a11",
       "shot_max_seconds": []
     },
     "stage_runner.stage_instruction_feed|2.0": {
@@ -1512,8 +1512,8 @@
       "last_cut_seconds": [
         "30"
       ],
-      "length": 1316,
-      "sha": "daf94b668b72660b",
+      "length": 1423,
+      "sha": "52efef5689b102cc",
       "shot_max_seconds": []
     },
     "stage_runner.stage_instruction_feed|h3": {
@@ -1521,8 +1521,8 @@
       "last_cut_seconds": [
         "30"
       ],
-      "length": 1316,
-      "sha": "daf94b668b72660b",
+      "length": 1423,
+      "sha": "52efef5689b102cc",
       "shot_max_seconds": []
     },
     "stage_runner.stage_instruction_feed|wan3": {
@@ -1535,8 +1535,8 @@
   },
   "ratchet_census": {
     "open": 16,
-    "p1_max_open": 18,
-    "p1_max_total": 47,
+    "p1_max_open": 16,
+    "p1_max_total": 45,
     "per_file": {
       "AI/minimax_api/image.py": 1,
       "AI/qwen_api/video_catalog.py": 5,
@@ -1625,6 +1625,9 @@
       "PackError",
       "REMOVED_DERIVED_FIELDS",
       "REPAIR_LIMIT_REFINE",
+      "RUNTIME_KEYS",
+      "RUNTIME_RPS_KEY",
+      "RUNTIME_WAIT_KEY",
       "RuntimePack",
       "SEAM_GATES",
       "SEAM_OPTIONS",
@@ -1677,6 +1680,7 @@
       "vendor_doc_lines"
     ],
     "resolver_touching_files": [
+      "end/asset_io.py",
       "end/gates.py",
       "end/prompt_gate.py",
       "end/server.py",

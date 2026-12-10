@@ -1450,6 +1450,13 @@ def _feed_wan_instruction(locks=None):
         feed_last_cut_line(locks),
         "负向清单只写官方已有的项，以及用户或锁已经提出的排除：不要字幕、不要水印、不要复杂文字。",
         "参考素材必须对应 assets.md 里已经有的图。没有关键帧资产就不要编造。",
+        # 编号对账的硬判据在 end/board_shots.audit_reference_numbering（R2）：media 是每单元
+        # 覆盖分镜的资产并集（按分镜顺序），厂商按**位置**记编号。实测 ea006ae94a85：单元 2/2
+        # 覆盖到 S04（资产 图1…图6、图10），稿面却只引用暮年那几张，位置一错就取错图，
+        # 机检连拦三轮返修。这条把「并集 + 分镜顺序」写在生成侧，别让模型自己猜账。
+        "参考素材引用要逐条等于本单元覆盖的各分镜「资产：」栏按分镜顺序展开的并集：不得删减、"
+        "不得按编号重排——图序就是提交给厂商的位置序，写错位置会取到别的图。"
+        "封装单元的切点落在分镜镜头边界上，并按路线单段上限尽量装满。",
         "不要写接口 JSON，不要写 segments 对象。画面写正面有什么。",
     ))
 
@@ -2739,6 +2746,47 @@ def _named_storyboard_gap(report):
     return bool(re.search(r"S\d+\s*(缺|资产不在对照表)", str(report or "")))
 
 
+# 分镜"这一稿没长成分镜那个形状"的两类实测形状，都只给**一次**自动重写：
+#   · 空稿：模型把 JSON 回成 {}（5aa10ae8ce59 / 46e7852a720a 两连发）；
+#   · 有正文但一个镜号都没有：``分镜未完成：缺镜号``（f4a72ba5d5d3）。
+# 这两种都是格式问题，返修简报里点名了就改得动；``storyboard_contract.needs_human`` 却把
+# 它们一并判成"结构失败、等人重写"，循环一次都不重试就停在人工门。结构与镜头不一致
+# （``镜头不一致``）仍直接交人工——那不是改格式能修的。上限只用 ``attempt``（最多两次生成）。
+_STORYBOARD_SHAPE_RETRIES = 1
+
+
+def _storyboard_shape_recoverable(report, draft):
+    """这一发失败是否属于"写成别的形状、改格式就能修"的那一类（纯函数）。"""
+    if "缺镜号" in str(report or ""):
+        return True
+    return not str(draft or "").strip()
+
+
+def _storyboard_needs_human(passed, report, draft, attempt, shot_skeleton=True):
+    """分镜机检失败要不要直接交人工（纯函数，checker 与测试共用同一判据）。
+
+    分开三种情况：
+      · 点名到镜的空缺（``S01 缺时长``）→ 回生成器补，旧行为不变；
+      · 结构与镜头不一致（``镜头不一致``）→ 交人工，旧行为不变；
+      · 空稿 / 缺镜号 **且这一轮真有镜头骨架**（剧本已落到可分镜的场次/镜头）→
+        第一次回生成器再写一发，第二次仍这样就交人工（有上限）。
+    没有镜头骨架时不重试：重写只能再猜一遍，而人工门的「补写分镜」才是那条路。
+    """
+    human = (not passed) and needs_human(report) and not _named_storyboard_gap(report)
+    if not human:
+        return False
+    if not _storyboard_shape_recoverable(report, draft):
+        return True
+    if not shot_skeleton:
+        return True
+    # 只认 generate 真给出来的第一发（attempt=1）；读不到计数（None/0）按"预算已用完"算，
+    # 缺计数时不许无限重试。
+    count = int(attempt or 0)
+    if count < 1:
+        return True
+    return count > _STORYBOARD_SHAPE_RETRIES
+
+
 def _script_worker_checker(folder, locks):
     def checker(draft, _state=None):
         if str(draft or "").strip():
@@ -2751,7 +2799,7 @@ def _script_worker_checker(folder, locks):
     return checker
 
 
-def _storyboard_worker_checker(folder, locks):
+def _storyboard_worker_checker(folder, locks, shot_skeleton=True):
     def checker(draft, _state=None):
         if str(draft or "").strip():
             _write_internal(folder, "分镜.md", draft)
@@ -2759,7 +2807,10 @@ def _storyboard_worker_checker(folder, locks):
         else:
             _clear_draft_file(folder, "分镜.md")
         passed, report = check_stage(folder, "storyboard", locks, "")
-        human = (not passed) and needs_human(report) and not _named_storyboard_gap(report)
+        human = _storyboard_needs_human(
+            passed, report, draft, (_state or {}).get("attempt"),
+            shot_skeleton=shot_skeleton,
+        )
         return _stage_machine_report(passed, report, needs_human=human)
 
     return checker
@@ -2897,6 +2948,16 @@ def _produce_with_worker(stage, project, folder, locks, write_model, opening, pr
             payload["_semantic_report"] = semantic
         return payload
     if stage == "storyboard":
+        # 空稿/缺镜号要不要自动重写，取决于这一轮**有没有镜头骨架可对齐**：剧本还没落到
+        # 可分镜的场次时，重写只是再猜一遍（实测 tests/test_director_pipeline 的两条
+        # 「失败停点不再重写」就是这种现场），应当直接交人工补写。
+        from Agents.workers.storyboard_skeleton import storyboard_skeleton as _board_skeleton
+
+        shot_skeleton = bool(_board_skeleton({
+            "source": _read(Path(folder) / "_内部_" / "剧本.md"),
+            "locks": locks or {},
+            "assets": spec.get("assets") or [],
+        }).get("shots"))
         outcome = run_storyboard_loop(
             _read(Path(folder) / "_内部_" / "剧本.md"),
             locks=locks,
@@ -2910,7 +2971,7 @@ def _produce_with_worker(stage, project, folder, locks, write_model, opening, pr
             skill_pack=skill_pack,
             model=project.get("model"),
             complete=complete,
-            checker=_storyboard_worker_checker(folder, locks),
+            checker=_storyboard_worker_checker(folder, locks, shot_skeleton=shot_skeleton),
             # 出片侧退回来的账要跟着进这一轮（没有就是空 dict，行为与改前相同）
             escalate=pending_packing_escalate(folder),
         )
@@ -3067,6 +3128,12 @@ def _script_suite_brief(project, folder, locks, only, pipeline):
         "任务：剧本",
         lock_brief(locks),
         "只写剧本，放在 script。圆桌意见放在 internal。",
+        # 场次标题是机检硬门（script_skeleton._CONFORMING_HEADING），旧简报只把格式放在技能示例里，
+        # 实测 8643b1844c21 写成 `## EP001-SC01（0s-45s）`（缺 ｜内·地点·夜）后连撞多轮返修。
+        "场次标题只能写「## EP001-SC01｜内·地点·夜（0s - 45s）」：EP编号-SC编号 + 全角竖线 ｜ + "
+        "内/外·地点·日夜 + 括号里的「起s - 止s」，秒数与连字符之间各留一个空格。"
+        "不要只写「## EP001-SC01（0s-45s）」，也不要把场景另起一行写成【场景】：内外、地点、日夜是标题的组成部分。"
+        "本场可见的角色与关键道具写进裸字段「出场：」，不要写【人物】或人物：。",
     ]
     if revise:
         lines.append("精修原文：1")
@@ -3678,7 +3745,7 @@ def _slot_fill_completion(project, folder, locks, pipeline, write_model, report,
     result = {"image_prompts": kept, "assets": assets_from_markdown(kept, (spec or {}).get("assets"))}
     store_stage(folder, "asset", result)
     finish_trace(folder, stage_output("asset", result))
-    spec = _spec_patch("asset", result, spec)
+    spec = _spec_patch("asset", result, spec, locks=locks)
     passed, new_report = check_stage(folder, "asset", locks, (spec or {}).get("title") or "")
     pipeline["repair"] = "" if passed else (new_report or report)
     if passed:
@@ -3913,7 +3980,7 @@ def execute(project, folder, locks, write_model, load_pack):
             result["feed"] = patched_feed
             preview = dict(spec)
             preview["feed"] = patched_feed
-            result["feed"] = apply_feed_binding(preview).get("feed") or patched_feed
+            result["feed"] = apply_feed_binding(preview, locks=locks).get("feed") or patched_feed
         if noop_repair and current in ("asset", "storyboard", "feed"):
             # 机械补丁（keep/patch/binding）若真的改动了草稿，这一轮就有真实修改，
             # 不再按空转计，仍走原有返修计数。
@@ -3926,7 +3993,7 @@ def execute(project, folder, locks, write_model, load_pack):
                 noop_repair = False
         store_stage(folder, current, result)
         finish_trace(folder, stage_output(current, result))
-        spec = _spec_patch(current, result, spec)
+        spec = _spec_patch(current, result, spec, locks=locks)
         if current == "storyboard" and result.get("_storyboard_contract"):
             note_hold(folder, spec.get("storyboard_hold") or "")
         passed, report = check_stage(folder, current, locks, spec.get("title") or "")

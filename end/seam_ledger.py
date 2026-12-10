@@ -919,7 +919,10 @@ def _board_rows(spec):
         not _can_group_rows(rows) or len(rows) != len(manuscript)
     ):
         return manuscript
-    if any(_bound_images(shot) or shot.get("duration") not in (None, "") for shot in rows):
+    # 这里只探「这一行有没有素材/时长」，**不数配额**：走 _bound_images 会在没有路线身份时
+    # 落 reference_quota(None) —— 每次 apply_feed_binding 都留一条「读不到路线包」的 WARNING，
+    # 并按默认包的 8 张悄悄截断一条 20 张配额路线的分镜行。
+    if any(shot.get("images") or shot.get("duration") not in (None, "") for shot in rows):
         return rows
     text = (spec or {}).get("storyboard") or ""
     if not _text(text):
@@ -983,14 +986,18 @@ def _ids_for_board_shot(shot, text_ids):
     return list((text_ids or {}).get(_text((shot or {}).get("id"))) or [])
 
 
-def _union_shot_images(shots, text_ids, label="", route=None):
-    """Union of 资产栏, storyboard order, first appearance wins. No extra ids."""
+def _union_shot_images(shots, text_ids, label="", route=None, capped=True):
+    """Union of 资产栏, storyboard order, first appearance wins. No extra ids.
+
+    ``capped=False`` 交**没被交付配额收口过**的那一份：编号对账要的是"镜头挂上了什么"，
+    配额截断是另一本账（``cap_reference_ids`` 自己记的 ``EXT-MAT-01``）。
+    """
     ordered = []
     for shot in shots or []:
         for asset_id in _ids_for_board_shot(shot, text_ids):
             if asset_id not in ordered:
                 ordered.append(asset_id)
-    return cap_reference_ids(ordered, label, route=route)
+    return cap_reference_ids(ordered, label, route=route) if capped else ordered
 
 
 def spec_route(spec, locks=None):
@@ -1010,7 +1017,7 @@ def spec_route(spec, locks=None):
     return value if isinstance(value, dict) and value else None
 
 
-def unit_storyboard_images(spec, unit_count, locks=None):
+def unit_storyboard_images(spec, unit_count, locks=None, capped=True):
     """One id list per packed unit, or ``None`` when shots cannot be placed on those units.
 
     The list is the storyboard 资产栏 of the shots that unit covers. Prompt
@@ -1019,6 +1026,10 @@ def unit_storyboard_images(spec, unit_count, locks=None):
     ``locks`` = 这条项目的路线身份（``locks.json`` 那份字典、pack id、旧锁值都吃）。
     不给就退 ``spec["locks"]``；两处都没有 → 无身份口径（``reference_quota`` 显式降级：
     一次性 WARNING + ``MAX_MATERIALS``）。
+
+    ``capped=False`` = 按交付配额收口**之前**的那一份（``_union_shot_images`` 同一格）。
+    提交路径要收口后的，编号对账要收口前的：稿面引用了第 9 张而镜头真挂了 9 张，
+    那是"配额该拦"而不是"编号分叉/未挂"，两件事各归各的账。
     """
     route = spec_route(spec, locks)
     board = _board_rows(spec)
@@ -1035,7 +1046,7 @@ def unit_storyboard_images(spec, unit_count, locks=None):
         )
         # 身份必须一路带到收口那一格；这里漏传就会让 happywan-45 的 20 个交付位
         # 在「分镜资产并集」这条来源上重新变回 8（同一类暗渠）。
-        rows.append(_union_shot_images(shots, text_ids, label, route=route))
+        rows.append(_union_shot_images(shots, text_ids, label, route=route, capped=capped))
     return rows
 
 
@@ -1389,10 +1400,14 @@ def _allows_empty_lock(unit):
     return duration is not None and 1 <= duration <= 2
 
 
-def check_seam_ledger(ledger, units):
+def check_seam_ledger(ledger, units, route=None):
     """Hard gate. One row per packed unit, then the official parameter rules.
 
     ``units`` are the packed feed units. Storyboard shot ids do not satisfy it.
+
+    ``route`` = 路线身份（``locks.json`` 那份）。官方提交参数里的参考图要按**这条路线**的
+    交付配额收口：不给就落 ``reference_quota(None)`` —— 每次都留一条「读不到路线包」的
+    WARNING，并按默认包的 8 张去判一条 20 张配额路线的单元（判据与出片走两个数）。
     """
     errors = []
     rows = _shot_rows(units)
@@ -1461,7 +1476,7 @@ def check_seam_ledger(ledger, units):
             errors.append("%s 的 video_mode 只能是 first_frame 或 reference" % shot_id)
         elif mode in FRAME_MODES and list(entry.get("images") or []):
             errors.append("%s 的首帧不能再带参考图" % shot_id)
-        official = map_submit_params(entry, shot, first=(index == 0))
+        official = map_submit_params(entry, shot, first=(index == 0), route=route)
         stored_end = _text(entry.get("end_image"))
         official_end = official["end_image"]
         # The extracted tail is stored on the finished unit. It is not the

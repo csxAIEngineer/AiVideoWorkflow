@@ -292,14 +292,14 @@ def _spec_patch(stage, result, previous, locks=None):
             merged["feed"] = result.get("feed")
         if merged.get("storyboard_contract"):
             before = dict(merged)
-            merged = apply_feed_binding(merged)
+            merged = apply_feed_binding(merged, locks=locks)
             merged = lock_projected_shots(before, merged)
         else:
             incoming = result.get("shots")
             if isinstance(incoming, list) and incoming and not shots_are_placeholder(incoming):
                 merged["shots"] = incoming
             merged = apply_storyboard_shots(merged)
-            merged = apply_feed_binding(merged)
+            merged = apply_feed_binding(merged, locks=locks)
         # 身份必须在 ``merged.pop("locks", None)`` **之前**取走：这一格写下的 feed_units 是
         # 后续提交与台账的读数的来源，无身份收口就等于把默认包的条数钉成这条项目的事实。
         # 调用方（``stage_runner``）手里有 ``read_locks(folder)``，带不带由那一路决定。
@@ -452,7 +452,7 @@ def check_stage(folder, stage, locks, title=""):
         except json.JSONDecodeError:
             return False, "分镜衔接不是账本"
         body = saved.get("seam_ledger") if isinstance(saved, dict) else {}
-        produced = check_seam_ledger(body or {}, units)
+        produced = check_seam_ledger(body or {}, units, route=locks)
         if produced.get("ok"):
             return True, ""
         return False, produced.get("report") or "分镜衔接没过"

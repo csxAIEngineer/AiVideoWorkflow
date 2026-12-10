@@ -68,6 +68,10 @@ def hook_field_value(script):
 
 
 _SPEAKER_QUOTE = re.compile(r"^([^：:]{1,24})[：:]\s*[\"“](.+)[\"”]\s*$")
+# 无引号的台词行（模型照抄 钩子： 字段时最常写的形状）：「钩子：悬念：深夜雨打竹窗，少女为何独坐?」。
+# 上一版只认带引号的那一种，于是这行原样留在台词栏，机检判 EXT-HOOK-02「结构标记被当成
+# 说话人」，三轮返修都改不掉（装载的正是 分镜.md 的 对白 栏那一行）。实测 5af224c6b063。
+_SPEAKER_PLAIN = re.compile(r"^([^：:]{1,24})[：:]\s*(.+?)\s*$")
 
 
 def strip_hook_dialogue(feed, script):
@@ -75,6 +79,10 @@ def strip_hook_dialogue(feed, script):
 
     The feed writer sometimes copies the 钩子： field into 画外音/钩子说 lines; the
     video/narration then reads the hook aloud. Drop those lines; keep real dialogue.
+
+    判据两条，缺一不可：① 说话人是结构标记（``钩子``/``钩子说``…，即
+    ``extensibility.is_structural_speaker`` 认的那一族）；② 整行正文就是钩子原文
+    （或「钩子：<原文>」）。带不带引号都要判——带引号的是上一版唯一认得的形状。
     """
     value = hook_field_value(script)
     if not value:
@@ -99,6 +107,15 @@ def strip_hook_dialogue(feed, script):
                 if speaker.startswith("钩子") or quoted in variants or quoted.startswith("钩子："):
                     removed += 1
                     continue
+            else:
+                plain = _SPEAKER_PLAIN.match(stripped)
+                if plain:
+                    speaker, body = plain.group(1).strip(), plain.group(2).strip()
+                    if (speaker.startswith("钩子") or body in variants
+                            or "钩子：" + body in variants
+                            or body.split("：", 1)[-1].strip() in variants):
+                        removed += 1
+                        continue
         out.append(line)
     text = "\n".join(out)
     if removed:

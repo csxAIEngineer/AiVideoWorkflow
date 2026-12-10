@@ -106,6 +106,37 @@ class StripHookDialogueTest(unittest.TestCase):
 
         self.assertEqual(strip_hook_dialogue(self.FEED, "# 无钩子\n"), self.FEED)
 
+    def test_unquoted_hook_line_is_removed_too(self):
+        """不带引号的「钩子：类型：一句抓点」也要删——实测 5af224c6b063 就是这一种。
+
+        上一版只认 ``钩子："…"`` 那种带引号的行，于是 分镜.md 的 对白 栏被原样抄进
+        封装稿台词栏，机检判 EXT-HOOK-02，三轮返修都在改别的格子。
+        """
+        from end.hook import strip_hook_dialogue
+
+        feed = (
+            "台词:\n"
+            "钩子：悬念：深夜雨打竹窗，少女为何独坐?\n"
+            "李清照：\"昨夜雨疏风骤\"\n"
+            "音效 / BGM:\n细雨声\n"
+        )
+        cleaned = strip_hook_dialogue(feed, self.SCRIPT)   # SCRIPT 的钩子原文不同 → 靠说话人判
+        self.assertNotIn("钩子：悬念", cleaned)
+        self.assertIn("昨夜雨疏风骤", cleaned)
+        self.assertIn("细雨声", cleaned)
+
+    def test_plain_line_that_is_the_hook_text_is_removed(self):
+        from end.hook import strip_hook_dialogue
+
+        feed = (
+            "台词:\n"
+            "画外音：冲突前置：塞不进的杂物与即将溢出的秩序\n"
+            "年轻女性：真的塞不进去？\n"
+        )
+        cleaned = strip_hook_dialogue(feed, self.SCRIPT)
+        self.assertNotIn("塞不进的杂物", cleaned)
+        self.assertIn("真的塞不进去", cleaned)
+
     def test_feed_instruction_forbids_hook_as_dialogue(self):
         from end.stage_runner import stage_instruction
 

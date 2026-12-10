@@ -239,6 +239,20 @@ class ScriptSkeletonHeadingFormatTest(unittest.TestCase):
         skeleton = script_skeleton({"locks": _locks(), "draft": ""})
         self.assertEqual(script_skeleton_failures(CONFIRMED, skeleton), [])
 
+    def test_a_bad_prior_heading_is_not_a_lock(self):
+        """上一稿标题不合规时，骨架不能把它当锁回写，否则改对了也会被拽回去。
+
+        实测 8643b1844c21：首稿写 `## EP001-SC01（0s-45s）`，之后每轮返修
+        restore_script_locks 用骨架回写同一行，机检永远报「标题不是锁定格式」。
+        """
+        bad = CONFIRMED.replace("## EP001-SC01｜内·卧室·日（0s - 15s）", "## EP001-SC01（0s-15s）")
+        skeleton = script_skeleton({"locks": _locks(), "draft": bad})
+        self.assertTrue(script_skeleton_failures(bad, skeleton))
+        restored = restore_script_locks(CONFIRMED, skeleton)
+        self.assertIn("## EP001-SC01｜内·卧室·日（0s - 15s）", restored)
+        self.assertNotIn("## EP001-SC01（0s-15s）", restored)
+        self.assertEqual(script_skeleton_failures(restored, skeleton), [])
+
     def test_scene_without_cast_line_fails(self):
         missing = CONFIRMED.replace("出场：女主\n女主：真的不痒了", "女主：真的不痒了", 1)
         skeleton = script_skeleton({"locks": _locks(), "draft": ""})

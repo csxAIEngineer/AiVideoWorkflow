@@ -561,6 +561,7 @@ def _numbering_ledgers(spec, text):
 
 # 账上那句「提示词引用 X（本单元 media 只有 N 个槽）」里被点名的编号（R1 越界那一类）。
 _OVER_RANGE = re.compile(r"提示词引用\s+([^（\n]+)")
+_REF_TITLE = re.compile(r"「[^」]*」")
 _REF_TOKEN = re.compile(r"(视频|音频|图)[ \t]*([0-9]{1,3})")
 # 记账处已过期时改用的码：**不登记进 GATE_CODES**，于是走 ``packing_gate_lines`` 既有那条
 # 「没登记的 code 出 WARN」的分级 —— 与 ``board_shots.REFERENCE_ORDER_HINT_CODE`` 同一手法，
@@ -571,7 +572,11 @@ STALE_BOOK_CODE = "PACK-BOOK-STALE"
 def _record_named_numbers(entry):
     """账里点名的编号（只在越界／未挂那一类说得准）。别的形状（顺序分叉、跨类连号）返回空。"""
     message = str(entry.get("message") or "")
-    match = _OVER_RANGE.search(message)
+    # 「图9「游戏界面视角·无时间（母版）」、图10…」：资产标题自己带全角括号，先摘掉「…」，
+    # 否则 ``_OVER_RANGE`` 那句「截到第一个（为止」会停在第 1 个标题里，只读出 图9。
+    # 后果不是少说一句：``_book_entry_is_stale`` 拿残号复核，把 图9（已挂上）当成"账已过期"，
+    # 于是真该拦的 图10 被降级成 WARN 放行（实测 tests/test_gate_consume 那条真事故形状）。
+    match = _OVER_RANGE.search(_REF_TITLE.sub("", message))
     if not match:
         return []
     return [(cls, int(digits)) for cls, digits in _REF_TOKEN.findall(match.group(1))]

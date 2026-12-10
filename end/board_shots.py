@@ -1296,11 +1296,21 @@ def feed_media_ledgers(units, groups, shots, feed_units=None):
     没有 feed_units 时退回旧口径：真实画布行上的 ``images`` 优先（那是用户/上游挂定的顺序，
     仅在镜头与单元 1:1 时索引才可靠）；行上没有才用 ``bind_feed_document`` 的绑定序。
     返回 ``None`` 表示这一单元没有 media 账，对账跳过它（不拿空数组去判"引用了不存在的图"）。
+
+    **多单元且分镜数不等时不按索引配对**：单元 2/2 拿 ``rows[1]``（S02）当 media，只有
+    「单元数 == 分镜数」（1:1）时才成立。实测 ea006ae94a85（8 分镜 / 2 单元）：分镜放不进
+    单元时退回 ``rows[1] = S02`` ⇒ 单元 2/2 的 media 被当成 图1…图6、图10，与它稿面写的
+    图7… 一比就判「编号与 media 顺序分叉」，机检连拦三轮返修。判不出来就返回 ``None``
+    （对账跳过），不拿别的镜头的资产当这一单元的证据。
+
+    只有一个单元时它覆盖全部镜头：media 取所有分镜资产按分镜顺序的并集（事故项目
+    79e5e6284835 的「挂 9 引 10」正是靠这一格判出来的）。
     """
     rows = [shot for shot in (shots or []) if isinstance(shot, dict)]
     fu = [item for item in (feed_units or []) if isinstance(item, dict)]
+    total = len(units or [])
     ledgers = []
-    for index in range(len(units or [])):
+    for index in range(total):
         unit_images = []
         if index < len(fu):
             unit_images = [str(item).strip() for item in (fu[index].get("images") or [])
@@ -1308,14 +1318,59 @@ def feed_media_ledgers(units, groups, shots, feed_units=None):
         if unit_images:
             ledgers.append(unit_images)
             continue
-        row = rows[index] if index < len(rows) else {}
-        images = [str(item).strip() for item in (row.get("images") or []) if str(item).strip()]
         bound = list((groups or [])[index]) if index < len(groups or []) else []
+        if total == 1 and rows:
+            union = []
+            for shot in rows:
+                for item in shot.get("images") or []:
+                    text = str(item).strip()
+                    if text and text not in union:
+                        union.append(text)
+            ledgers.append(union or bound or None)
+            continue
+        if len(rows) != total:
+            ledgers.append(bound or None)
+            continue
+        row = rows[index]
+        images = [str(item).strip() for item in (row.get("images") or []) if str(item).strip()]
         ledgers.append(images or bound or None)
     return ledgers
 
 
-def apply_feed_binding(spec):
+def submitted_media_ledgers(spec, units, groups, shots, locks=None):
+    """对账用的 media 账 = **每个单元真正挂上的那一组**（按单元覆盖面，不是按索引）。
+
+    ``feed_media_ledgers`` 只有在 ``feed_units`` 齐全时才拿得到每单元 images；而
+    ``apply_feed_binding`` 跑在 ``store_stage`` 写 ``feed_units`` **之前**，第一轮存盘时那本账
+    还不存在，于是旧写法退回 ``shots[index]``——那是**按索引把封装单元当分镜镜头**，只有
+    1:1 时才成立。实测项目 8e7e69131376（8 分镜 / 2 单元）：单元 2/2 拿到的是 S02 的图
+    （图1…图5、图10），而它的稿面写的是 图6…图12，R2 当场判「编号与 media 顺序分叉」，
+    机检连拦三轮返修、最后带着一份本来能过的稿子升级到人工门。
+
+    覆盖面用 ``seam_ledger.unit_storyboard_images``（提交路径同一个 ``_shot_slices``），
+    但取 ``capped=False`` 的那一份：交付配额截断是另一本账（``cap_reference_ids`` 记的
+    ``EXT-MAT-01``）。拿收口后的账判编号，会把"镜头确实挂上了第 9 张、只是超过配额"说成
+    "P3 没挂"或"编号分叉"，措辞与落点都指错格子（tests/test_gate_consume 那条真事故形状）。
+    算不出来（没有分镜行 / 老项目形状）就原样交给 ``feed_media_ledgers`` 的旧口径。
+
+    ``locks`` = 路线身份：``_shot_slices`` 要按这条路线的单段上限重切分镜（happywan-45 是
+    45 秒）。不给就只能按默认包 30 秒切，组数与封装单元对不上，对不出每单元的 media。
+    """
+    stored = [item for item in (spec.get("feed_units") or []) if isinstance(item, dict)]
+    try:
+        from end.seam_ledger import unit_storyboard_images
+
+        fresh = unit_storyboard_images(
+            spec, len(units), locks=locks or spec.get("locks"), capped=False
+        )
+    except Exception:                       # noqa: BLE001 - 拿不到就落旧口径，不换判据
+        fresh = None
+    if fresh and len(fresh) == len(units):
+        return [{"images": list(ids or [])} for ids in fresh]
+    return stored
+
+
+def apply_feed_binding(spec, locks=None):
     """Point each feed unit at the asset stills it actually names.
 
     Real storyboard rows keep their own prompts and 资产栏 images. Packed
@@ -1325,8 +1380,13 @@ def apply_feed_binding(spec):
     S4之三：绑完顺手做一次**编号 ↔ media 顺序对账**（``audit_feed_numbering``）。结果只进
     看板产物 ``packing_failures``（source = ``board_numbering``）+ 一条 WARNING，
     **不改 media、不改正文、不重排素材**——违反的是稿子那侧的账，修它要走封装返修（owner=feed）。
+
+    ``locks`` = 路线身份（``locks.json`` 那份）。盘上的 ``spec`` 从不带 ``locks``，所以不显式
+    传进来时这一层只能按默认包算：单段上限按 30 秒重切分镜（对不出每单元 media）、
+    参考素材配额按 8 张（happywan-45 是 20）——编号对账和配额都被算成别的路线。
     """
     spec = dict(spec or {})
+    locks = locks or spec.get("locks")
     assets = [item for item in (spec.get("assets") or []) if isinstance(item, dict)]
     feed, groups = bind_feed_document(spec.get("feed") or "", assets)
     if not groups:
@@ -1335,10 +1395,11 @@ def apply_feed_binding(spec):
     current = [shot for shot in (spec.get("shots") or []) if isinstance(shot, dict)]
     units = delivery_units(feed)
     mine = audit_feed_numbering(units, feed_media_ledgers(units, groups, current,
-                                                          feed_units=spec.get("feed_units")),
+                                                          feed_units=submitted_media_ledgers(
+                                                              spec, units, groups, current,
+                                                              locks=locks)),
                                 context=feed, assets=assets,
-                                route=spec.get("locks") if isinstance(spec.get("locks"), dict)
-                                else spec.get("model"))
+                                route=locks if isinstance(locks, dict) else spec.get("model"))
     record_packing_failures(spec, mine, NUMBERING_SOURCE)
     warn_packing_failures(mine, "参考素材编号与 media 顺序不一致（看板只记账：不重排素材、不改正文）")
     if current and not shots_are_placeholder(current):

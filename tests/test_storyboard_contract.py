@@ -139,6 +139,8 @@ class GateTest(unittest.TestCase):
         self.assertGreater(len(calls), 1)
         self.assertTrue(all("预演：1" not in call for call in calls))
         self.assertTrue(any("景别机位" in call for call in calls))
+        # 这个工作目录没有剧本 → 给不出镜头骨架，空稿/缺镜号不自动重写（直接交人工补写），
+        # 所以只合并一次。
         self.assertEqual(sum("各节点正文" in call for call in calls), 1)
         self.assertFalse(outcome["progress"]["pipeline"]["passed"])
         self.assertEqual(outcome["progress"]["pipeline"]["report"], "分镜是空的")

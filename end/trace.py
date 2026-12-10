@@ -380,7 +380,7 @@ def _restore_vision(folder, output):
     path.write_text(json.dumps(items, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-def _restore_output(folder, stage, output):
+def _restore_output(folder, stage, output, locks=None):
     output = output or {}
     spec = _load_spec(folder)
     if stage == "vision":
@@ -440,7 +440,7 @@ def _restore_output(folder, stage, output):
         spec = apply_storyboard_shots(spec)
         from end.board_shots import apply_feed_binding
 
-        spec = apply_feed_binding(spec)
+        spec = apply_feed_binding(spec, locks=locks)
         _put_text(folder, "feed.md", spec.get("feed") or "")
     _save_spec(folder, spec)
 
@@ -561,7 +561,7 @@ def restore_trace(folder, trace_id, locks, only):
         for later in _AFTER.get("script", ()):
             _clear_stage(folder, later)
         return _script_replay_plan(number, record, stages_for(locks, only), nxt_row)
-    _restore_output(folder, stage, output)
+    _restore_output(folder, stage, output, locks=locks)
     for later in _AFTER.get(stage, ()):
         _clear_stage(folder, later)
     stages = stages_for(locks, only)
