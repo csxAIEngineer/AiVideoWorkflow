@@ -95,6 +95,19 @@ def _download_files(events):
     return files
 
 
+def _usage_from_events(events):
+    """CLI 事件里厂商的 ``usage``（有就带，没有就是 ``None``）。
+
+    只为秒数对账那一句"厂商声明了几秒"服务：``render_loop.clip_usage_record`` 拿到 ``None``
+    会写成 ``{"recorded": False}``，与"没回 usage"同一种形状——不拿请求秒数冒充厂商声明值。
+    """
+    for event in reversed(events or []):
+        data = event.get("data") if isinstance(event.get("data"), dict) else event
+        if isinstance(data, dict) and isinstance(data.get("usage"), dict):
+            return data["usage"]
+    return None
+
+
 def _stable_copy(src, dest_dir, preferred_name):
     dest_dir = Path(dest_dir)
     dest_dir.mkdir(parents=True, exist_ok=True)
@@ -148,6 +161,7 @@ class CloudLoop(object):
         self.image_dir.mkdir(parents=True, exist_ok=True)
         self.clip_dir.mkdir(parents=True, exist_ok=True)
         self.last_prompt_id = ""
+        self.last_usage = None
 
     def note(self, text):
         with self.log_path.open("a", encoding="utf-8") as handle:
@@ -245,6 +259,12 @@ class CloudLoop(object):
                 last_status = status
                 self.progress("%s：%s" % (label, CLOUD_STATUS.get(status, status)))
             if status == "completed":
+                # 厂商 usage 只在任务完成那一刻拿得到：后面的秒数对账靠它分"云端少给"
+                # 和"我们没存对"两类，拿不到就写 {"recorded": False}，不冒充。
+                usage = _usage_from_events(events)
+                if usage is None and isinstance(payload.get("usage"), dict):
+                    usage = payload.get("usage")
+                self.last_usage = usage
                 break
             if status in ("error", "cancelled", "canceled", "failed"):
                 message = payload.get("error_message") or status
@@ -388,6 +408,116 @@ def _join_clips(loop, clip_files):
         return _stable_copy(video, loop.output_dir, "joined.mp4")
 
 
+def _record_clip_duration(work_dir, step_id, record):
+    """把这条判定落进 ``run_state``，**键位与 render_loop 逐字一致**。
+
+    ``measured_seconds`` / ``duration_check`` / ``usage`` 三格、``duration_check`` 的固定键集
+    （``CLIP_DURATION_CHECK_KEYS``）、以及"拦下就 ``paused`` + ``status=failed``"的写法，都照
+    ``render_loop.record_clip_acceptance``。这条链从前一个键都不写，字幕与 P5 于是读不到
+    实测秒数（``clip_seconds`` 缺 = 拿分镜值冒充）。锁用同一把 ``project_lock``，不新造风格。
+    """
+    from end.render_loop import (
+        CLIP_DURATION_ACCEPT_STATUSES,
+        CLIP_DURATION_CHECK_KEYS,
+        blank_step,
+        load_run_state,
+        project_lock,
+        save_run_state,
+    )
+
+    with project_lock(Path(work_dir).name):
+        state = load_run_state(work_dir)
+        steps = state.get("steps")
+        if not isinstance(steps, dict):
+            steps = {}
+            state["steps"] = steps
+        step = steps.get(step_id) if isinstance(steps.get(step_id), dict) else blank_step("video")
+        steps[step_id] = step
+        step["usage"] = record.get("usage") or {"recorded": False}
+        step["measured_seconds"] = record.get("actual")
+        step["duration_check"] = {key: record.get(key) for key in CLIP_DURATION_CHECK_KEYS}
+        if record.get("status") in CLIP_DURATION_ACCEPT_STATUSES:
+            step["status"] = "failed"
+            step["error"] = record.get("message") or ""
+            state["paused"] = True
+            state["pause_reason"] = record.get("message") or ""
+            state["paused_by"] = "failure"
+            state["current_step"] = step_id
+        seconds = state.get("clip_seconds")
+        if not isinstance(seconds, dict):
+            seconds = {}
+            state["clip_seconds"] = seconds
+        seconds[step_id] = record.get("actual")
+        save_run_state(work_dir, state)
+    return state
+
+
+def accept_clip_duration(loop, shot, path, spec=None):
+    """这一发出云成片落盘之后的秒数对账。返回那条判定记录。
+
+    **这条链适用**，不是"没有秒数可对"：``_submit_wait_download`` 会跑
+    ``comfy download -o outputs/``，``run_cloud_pipeline`` 把这一发复制成
+    ``outputs/clips/<镜号>.mp4``（``_stable_copy``），再由 ``_join_clips`` 本地
+    ``ffmpeg concat`` 或远程拼成 ``joined.mp4`` —— 拼接的输入就是这些落盘字节，量得出秒数。
+    判定不另写一套：请求 / 实测 / 厂商声明三方都交给
+    ``end.render_loop.reconcile_clip_duration``，文案同源，``clamped`` 同样拦。
+
+    拦下时抛 ``GenerationBlocked``（**停在拼接之前**，与 render_loop 同一处置）：那一发
+    已经计过费，同参数重发只会再拿到同一个秒数，而把短掉的片子拼进 ``joined.mp4``
+    只会让字幕与 P5 拿着假秒数排时间轴。
+    """
+    from end.render_loop import (
+        CLIP_DURATION_ACCEPT_STATUSES,
+        clip_usage_record,
+        media_container_kind,
+        measure_clip_seconds,
+        planned_shot_seconds,
+        reconcile_clip_duration,
+        submit_reference_profile,
+    )
+    from end.script_review import GenerationBlocked
+
+    target = Path(path)
+    requested = shot.get("duration")
+    actual, reason, source = measure_clip_seconds(target)
+    try:
+        size = target.stat().st_size if target.is_file() else 0
+    except OSError:
+        size = 0
+    record = reconcile_clip_duration(
+        requested=requested,
+        actual=actual,
+        usage=clip_usage_record({"usage": getattr(loop, "last_usage", None)}),
+        profile=submit_reference_profile(
+            media=[{"role": "reference_image"} for _ in (shot.get("images") or [])],
+            mode=shot.get("video_mode") or "",
+            duration=requested,
+            # 钳位前的稿面值：collect_steps 带得出 ``planned_duration`` 就用它，
+            # 读不到才回原始 spec 那一行；两处都没有 = None，不拿请求值冒充。
+            planned=shot.get("planned_duration")
+            or planned_shot_seconds(spec or {}, shot.get("id")),
+        ),
+        probe_reason=reason,
+        name=target.name,
+        container=media_container_kind(target) if size else "",
+        present=bool(size),
+        source=source,
+        size_bytes=size,
+    )
+    record["probe_reason"] = reason or ""
+    record["path"] = str(target)
+    _record_clip_duration(loop.work_dir, str(shot.get("id") or ""), record)
+    if record.get("status") in CLIP_DURATION_ACCEPT_STATUSES:
+        loop.note("秒数对账拦下（%s）：%s\n" % (record.get("status"), record.get("message") or ""))
+        raise GenerationBlocked(
+            record.get("message") or "成片秒数对账没过",
+            {"ok": False, "status": "paused", "owner": "feed", "technical": True,
+             "reason": record.get("message") or "", "duration_check": record},
+        )
+    loop.note("秒数对账（%s）：%s\n" % (record.get("status"), record.get("message") or ""))
+    return record
+
+
 def run_cloud_pipeline(spec, work_dir, on_progress=None):
     """workflow0 stills one-by-one, then workflow1 clips one-by-one, then local join."""
     assets, shots = collect_steps(spec)
@@ -452,6 +582,7 @@ def run_cloud_pipeline(spec, work_dir, on_progress=None):
             loop.wait_gap(IMAGE_GAP_SEC, "下一张图")
 
     clip_files = []
+    clip_seconds = {}
     for index, shot in enumerate(shots, start=1):
         percent = int(100 * done_steps / total_steps)
         loop.progress(
@@ -481,6 +612,12 @@ def run_cloud_pipeline(spec, work_dir, on_progress=None):
         if video is None:
             raise RuntimeError("视频 %s 完成了，但没有下载到成片" % shot["id"])
         saved = _stable_copy(video, loop.clip_dir, "%s%s" % (shot["id"], video.suffix.lower() or ".mp4"))
+        # 结果门（**在拼接之前**）：这一发下载到盘就量秒数、三方对账、落 run_state。
+        # 从前这条链把字节复制进 clip_dir 就直接拼，所以走 Comfy 的产物永远不过这道门
+        # （见 ``accept_clip_duration`` 那段"这条链适用"的理由）。没过对账就抛，
+        # ``_join_clips`` 根本不会被调到——短掉的片子不配进 joined.mp4。
+        record = accept_clip_duration(loop, shot, saved, spec)
+        clip_seconds[shot["id"]] = record.get("actual")
         clip_files.append(saved)
         done_steps += 1
         loop.progress(
@@ -516,4 +653,7 @@ def run_cloud_pipeline(spec, work_dir, on_progress=None):
         "video_file": joined.name,
         "image_files": {key: Path(value).name for key, value in image_files.items()},
         "clip_files": [path.name for path in clip_files],
+        # 每一发**实测**秒数（对账出来的，不是分镜写的）：与 ``run_state.clip_seconds`` 同源，
+        # 缺就是 ``None``，拿分镜值冒充一次，字幕与 P5 就再也分不清"量到了"和"没量"。
+        "clip_seconds": clip_seconds,
     }
