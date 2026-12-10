@@ -10,6 +10,10 @@
 - **参考素材上限**：`reference_image ≤ 50`；`reference_video ≤ 10` 段（单段 2–45s、总时长 ≤45s、单文件 ≤200MB、源帧率 24–60）；`reference_audio ≤ 10` 段（总时长 ≤45s、单文件 ≤15MB、仅 wav/mp3）。
 - **互斥铁则**：`first_frame` / `last_frame` 与 `reference_image` / `reference_video` / `reference_audio` **不能同请求**。混发必被拒，官方错误原文：`Do not pass reference_xx and first_frame/last_frame at the same time`。选了首尾帧就没有参考素材位，反之亦然。
 - **素材编号按类分别计数**：第 1 个 `reference_image` = 图1，第 1 个 `reference_video` = 视频1，第 1 个 `reference_audio` = 音频1。提示词里只用「图1 / 视频1 / 音频1」指代，且**顺序必须与 media 数组一致**——不要跨类连号（不存在"图5、视频6"）。
+  - **我们这边怎么保证**：`end/board_shots.py` 的 `audit_reference_numbering()` 在封装单元绑定素材时把**两套账**对上——稿面编号（`parse_reference_numbers`）↔ 提交 media 数组的位置账（`media_reference_ledger`，即 `assemble_shot_media` 那个数组的序）。三类分叉各出一条结构化失败（`owner=feed`、复用已登记的 `EXT-PACK-05`，落 `spec["packing_failures"]`，source=`board_numbering`）：① 位置与 id 自报号分叉 ② 编号越出 media 同类槽数（含被 `limits.ref.image` 截断）③ 跨类连号；第四条「提及序倒挂」用未登记码名 `REF-ORDER`，走 `gates.packing_gate_lines` 的既有分级天然出成 WARN。
+  - **违反时不重排**：本层**不改 media 顺序、不改正文**——素材顺序是用户与上游的创作决定，代码没有权为了数字好看把它调一遍。要修的是稿子那一侧的账（改《素材接线单》行序或按位置重编 图N），所以走封装返修而不是 escalate 回分镜。
+  - **稿面侧机检同步**：`sd-feed-engine/scripts/gate_check.py` 闸门 6A·补（`ref_numbering_failures`）按同一口径判「跨类连号 / 越出接线单行数 = FAIL、提及序倒挂 = WARN」；`AI → end` 是跨层 import 禁区，所以规则两处各写一份并互相点名（同 `frac_to_sec` 的手法）。
+  - **万相 3.0 同规则**（见 `wan-adapter.md` §三.8）：两条路线的编号口径**相同**，差别只在张数上限与首尾帧互斥，不在编号本身。
 
 ## 二、`parameters.reference_task_type` 四态
 

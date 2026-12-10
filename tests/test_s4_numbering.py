@@ -1,0 +1,333 @@
+"""S4 之三：参考素材编号 ↔ media 顺序同源 ＋ 机检消费字数预算槽。
+
+钉五件事：
+① 图 / 视频 / 音频三类各自从 1 起，且与 media 数组同类第 k 项一致（合规稿不误伤）；
+② 跨类连号（"图5、视频6"）被拒（提交侧对账 + 稿面机检 + 真 CLI 三处）；
+③ 编号与顺序分叉时**只报错、不自动重排**用户的素材顺序；
+④ 闸门3 字数预算随路线包变（happywan-45 与 wan3-30 必须给出不同答案 = 真读了包）；
+⑤ 包表读不到时不静默用旧常数（来源位 + WARN 可见）。
+
+失败条目形状沿用既有的那一份（``extensibility.Failure`` → ``_failure_entry`` 的六个键），
+本文件同时钉住「码名已登记进 ``packing_gate.GATE_CODES``（才会被 ``gates.packing_gate_lines``
+判 FAIL）」——这就是"别新造第三种形状"的可执行版本。
+"""
+
+import importlib.util
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from end.board_shots import (
+    NUMBERING_SOURCE,
+    REFERENCE_FAILURE_CODE,
+    REFERENCE_ORDER_HINT_CODE,
+    apply_feed_binding,
+    audit_feed_numbering,
+    audit_reference_numbering,
+    feed_media_ledgers,
+    media_reference_ledger,
+    packing_failures,
+    parse_reference_numbers,
+)
+
+ROOT = Path(__file__).resolve().parents[1]
+GATE_CHECK = (ROOT / "AI" / "skills" / "manju-laoli-skill" / "sd-feed-engine"
+              / "scripts" / "gate_check.py")
+
+
+def gate_module():
+    spec = importlib.util.spec_from_file_location("gate_check_s4", str(GATE_CHECK))
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["gate_check_s4"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def run_cli(md_path, *args):
+    env = dict(os.environ, PYTHONIOENCODING="utf-8")
+    proc = subprocess.run([sys.executable, str(GATE_CHECK), str(md_path)] + list(args),
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          text=True, cwd=str(ROOT), env=env)
+    return proc.returncode, proc.stdout or ""
+
+
+class NumberingLedgerTest(unittest.TestCase):
+    """① 三类各自从 1 起、与 media 数组同类第 k 项一致。"""
+
+    def test_three_classes_each_start_at_one(self):
+        prompt = ("参考素材引用:\n图1：客厅母版\n图2：女主\n"
+                  "视频1：上一段动作参考\n音频1：环境底噪")
+        media = [{"role": "reference_image", "url": "u1", "asset_id": "图1"},
+                 {"role": "reference_image", "url": "u2", "asset_id": "图2"},
+                 {"role": "reference_video", "url": "v1", "asset_id": "视频1"},
+                 {"role": "reference_audio", "url": "a1", "asset_id": "音频1"}]
+        self.assertEqual(parse_reference_numbers(prompt),
+                         {"图": [1, 2], "视频": [1], "音频": [1]})
+        self.assertEqual(media_reference_ledger(media),
+                         {"图": ["图1", "图2"], "视频": ["视频1"], "音频": ["音频1"]})
+        self.assertEqual(audit_reference_numbering(prompt, media), [])
+
+    def test_ledger_accepts_board_shape_and_skips_frame_roles(self):
+        # 看板行上的 images = 全算图类；first_frame/last_frame 不占参考编号位。
+        self.assertEqual(media_reference_ledger(["图1", "视频2"]),
+                         {"图": ["图1"], "视频": ["视频2"], "音频": []})
+        self.assertEqual(media_reference_ledger([{"role": "first_frame", "url": "f"},
+                                                 {"role": "last_frame", "url": "l"},
+                                                 {"role": "reference_image", "url": "r"}]),
+                         {"图": ["r"], "视频": [], "音频": []})
+
+    def test_prose_words_are_not_asset_numbers(self):
+        # 「延长意图3 / 配图4 / 截图5」里的图不是素材编号（守卫挡掉，别把正文判成越界）。
+        self.assertEqual(parse_reference_numbers("延长意图3；配图4；截图5；图1 是场景"),
+                         {"图": [1]})
+
+
+class CrossClassNumberingTest(unittest.TestCase):
+    """② 跨类连号（"图5、视频6"）被拒。"""
+
+    CONTINUOUS = "参考素材引用:\n图1：场景\n图2：女主\n图3：道具\n图4：角度\n图5：调度\n视频6：上一段"
+    LEDGER = {"reference_image": ["图1", "图2", "图3", "图4", "图5"],
+              "reference_video": ["视频1"]}
+
+    def test_board_audit_rejects_continuous_numbering(self):
+        failures = audit_reference_numbering(self.CONTINUOUS, self.LEDGER, scope="封装单元 1/1")
+        self.assertEqual(len(failures), 1)
+        self.assertIn("跨类连号", failures[0].message)
+        self.assertEqual(failures[0].owner, "feed")
+        self.assertEqual(failures[0].scope, "封装单元 1/1")
+
+    def test_gate_check_doc_side_rejects_continuous_numbering(self):
+        gc = gate_module()
+        fails, _warns = gc.ref_numbering_failures(self.CONTINUOUS, "", 1)
+        self.assertTrue(any("跨类连号" in line for line in fails), fails)
+
+    def test_legal_per_class_numbering_is_not_flagged(self):
+        gc = gate_module()
+        wiring = "图1 场景\n图2 女主\n图3 道具\n图4 角度\n图5 调度\n视频1 上一段\n音频1 底噪"
+        body = "00:00-00:05 [镜头1] 用 图1 与 视频1 锁空间与动作。"
+        fails, warns = gc.ref_numbering_failures(body, wiring, 1, doc=body + wiring)
+        self.assertEqual(fails, [])
+        self.assertEqual(warns, [])
+
+    def test_cli_reports_continuous_numbering_as_fail(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "feed.md")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(FEED_CONTINUOUS)
+            code, out = run_cli(path, "--model", "2.5", "--mode", "M1", "--assets", "9")
+        self.assertEqual(code, 1, out)
+        self.assertIn("跨类连号", out)
+
+
+class DivergenceTest(unittest.TestCase):
+    """③ 编号与 media 顺序分叉：报错，且**不重排素材、不改正文**。"""
+
+    def test_audit_names_the_position_ledger(self):
+        failures = audit_reference_numbering("图1 是客厅、图2 是女主", ["图2", "图1"])
+        self.assertEqual(len(failures), 1)
+        self.assertIn("顺序分叉", failures[0].message)
+        self.assertIn("1=图2、2=图1", failures[0].fix_hint)   # 位置账交给人，不替他改
+        self.assertIn("不自动重排素材", failures[0].fix_hint)
+
+    def test_apply_feed_binding_records_failure_without_reordering(self):
+        spec = {
+            "assets": [
+                {"id": "图1", "title": "女主·林浅", "subject": "林浅", "prompt": "林浅"},
+                {"id": "图2", "title": "昏暗客厅", "subject": "客厅", "prompt": "客厅"},
+            ],
+            "feed": FEED_TWO_ASSETS,
+            # 真实画布行（非占位）：images 是用户/上游挂定的顺序，本层一个字都不动。
+            "shots": [{"id": "S01", "duration": 8, "prompt": "用户自己改过这一镜",
+                       "images": ["图2", "图1"], "dialogue": "", "narration": ""}],
+        }
+        after = apply_feed_binding(spec)
+        self.assertEqual(after["shots"][0]["images"], ["图2", "图1"])       # 没被重排
+        self.assertEqual(after["feed"], spec["feed"])                        # 正文编号没被改写
+        listed = packing_failures(after)
+        self.assertEqual([entry["source"] for entry in listed], [NUMBERING_SOURCE])
+        entry = listed[0]
+        self.assertEqual(entry["owner"], "feed")
+        self.assertEqual(entry["code"], REFERENCE_FAILURE_CODE)
+        self.assertIn("顺序分叉", entry["message"])
+        # 失败条目就是看板既有的那六个键，没新造第三种形状
+        self.assertEqual(set(entry), {"source", "owner", "code", "message", "scope", "fix_hint"})
+        # 幂等：同一份稿子再跑一次不翻倍（分账名互不覆盖）
+        again = packing_failures(apply_feed_binding(after))
+        self.assertEqual(len(again), 1)
+
+    def test_truncation_by_ceiling_is_reported_not_renumbered(self):
+        # 第 3 张被上限截掉：正文写了 图3 → 越界，报错而不是把 图3 改名。
+        failures = audit_reference_numbering("图1、图2、图3 一起锁一致性", ["图1", "图2"])
+        self.assertEqual(len(failures), 1)
+        self.assertIn("reference_image 槽", failures[0].message)
+
+    def test_failure_code_is_the_registered_one(self):
+        """码名必须在 ``packing_gate.GATE_CODES`` 里，否则 ``gates.packing_gate_lines`` 降成 WARN。"""
+        from end.packing_gate import GATE_CODES, OWNER_FEED
+
+        self.assertIn(REFERENCE_FAILURE_CODE, set(GATE_CODES.values()))
+        self.assertNotIn(REFERENCE_ORDER_HINT_CODE, set(GATE_CODES.values()))  # 倒挂只出 WARN
+        audits = audit_reference_numbering("图2、图1", ["图1", "图2"])
+        self.assertEqual([f.owner for f in audits], [OWNER_FEED])
+        self.assertEqual([f.code for f in audits], [REFERENCE_ORDER_HINT_CODE])
+
+    def test_empty_media_is_skipped(self):
+        self.assertEqual(audit_reference_numbering("图1、图2", []), [])
+        self.assertEqual(audit_feed_numbering(["图1"], [None]), [])
+
+    def test_media_ledger_per_unit_prefers_the_row(self):
+        units = ["段一", "段二"]
+        groups = [["图1", "图2"], ["图3"]]
+        shots = [{"images": ["图2", "图1"]}, {}]
+        self.assertEqual(feed_media_ledgers(units, groups, shots),
+                         [["图2", "图1"], ["图3"]])
+
+
+class CharBudgetFromPackTest(unittest.TestCase):
+    """④ 字数预算随路线包变（读的是包）；⑤ 包读不到时不静默。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.gc = gate_module()
+
+    def test_budget_differs_by_route(self):
+        happy = self.gc.char_budget("2.5", "happywan-45")
+        wan = self.gc.char_budget("2.5", "wan3-30")
+        self.assertEqual(happy[2], "pack")
+        self.assertEqual(wan[2], "pack")
+        self.assertEqual(happy[:2], (2800, 3000))
+        self.assertEqual(wan[:2], (1900, 2000))
+        self.assertNotEqual(happy[:2], wan[:2], "两条路线读出同一组数 = 根本没读包")
+        self.assertEqual(self.gc.char_budget("2.5", "minih3-15")[:2], (1900, 2000))
+
+    def test_variants_narrow_one_pack_two_bands(self):
+        self.assertEqual(self.gc.char_budget("2.5", "seedance-prompts")[:2], (2600, 3000))
+        self.assertEqual(self.gc.char_budget("2.0", "seedance-prompts")[:2], (1900, 2000))
+
+    def test_unreadable_pack_is_marked_not_silent(self):
+        """翻不出包的两格必须留痕；而"没传 --pack"已不属于这一类（S4 之后经 alias 可翻）。
+
+        目标一个字没松：**值不因缺包而变严变松**，且**翻不出包时必须有出处位**。
+        变化只在于：`--model 2.5` 本身就是路线身份（alias_of → seedance-prompts），
+        所以它现在和显式 `--pack` 读同一份数据，不再需要那条 WARN。
+        """
+        for model, pack, want_source, want in (
+                ("2.5", "no-such-pack-xyz", "no-data", (2600, 3000)),   # 显式给了坏包名
+                ("9.9-不存在", "", "no-data", (1900, 2000)),            # 锁值翻不出包 → 出厂档
+                ("2.5", "", "pack", (2600, 3000)),                     # alias 命中：出处是包
+                ("2.5", "seedance-prompts", "pack", (2600, 3000))):
+            soft, hard, source = self.gc.char_budget(model, pack)
+            self.assertEqual(source, want_source, "%s/%s" % (model, pack))
+            self.assertEqual((soft, hard), want, "%s/%s 值漂了" % (model, pack))
+
+    def test_pack_without_char_budget_says_so(self):
+        original = self.gc.pack_data
+        try:
+            self.gc.pack_data = lambda pack_id: ({}, {"ref": {"image": 9}})
+            self.assertEqual(self.gc.char_budget("2.5", "any-pack")[2], "no-key")
+            self.gc.pack_data = lambda pack_id: ({}, {})
+            self.assertEqual(self.gc.char_budget("2.5", "any-pack")[2], "no-data")
+        finally:
+            self.gc.pack_data = original
+
+    def test_cli_budget_line_follows_the_pack(self):
+        doc = self._long_feed(2300)
+        units = self.gc.parse_units(doc)
+        self.assertEqual(len(units), 1, "夹具必须切出 1 个封装单元，否则字数判据没跑")
+        self.assertTrue(2000 < len(units[0][1]) < 2800,
+                        "夹具正文字数要卡在两档之间：%d" % len(units[0][1]))
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "feed.md")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(doc)
+            happy_code, happy = run_cli(path, "--model", "2.5", "--mode", "M1", "--assets", "9",
+                                        "--pack", "happywan-45")
+            wan_code, wan = run_cli(path, "--model", "2.5", "--mode", "M1", "--assets", "9",
+                                    "--pack", "wan3-30")
+            bare_code, bare = run_cli(path, "--model", "2.5", "--mode", "M1", "--assets", "9")
+        self.assertIn("软 2800 / 硬 3000", happy)
+        self.assertIn("软 1900 / 硬 2000", wan)
+        self.assertIn("闸门3", wan)                      # 同一条稿：换包就从未超限变成必压
+        self.assertNotIn("闸门3 段1：字数", happy)
+        # ⑤ 老拼法（不传 --pack）现在经 alias_of 读同一份包 → 与显式 seedance-prompts 逐字同数，
+        #   也不再需要那条"未与路线包同源"WARN（接线缺口不该变成用户的噪音）。
+        self.assertIn("软 2600 / 硬 3000", bare)
+        self.assertNotIn("未与路线包同源", bare)
+        self.assertIn("路线包 seedance-prompts · limits.char_budget", bare)
+        self.assertEqual(wan_code, 1)
+
+    def test_cli_override_and_self_test(self):
+        doc = self._long_feed(2300)
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "feed.md")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(doc)
+            _code, out = run_cli(path, "--model", "2.5", "--mode", "M1", "--assets", "9",
+                                 "--pack", "wan3-30", "--char-soft", "2200", "--char-hard", "2400")
+        self.assertIn("--char-soft/--char-hard 覆盖", out)
+        self.assertIn("字数 2305 落在 2201~2400", out)      # 覆盖生效：只软超限 → WARN 不是 FAIL
+        self.assertNotIn("必须压缩", out)
+        self.assertEqual(self.gc.self_test(), 0)
+
+    @staticmethod
+    def _long_feed(target):
+        """结构合规、**代码框正文**长度 ≥ target 的投喂稿（闸门3 量的就是这段字符数）。"""
+        filler = "她把呼吸放得很轻，眼睛盯着窗外那盏忽明忽暗的路灯。"
+        shots = ["00:00-00:04 [镜头1] 中景 · 平视 · 固定。",
+                 "00:04-00:08 [镜头2] 近景 · 缓推。声音：无。台词：【女主（低哑）：“喝一口。”】",
+                 "【音效】无", "【强制禁止项】无字幕"]
+        head = ["【画幅风格】9:16 竖屏 写实短剧", "【场景资产】图1 客厅", "【核心人物】图2 女主",
+                "【站位声明】女主朝南坐在沙发上，男主在门口。", "【时间轴分镜】"]
+        body = "\n".join(head + shots)
+        while len(body) < target:
+            body = body.replace("【时间轴分镜】", "【时间轴分镜】\n" + filler, 1)
+        return "\n".join(("素材形态：M1", "", "## 【封装单元 1/1 · 段1】", "```text",
+                          body, "```", ""))
+
+
+FEED_TWO_ASSETS = "\n".join((
+    "素材形态：M1",
+    "",
+    "## 【封装单元 1/1 · 段1】",
+    "总体描述:",
+    "夜里客厅，两人对坐。",
+    "参考素材引用:",
+    "图1：客厅母版，只锁空间与光。",
+    "图2：女主，只锁外貌与服装。",
+    "分镜:",
+    "00:00-00:05 [镜头1] 中景 · 平视 · 固定。女主坐着。声音：无。台词：无。",
+    "台词:",
+    "无台词",
+    "音效 / BGM:",
+    "无",
+    "风格 / 情绪:",
+    "冷调",
+    "负向清单:",
+    "无字幕，无水印。",
+    "",
+))
+
+FEED_CONTINUOUS = "\n".join((
+    "素材形态：M1",
+    "",
+    "## 【封装单元 1/1 · 段1】",
+    "```text",
+    "【画幅风格】9:16 竖屏 写实短剧",
+    "【场景资产】图1 客厅",
+    "【核心人物】图2 女主",
+    "【站位声明】女主朝南。",
+    "【时间轴分镜】",
+    "00:00-00:05 [镜头1] 中景 · 平视 · 固定。"
+    "图1、图2、图3、图4、图5 之后再接 视频6 锁动作。声音：无。台词：无。",
+    "【音效】无",
+    "【强制禁止项】无字幕",
+    "```",
+    "",
+))
+
+
+if __name__ == "__main__":
+    unittest.main()

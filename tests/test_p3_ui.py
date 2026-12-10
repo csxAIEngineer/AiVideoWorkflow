@@ -367,10 +367,13 @@ class FrontProjectionWiringTest(unittest.TestCase):
         self.assertIn("client: RPC_CLIENT", app)
         self.assertIn("durationPresetList()", app)
         self.assertIn("durationRouteNotice(", app)
-        # 上传张数：从投影读，且只用于收紧（本轮不放开，放开属 S4）
-        self.assertIn("Math.min(MAX_MATERIALS, Math.floor(declared))", app)
+        # S4 之后：交付位从投影读，**不再夹到 8**（上一轮那句"放开属 S4"就是这次）。
+        # 断言写成"夹必须消失 + 投影值直出"，而不是只换个新字面量——否则下次改文案又红一次。
+        self.assertNotIn("Math.min(MAX_MATERIALS", app, "S4 已放开：前端不许再把投影值夹回 8")
+        self.assertIn("return Math.floor(declared);", app, "cap 应直接来自投影 ref_slots.image")
         self.assertIn("const room = materialImageCap() - draftMaterials.length;", app)
-        self.assertIn('alert("一次最多 " + materialImageCap() + " 张图")', app)
+        self.assertNotIn('alert("一次最多 "', app, "旧文案把用户当做错事的一方，且写死改造前的常数")
+        self.assertIn("materialOverflowNote(", app, "超配额要说明『能挂 N 张、这次收进 M 张、超的会点名』")
         # 页面不再从 config.get 回显出镜开关 / 内部地址
         self.assertNotIn("config.minimax_video", app)
         self.assertNotIn("config.minimax_base_url", app)

@@ -238,7 +238,7 @@ def _image_prompt(item, blocks):
     return prompt
 
 
-def _feed_shot_images(unit, known, template, board_images=None):
+def _feed_shot_images(unit, known, template, board_images=None, locks=None):
     """Images collect_steps binds for one packed unit, and why.
 
     ``board_images`` is the storyboard 资产栏 of the shots this unit covers.
@@ -259,7 +259,9 @@ def _feed_shot_images(unit, known, template, board_images=None):
             if name in known or _is_upload_id(name)
         ]
         if names:
-            return names[:MAX_SHOT_REFERENCES], "storyboard_assets"
+            from end.board_shots import _reference_cap
+
+            return names[:_reference_cap(locks)], "storyboard_assets"
     from end.seam_ledger import cap_reference_ids
     from end.storyboard_contract import asset_ids_from_text
 
@@ -460,7 +462,7 @@ def assemble_steps(spec, locks=None, report=None):
             else:
                 template_index = index
             board_images = unions[index] if unions is not None and index < len(unions) else None
-            images, image_kind = _feed_shot_images(unit, known, template, board_images)
+            images, image_kind = _feed_shot_images(unit, known, template, board_images, locks=locks)
             source = {"value": image_kind, "index": None}
             if image_kind == "storyboard_index_fallback":
                 source["index"] = template_index
@@ -718,7 +720,19 @@ def build_shot_workflow(shot, image_files):
     if not inputs:
         raise ValueError("镜头 %s 没有可用的参考图" % shot["id"])
     inputs.append({"label": "video_1", "name": "model.reference_videos.video_1", "shape": 7, "type": "VIDEO", "link": None})
-    inputs.append({"label": "audio_1", "name": "model.reference_audios.audio_1", "shape": 7, "type": "AUDIO", "link": None})
+    # 参考音频槽 **删掉**，不是"还没接上"（S4 的处置，三处同一条理由）：
+    #   · 画布侧这条路线的 call script 一见 audio 就抛——
+    #     research/infinite-canvas/.../call-scripts/hailuo.ts：
+    #     `if (videos.length || audios.length || images.length > 2) throw "SCRIPT_VIDEO_REFERENCES_UNSUPPORTED"`，
+    #     接上了不是"能用"，是必然失败；
+    #   · 这两个构造器和 front/ 里没有任何能产出 AUDIO 的节点（一个 LoadAudio 都没有），
+    #     link 恒为 null，本来也接不上；
+    #   · 留着就是**假接口**：导出的图上看得到一个音频参考位，而这条路线一条音频都发不出去
+    #     ——比缺功能更坏，它让人以为音频可用。
+    # 真发得出去的音频走 API 侧：end/asset_io.py:publish_reference_audio 发布出可访问地址，
+    # 再进 AI/qwen_api/video.py 的 media {"type": "reference_audio"}（happywan 收，MiniMax 不收）。
+    # video_1 是同一形状的另一个槽，但参考视频在提交侧是真在发的
+    # （end/render_loop.py 会 append {"role": "reference_video"}），归它自己的议题，本轮只了断音频。
     video_link = link_id
     links.append([video_link, 200, 0, 201, 0, "VIDEO"])
     link_id += 1
@@ -917,7 +931,8 @@ def build_workflow(spec):
                 }
             )
         inputs.append({"label": "video_1", "name": "model.reference_videos.video_1", "shape": 7, "type": "VIDEO", "link": None})
-        inputs.append({"label": "audio_1", "name": "model.reference_audios.audio_1", "shape": 7, "type": "AUDIO", "link": None})
+        # audio_1 已删，理由见同文件 build_shot_workflow 里那条（MiniMax H3 的 call script
+        # 见 audio 就抛，图里也没有能产出 AUDIO 的节点——留着就是假接口）。
         video_link = add_link(nid, 0, save_id, 0, "VIDEO")
         concat_link = add_link(nid, 0, 300, index, "VIDEO")
         y = 40 + index * 620

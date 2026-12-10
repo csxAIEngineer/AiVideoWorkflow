@@ -2,7 +2,7 @@
 """
 gate_check.py · 六道闸门校验器（判定口径修正 · 闸门6 扩展素材形态）
 用法：python gate_check.py <投喂稿.md> [--model 2.5|2.0|h3] [--assets N] [--mode M0|M1|M2|auto] [--tol 0.8]
-      [--pack <路线包id>] [--max-refs N]（P2：判据真源在 config/route_packs.json，--model 仍是兼容面）
+      [--pack <路线包id>] [--max-refs N] [--char-soft N --char-hard N]（P2：判据真源在 config/route_packs.json，--model 仍是兼容面）
 设计依据：sd-feed-engine/references/feed-mode-and-gates.md §二（六道闸门）
 定位：人工前置闸门的机器化兜底，与总控 scripts/validate_prompt.py（C1~C26＋增量主码 C27~C30 机检）互补。
 
@@ -22,6 +22,16 @@ gate_check.py · 六道闸门校验器（判定口径修正 · 闸门6 扩展素
     未声明形态 → WARN；M0 稿内出现图号 → FAIL（形态违约）；
     M1 有图号但无《素材接线单》→ WARN；稿内图号 ∉ 接线单图号 → FAIL；
     出现"已核验/核对一致"类断言而形态非 M2 → FAIL（虚假核验）。
+
+S4 之三（编号口径 + 字数预算同源）：
+  闸门 3 字数：软/硬上限改从**路线包**读（``limits.char_budget``，一包两档时按
+    ``limits.char_variants[档]`` 收窄），与正文槽 {{char_soft}}/{{char_hard}} 同一份数据；
+    包读不到时**照旧兜老分档但必发 WARN**（不再静默用与包无关的常数）。
+  闸门 6A·补 编号按类分别计数：图 / 视频 / 音频三类各自从 1 起、顺序 = 接线单行序 = media 数组序；
+    跨类连号（"图5、视频6"）与越出接线单行数的编号 → FAIL，提及序倒挂 → WARN。
+    权威 = short-drama-director/references/happywan-adapter.md §一（万相同规则：§三.8）。
+    提交侧的真账（media 数组 ↔ 编号）在 end/board_shots.py:audit_reference_numbering，
+    本脚本只判稿面（AI → end 是跨层 import 禁区，规则两处各写一份并互相点名）。
 """
 import re, sys, io, os, argparse
 
@@ -50,6 +60,13 @@ PAUSE = [('，', 0.2), ('、', 0.2), ('。', 0.4), ('？', 0.4), ('！', 0.4), (
 #   「调用方没给路线包事实」时的兼容兜底——单文件分发、老脚本调用都靠它，值与今天一致。
 IMG_LIMIT_BY_MODEL = {'2.5': 30, '2.0': 9, 'h3': 9, 'jimeng': 9}
 IMG_LIMIT_DEFAULT = 9
+
+# ---------- 闸门3 字数预算的老分档（★S4之三 起只作「包读不到」时的显式兜底）----------
+# 与旧实现逐位一致：2.5 档 2600/3000，其余 1900/2000（= base 包 slots.char_soft/char_hard）。
+# 命中这里**必须发 WARN**（见 char_budget 的来源位）：正文那两格是包给的，兜底数字跟包无关，
+# 静默用它就等于让「提示词说 2800、机检按 2600 判」这个病根换个地方继续活着。
+CHAR_BUDGET_BY_MODEL = {'2.5': (2600, 3000)}
+CHAR_BUDGET_LEGACY = (1900, 2000)
 
 # ---------- 路线包事实（P2：判据从模型名搬到 config/route_packs.json）----------
 # 优先级：--img-limit（人工覆盖）> --max-refs（调用方直接给的事实）> --pack 的 limits
@@ -95,6 +112,27 @@ def _as_number(value):
     return int(number) if number.is_integer() else number
 
 
+def resolve_pack_id(pack='', model=''):
+    """路线身份：显式 `--pack` 优先，其次把旧锁值经 `alias_of` 翻成包 id。
+
+    为什么必须有这一格：`img_limit` / `char_budget` 过去**只在给了 --pack 时**才读包，
+    于是 `--model h3` 这条老拼法悄悄用一套与包无关的旧表数字，而 `--pack wan3-30` 读包。
+    两条拼法本该等价（`alias_of` 就是为这件事存在的），差别只让等价测试红、并逼我们
+    给老拼法加一条「未与包同源」的 WARN —— 那是把接线缺口当成用户的工作。
+    翻不出包（未知锁值 / 单文件分发没有包数据）→ 空串，调用方照旧走兼容面。
+    """
+    given = str(pack or '').strip()
+    if given:
+        return given
+    pr = _pack_resolver()
+    if pr is None:
+        return ''
+    try:
+        return str(pr.pack_for_locks({'model': str(model or '').strip()}) or '').strip()
+    except Exception:                      # noqa: BLE001  认不出就当没包
+        return ''
+
+
 def pack_ref_image_max(pack_id, model=''):
     """路线包图上限：``limits.ref.image``；seedance 是「一包两档」，旧锁值命中
     ``limits.ref_image_variants`` 时按变体收窄（不查变体会把 2.5 的 30 张收紧成 9 张）。"""
@@ -117,7 +155,8 @@ def img_limit(model, override=0, max_refs=None, pack=''):
     direct = _as_number(max_refs)
     if direct is not None:
         return direct
-    from_pack = pack_ref_image_max(pack, model) if pack else None
+    resolved = resolve_pack_id(pack, model)
+    from_pack = pack_ref_image_max(resolved, model) if resolved else None
     if from_pack is not None:
         return from_pack
     return IMG_LIMIT_BY_MODEL.get(model, IMG_LIMIT_DEFAULT)
@@ -127,6 +166,67 @@ def img_gate_check(nfig, model, override=0, max_refs=None, pack=''):
     """闸门5 判定：返回 (是否超限, 上限)。★2026-10-17 抽出为纯函数，供 self-test 双向验证。"""
     lim = img_limit(model, override, max_refs, pack)
     return (nfig > lim, lim)
+
+
+# ---------- 闸门3 字数预算（★S4之三：判据从 model 名搬回路线包 limits.char_budget）----------
+# 病根：旧实现把数字写死在代码里——`w_soft, w_hard = (2600, 3000) if model == '2.5' else (1900, 2000)`。
+# 上一轮 P2.5 已把正文槽化成 `{{char_soft}}`/`{{char_hard}}`
+# （feed-mode-and-gates.md:46、sd-feed-engine/SKILL.md:97、
+#   short-drama-director/references/prompt-feeding-checklist.md:82、
+#   sd-qc-engine/references/machine-check-manual.md:56），
+# 但机检自己没消费那两个槽 → 「提示词说 2800、机检按 2600 判」，两条路线共用一组老数字。
+# 同源契约写在 feed-mode-and-gates.md:110：「同源数据 = 路线包 limits.char_budget …
+# 机检同步：gate_check.py 闸门3 读同一份包数据」。这里就是那句「机检同步」落地。
+# 注意**不读 resolve_slots**：槽值来自 manifest 的 default（1900/2000），拿它当路线事实会把
+# 长提示词路线（happywan-45 = 2800/3000）压回出厂档；limits 才是数据侧的单源。
+def _as_budget(value):
+    """``[2800, 3000]`` → ``(2800, 3000)``；形状/数值不合（缺位、倒挂、非数）→ ``None``。"""
+    if isinstance(value, (list, tuple)) and len(value) == 2:
+        soft, hard = _as_number(value[0]), _as_number(value[1])
+        if soft is not None and hard is not None and 0 < soft <= hard:
+            return int(soft), int(hard)
+    return None
+
+
+def pack_char_budget(pack_id, model=''):
+    """路线包 → ``((soft, hard) | None, 原因)``。原因 ∈ ``{'', 'no-data', 'no-key'}``。
+
+    ``limits.char_budget = [软, 硬]``；seedance 那种「一包两档」再按 ``limits.char_variants[档]``
+    收窄——与 ``pack_ref_image_max`` 查 ``ref_image_variants`` 同一手法（不查变体会把 2.5 的
+    2600/3000 压成 base 的 1900/2000，或反之）。
+    """
+    _caps, limits = pack_data(pack_id)
+    if not limits:
+        return None, 'no-data'
+    variants = limits.get('char_variants')
+    budget = None
+    if isinstance(variants, dict) and str(model) in variants:
+        budget = _as_budget(variants.get(str(model)))
+    if budget is None:
+        budget = _as_budget(limits.get('char_budget'))
+    return (budget, '') if budget else (None, 'no-key')
+
+
+def char_budget(model='', pack='', soft_override=None, hard_override=None):
+    """闸门3 预算解算：显式覆盖 > 路线包 ``limits.char_budget`` > 老 model 分档表。
+
+    返回 ``(soft, hard, 来源)``，来源 ∈ ``{'override', 'pack', 'no-key', 'no-data'}``。
+    **兜老值必须让调用方看得见**（来源不是 'pack'/'override' 就发 WARN）——红线与闸门5 同一条：
+    CLI 不能因为调用方没传 --pack 就悄悄变严或变松，但也不能悄悄用一套跟包无关的数字。
+    """
+    from_pack, reason = (None, 'no-data')
+    resolved = resolve_pack_id(pack, model)
+    if resolved:
+        from_pack, reason = pack_char_budget(resolved, model)
+    legacy = CHAR_BUDGET_BY_MODEL.get(str(model), CHAR_BUDGET_LEGACY)
+    soft, hard = _as_number(soft_override), _as_number(hard_override)
+    if soft is not None or hard is not None:
+        base = from_pack or legacy
+        got = (int(soft) if soft else base[0], int(hard) if hard else base[1])
+        return got[0], max(got[0], got[1]), 'override'
+    if from_pack:
+        return from_pack[0], from_pack[1], 'pack'
+    return legacy[0], legacy[1], reason or 'no-data'
 
 
 def parse_units(text):
@@ -280,6 +380,78 @@ def check_asset_mode(text, mode_arg, fails, warns):
                              '——本包看不到图，不得声称已核验/与资产图册一致')
                 break
     return mode
+
+
+# ---------- 闸门 6A·补 · 素材编号按类分别计数（S4之三 · 权威 = happywan-adapter.md §一）----------
+# 厂商口径：第 k 个 reference_image = 图k、第 k 个 reference_video = 视频k、第 k 个
+# reference_audio = 音频k；**每类各自从 1 起、顺序与 media 数组一致、不跨类连号**
+# （不存在"图5、视频6"）。这条判据在稿面上的落点就是《素材接线单》的行序
+# （asset-mapping-and-rules.md §二 铁律 2「顺序写进接线单的排列」）。
+# 为什么这里再写一遍：真源是提交侧的 media 数组，对账函数在 `end/board_shots.py`
+# （`parse_reference_numbers` / `audit_reference_numbering`，那里才有 media 账）；
+# 而 `AI → end` 是跨层 import 禁区（tests/import_contract.py + import_baseline.json 钉着），
+# 所以规则两处各写一份、互相点名——与 `frac_to_sec` 三处同口径同一手法。
+REF_NUM_RE = re.compile(r'(?<![意图试绘插补配截略拼])(视频|音频|图)[ \t]*([0-9]{1,3})')
+REF_NUM_CLASSES = ('图', '视频', '音频')
+
+
+def ref_numbers(text):
+    """稿面 → ``{类: [编号…按首现序去重]}``。「意图/插图/配图」里的图不吃（前瞻守卫）。"""
+    found = {}
+    for cls, digits in REF_NUM_RE.findall(str(text or '')):
+        try:
+            number = int(digits)
+        except (TypeError, ValueError):
+            continue
+        bucket = found.setdefault(cls, [])
+        if number not in bucket:
+            bucket.append(number)
+    return found
+
+
+def ref_numbering_failures(body, wiring='', ui=1, doc=''):
+    """闸门 6A·补：编号按类分别计数。返回 ``(FAIL 文案 list, WARN 文案 list)``。
+
+    * **跨类连号**（图1…图5 之后写 视频6）→ FAIL。判据收窄得很狠：只有当本类**整份文档里
+      都没有 1 号**（既不在正文也不在接线单）、接线单也给不出那么多同类行时才报——
+      「本单元只提 图3、另一单元提 图1」是正常切分，不是连号；
+    * **越出接线单**（引用 图9 而单里 图 类只有 5 行）→ FAIL：用户会去挂一张不存在的图，
+      厂商按 media 位置记编号，第 6 个槽指向的是别的东西；
+    * **接线单自身**（图/视频/音频任一类的编号不是从 1 连号）→ FAIL：行序 = 挂载序 = 编号；
+    * **正文提及序倒挂**（先说 图3 再说 图1）→ WARN：稿面能修，但media 序由接线单定，不必然错。
+    """
+    fails, warns = [], []
+    body_nums = ref_numbers(body)
+    table_nums = ref_numbers(wiring) if wiring else {}
+    doc_nums = ref_numbers('\n'.join((str(doc or ''), str(wiring or ''), str(body or ''))))
+    for cls in REF_NUM_CLASSES:
+        seen = body_nums.get(cls) or []
+        if not seen:
+            continue
+        others = [n for other, values in body_nums.items() if other != cls for n in values]
+        rows = table_nums.get(cls) or []
+        ceiling = max(rows) if rows else 0
+        if (others and min(seen) == max(others) + 1 and (not ceiling or min(seen) > ceiling)
+                and 1 not in (doc_nums.get(cls) or [])):
+            fails.append(f'闸门6A 段{ui}：跨类连号 {"、".join("%s%d" % (cls, n) for n in seen[:5])}'
+                         '——编号按类分别计数（第 1 个同类素材就是 %s1），不存在「图5、视频6」' % cls)
+            continue
+        if ceiling:
+            over = [n for n in seen if n > ceiling]
+            if over:
+                fails.append(f'闸门6A 段{ui}：引用 {"、".join("%s%d" % (cls, n) for n in over[:5])} '
+                             f'超出《素材接线单》该类的 {ceiling} 行——厂商按 media 位置记编号，'
+                             '没有这一号')
+                continue
+        if len(seen) > 1 and any(b <= a for a, b in zip(seen, seen[1:])):
+            warns.append(f'闸门6A 段{ui}：{"、".join("%s%d" % (cls, n) for n in seen[:8])} '
+                         '的提及序与编号序不一致——顺序须与 media 数组一致（接线单行序）')
+    for cls in REF_NUM_CLASSES:
+        rows = sorted(set(table_nums.get(cls) or []))
+        if rows and rows != list(range(1, len(rows) + 1)):
+            fails.append(f'闸门6A 接线单 {cls} 类编号 {rows} 不从 1 连号'
+                         '——行序 = 用户挂载顺序 = 厂商按位置记的编号，缺号/起跳都会错一位')
+    return fails, warns
 
 
 def speech_seconds(line, tone):
@@ -470,6 +642,50 @@ def self_test():
     wan_noise_failures(st, sb, sf, sw)
     if sf:
         print(f'FAIL self-test: 合法「无台词」不应判 FAIL，实得 {sf}'); ok = 1
+    # ★S4之三 闸门3 字数预算双向用例：读的是包，不是 model 名
+    hw = char_budget('2.5', 'happywan-45')
+    w3 = char_budget('2.5', 'wan3-30')
+    if hw[2] != 'pack' or hw[:2] != (2800, 3000):
+        print(f'FAIL self-test: 闸门3 应从路线包读预算（happywan-45 = 2800/3000），实得 {hw}'); ok = 1
+    if w3[2] != 'pack' or w3[:2] != (1900, 2000):
+        print(f'FAIL self-test: 闸门3 在 wan3-30 应读 1900/2000，实得 {w3}'); ok = 1
+    elif hw[:2] == w3[:2]:
+        print('FAIL self-test: 两条路线读出同一组字数预算 = 根本没读包'); ok = 1
+    # 一包两档：char_variants 命中档值（不查变体会把 2.5 的 2600/3000 压成 1900/2000）
+    sd25 = char_budget('2.5', 'seedance-prompts')
+    sd20 = char_budget('2.0', 'seedance-prompts')
+    if sd25[:2] != (2600, 3000) or sd20[:2] != (1900, 2000):
+        print(f'FAIL self-test: 闸门3 未按 char_variants 收窄（2.5={sd25[:2]} / 2.0={sd20[:2]}）'); ok = 1
+    # S4 之后的同源契约（两行都要成立）：
+    #   · **数值红线不变**：没传 --pack 也不许变严或变松；
+    #   · 已知旧锁值经 `alias_of` 能翻出包 → 出处就是包（`pack`），不再需要 WARN；
+    #     只有翻不出包（未知锁值 / 未知包名 / 没有包数据）才落 `no-data` 并留来源位。
+    for label, got, want in (('无 --pack（2.5 有 alias）', char_budget('2.5', ''), (2600, 3000, 'pack')),
+                             ('无 --pack（2.0 有 alias）', char_budget('2.0', ''), (1900, 2000, 'pack')),
+                             ('未知包名', char_budget('2.5', 'no-such-pack-xyz'), (2600, 3000, 'no-data')),
+                             # 未知锁值翻不出包 → 落 CHAR_BUDGET_LEGACY（出厂档 1900/2000），
+                             # 出处标 no-data 让调用方发 WARN。值与改前一字不差。
+                             ('未知锁值', char_budget('9.9-不存在', ''), (1900, 2000, 'no-data'))):
+        if got != want:
+            print(f'FAIL self-test: 闸门3 兜底口径错（{label}）：应 {want}，实得 {got}'); ok = 1
+    if char_budget('2.5', 'happywan-45', 100, 200)[:2] != (100, 200):
+        print('FAIL self-test: 闸门3 --char-soft/--char-hard 覆盖失效'); ok = 1
+    # ★S4之三 闸门6A·补 编号按类分别计数双向用例
+    linked, _lw = ref_numbering_failures('分镜1 用 图1、图2、图3、图4、图5，再接 视频6。', '', 1)
+    if not any('跨类连号' in x for x in linked):
+        print(f'FAIL self-test: 「图5、视频6」应判跨类连号 FAIL，实得 {linked}'); ok = 1
+    split, _sw = ref_numbering_failures('本段只用 视频1。', '图1 a\n图2 b\n视频1 c\n音频1 d', 1)
+    if split:
+        print(f'FAIL self-test: 每类各自从 1 起的正常稿不应判错，实得 {split}'); ok = 1
+    beyond, _bw = ref_numbering_failures('引用 图9 锁场景。', '图1 a\n图2 b\n图3 c', 1)
+    if not any('超出《素材接线单》' in x for x in beyond):
+        print(f'FAIL self-test: 稿内编号越出接线单行数应判 FAIL，实得 {beyond}'); ok = 1
+    _nb, table_warns = ref_numbering_failures('图2 在前、图1 在后。', '图1 a\n图2 b', 1)
+    if not any('提及序' in x for x in table_warns):
+        print('FAIL self-test: 提及序倒挂应出 WARN'); ok = 1
+    gaps, _gw = ref_numbering_failures('见 图1。', '图1 a\n图3 b', 1)
+    if not any('不从 1 连号' in x for x in gaps):
+        print(f'FAIL self-test: 接线单缺号（图1、图3）应判 FAIL，实得 {gaps}'); ok = 1
     if not ok:
         print('[+] gate_check self-test PASSED')
     return ok
@@ -480,11 +696,17 @@ def main():
     ap.add_argument('path', nargs='?')
     ap.add_argument('--model', default='2.5')
     ap.add_argument('--pack', default='', help='路线包 id（config/route_packs.json）。给了就以包数据为准，'
-                                              '没给则退回 --model 的老分档表（值不变）。')
+                                              '没给则退回 --model 的老分档表（值不变）。'
+                                              '闸门3 的字数预算也读它（limits.char_budget / '
+                                              'limits.char_variants）。')
     ap.add_argument('--max-refs', type=int, default=None, dest='max_refs',
                     help='闸门5 单组图片上限的路线包事实（调用方从 pack limits 解出）。'
                          '优先级低于 --img-limit，高于 --pack 自查与老分档表。')
     ap.add_argument('--assets', type=int, default=9, help='项目资产库总图数')
+    ap.add_argument('--char-soft', type=int, default=None, dest='char_soft',
+                    help='闸门3 软上限人工覆盖（默认从路线包 limits.char_budget 读；包读不到才退老分档，并出 WARN）')
+    ap.add_argument('--char-hard', type=int, default=None, dest='char_hard',
+                    help='闸门3 硬上限人工覆盖（同 --char-soft；只给一格时另一格仍按包/兜底取）')
     ap.add_argument('--img-limit', type=int, default=0, dest='img_limit',
                     help='闸门5 单组图片上限手动覆盖（0=按 --model 分档：2.5→30 / 2.0→9 / h3→9）。'
                          '2026-10-17 新增：原实现写死 9，不读模型')
@@ -540,9 +762,30 @@ def main():
 
     warns, fails, infos = [], [], []
     mode = check_asset_mode(text, a.mode, fails, warns)
+    _prompt_text, wiring_text = split_wiring(text)
+
+    # 闸门3 预算解算（★S4之三）：数字来自路线包，兜老值必须留痕——不静默。
+    c_soft, c_hard, c_src = char_budget(a.model, a.pack, a.char_soft, a.char_hard)
+    # 显示与 WARN 都用**解析后**的包 id：`--model h3` 经 alias_of 就是 wan3-30，
+    # 来源行若还印原始的空 `--pack`，两条拼法就会输出两种出处（实测把等价测试打红）。
+    c_pack = resolve_pack_id(a.pack, a.model)
+    if c_src in ('no-data', 'no-key'):
+        if not c_pack:
+            why = '没给 --pack（单文件/老 CLI 调用形态）'
+        elif c_src == 'no-data':
+            why = '路线包 %s 在 config/route_packs.json 里读不到' % c_pack
+        else:
+            why = '路线包 %s 没登记 limits.char_budget / char_variants' % c_pack
+        warns.append(f'闸门3 字数预算未与路线包同源：{why} → 本次按旧分档 {c_soft}/{c_hard}'
+                     f'（model={a.model}）判定，与正文 {{{{char_soft}}}}/{{{{char_hard}}}} 可能不一致；'
+                     '补包数据才是修这条的正路')
+    budget_note = (f'路线包 {c_pack} · limits.char_budget' if c_src == 'pack'
+                   else ('--char-soft/--char-hard 覆盖' if c_src == 'override'
+                         else f'model={a.model} 旧分档'))
 
     print(f'投喂单元：{len(units)} 段  |  闸门2 判定基准：最快档 6 字/秒（V7.3.0）'
-          f'  |  素材形态：{mode}（闸门6B · V7.3.0）\n')
+          f'  |  素材形态：{mode}（闸门6B · V7.3.0）')
+    print(f'  闸门3 字数预算：软 {c_soft} / 硬 {c_hard}（来源：{budget_note}）\n')
 
     # ---- 闸门 0 · 结构完整性自检（防字符损坏导致下游全漏检）----
     previous_no = None
@@ -613,12 +856,11 @@ def main():
                 infos.append(f'闸门2 段{ui} 镜头{no}：累计最快 {need_fast:.1f}s，'
                              f'标准档需 {mid:.1f}s，可用 {budget}s → 需快念（非缺陷）')
 
-        # 闸门3 字数（★ 2026-10-13：按模型分档 —— 2.5 可吃更长提示词）
-        w_soft, w_hard = (2600, 3000) if a.model == '2.5' else (1900, 2000)
-        if chars > w_hard:
-            fails.append(f'闸门3 段{ui}：字数 {chars} > {w_hard}（model={a.model} 硬上限），必须压缩')
-        elif chars > w_soft:
-            warns.append(f'闸门3 段{ui}：字数 {chars} 落在 {w_soft + 1}~{w_hard}（model={a.model}），建议压一轮')
+        # 闸门3 字数（★S4之三：预算读路线包 limits.char_budget，不再按 model 名写死）
+        if chars > c_hard:
+            fails.append(f'闸门3 段{ui}：字数 {chars} > {c_hard}（{budget_note} 硬上限），必须压缩')
+        elif chars > c_soft:
+            warns.append(f'闸门3 段{ui}：字数 {chars} 落在 {c_soft + 1}~{c_hard}（{budget_note}），建议压一轮')
 
         # 闸门4 可投喂语义
         for bad in ['接下一大分镜', '接下一段', '接分镜', '承接上一段', '接上段']:
@@ -641,6 +883,11 @@ def main():
         oob = [f for f in figs if f > a.assets]
         if oob:
             fails.append(f'闸门6A 段{ui}：引用图号 {oob} 超出资产库（共 {a.assets} 图）')
+        # 闸门6A·补 编号按类分别计数（S4之三 · 权威 = happywan-adapter.md §一）：
+        # 跨类连号 / 越出接线单行序 = FAIL，提及序倒挂 = WARN。
+        ref_fails, ref_warns = ref_numbering_failures(body, wiring_text, ui)
+        fails.extend(ref_fails)
+        warns.extend(ref_warns)
 
     print()
     print('=== 结果 ===')

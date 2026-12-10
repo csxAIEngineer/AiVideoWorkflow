@@ -521,13 +521,19 @@
           60
         ],
         "ref_slots": {
-          "image": 8,
+          "image": 20,
           "video": 3,
           "audio": 2
         },
         "price_hint": "480P 0.45元/秒",
         "badge": "高速",
-        "_ref_note": "image 写的是**当前交付能力**（MAX_SHOT_REFERENCES=8），不是厂商天花板（limits.ref.image=50）。S4 素材链路改造前不许把 50 露到界面上——机检与上传都按 8 判，写 50 就是让用户选一条兑现不了配额的路。"
+        "_ref_note": "ref_slots = **本路线现网交付位**（素材链路真挂得上几条），不是厂商天花板（limits.ref.image=50）。两个数各管一层：提交侧截断读 limits.ref.image（end/render/prompts.assemble_shot_media），交付墙读这里（end/seam_ledger.reference_quota）。S4 起 8 不再是硬墙，但也不许把 50 露到界面上——50 张是接口上限，不是这条链路今天兑现得了的配额。",
+        "_ref_slots_note": {
+          "image": "20 张：① 成本——45 秒片子的镜头量上限约 15–20 镜，20 张已够「一镜一图 + 少量角色/场景母版复用」；每张参考图背后都是一次真出图，50 张等于替用户多烧 30 次图像生成，收益为零（happywan 按秒计费 480P 0.45 元/秒，参考图只增成本不增产出）。② 上传耗时——单图 ≤ MAX_ASSET_IMAGE_BYTES=8 MiB（end/server.py:154），20 张满打满算 160 MiB，弱网按 2 MiB/s 约 80 秒还能等；50 张 = 400 MiB，用户会在进度条上放弃，而超时那条路今天没有重试。③ presign 窗口——签名读默认 4 小时（end/image_store/store.py:_oss_url_expires，设计 D9 因私有桶不可撤销），一次投喂要在窗口内把这批地址签完并交给厂商，20 张串行签名仍在窗口头部，50 张会把尾部推到过期边缘。",
+          "video": "3 条：limits.ref.video_total_s=45 是参考视频**总时长**预算，现网一条素材视频常在 10–15 秒，3 条已近满窗——第 4 条挂上来也只会被厂商侧裁掉，不如在交付层就说不。单文件上限 200 MiB，3 条 = 600 MiB 已经是上传耗时与 presign 窗口的甜点位。",
+          "audio": "2 条：limits.ref.audio_total_s=45、单文件 15 MiB；音频在本链路只承担旁白 + BGM 两轨，2 条即语义上限，多挂没有消费方（不是容量妥协，是没有第二个声道位）。",
+          "_why_not_vendor": "厂商天花板 50（limits.ref.image）刻意没被抄到这里：抄过来等于把「接口吃得下」冒充「这条路线交付得了」，正是刚修掉的暗渠第四例。放开数字必须同时给出上面的三条理由，缺一条就写回保守值。"
+        }
       },
       "cost": {
         "per_second": {
@@ -855,12 +861,13 @@
           15
         ],
         "ref_slots": {
-          "image": 9,
+          "image": 8,
           "video": 1,
           "audio": 1
         },
         "price_hint": "本地档",
-        "badge": "即将下线"
+        "badge": "即将下线",
+        "_ref_slots_note": "image=8 是**交付墙**（与改造前逐位相同），不是厂商天花板（limits.ref.image=9）。S4 只放开 happywan-45（20）；这两条路线的 9 会构成一次没人要求的行为变化（8→9 会多发一张参考图），所以压回 8。minih3-15 即将随 P5 下线，更不该动。"
       },
       "cost": {
         "per_second": {},
@@ -1026,10 +1033,11 @@
           60
         ],
         "ref_slots": {
-          "image": 9
+          "image": 8
         },
         "price_hint": "不计费（无渲染）",
-        "badge": "仅提示词"
+        "badge": "仅提示词",
+        "_ref_slots_note": "image=8 是**交付墙**（与改造前逐位相同），不是厂商天花板（limits.ref.image=9）。S4 只放开 happywan-45（20）；这两条路线的 9 会构成一次没人要求的行为变化（8→9 会多发一张参考图），所以压回 8。minih3-15 即将随 P5 下线，更不该动。"
       },
       "cost": {
         "per_second": {},

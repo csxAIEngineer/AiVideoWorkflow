@@ -37,14 +37,18 @@ H3_MAX_REFERENCE_IMAGES = ref_image_limit() or 9
 
 
 def effective_ref_image_cap(pack_id=None):
-    """当前路线**生效**的参考图张数上限 = ``min(包 limits.ref.image, 素材链路 8)``。
+    """这条路线**生效**的参考图张数 = ``min(厂商天花板, 本路线交付配额)``。
 
-    为什么不直接把包值接到提交链路上：``limits.ref.image`` 是厂商天花板（wan3-30 = 9、
-    minih3-15 = 9、happywan-45 = 50），而现网每镜挂图的真实上限是
-    ``end/workflow_from_spec.MAX_SHOT_REFERENCES`` = 8 —— 素材链路（分镜挂图 → 看板 → 提交）
-    还没按包改过。本轮 WS1 只做「单源化 + 报错化」：包表可读就用包值、可读而该包没写这一格
-    就报错（``ref_image_limit`` 返回 0 时抛），有效值仍是 8，**不许把 50 接进现网**。
-    P3 素材链路改造（每镜挂图上限交给路线包 + 前端配额）之后删掉这里的 ``min``。
+    S4 之前这里是 `min(天花板, MAX_SHOT_REFERENCES=8)`——那个 8 是素材链路的硬编码常数，
+    与路线无关，于是 happywan-45 明明登记了 20 个交付位也只能挂 8 张。
+    现在配额从包读（`ui.ref_slots.image`）：
+
+    * wan3-30 = min(9, 8) = **8** → 老路线行为一字不变（这是刻意的等价）；
+    * happywan-45 = min(50, 20) = **20** → 20 是交付能力、50 是厂商天花板，各归各位；
+    * 包表读不到 → `reference_quota` 落 `MAX_MATERIALS` 常数并 warning 恰好一次。
+
+    为什么还留着 min：配额是"我们真能交付几张"，天花板是"厂商最多收几张"，
+    两个都满足才发得出去。日后把配额提到 50，这一格自然变 50，不用再改代码。
     """
     ceiling = int(ref_image_limit(pack_id) or 0)
     if not ceiling:
@@ -52,8 +56,10 @@ def effective_ref_image_cap(pack_id=None):
             "路线包 %r 没登记 limits.ref.image：参考图上限没有可信来源，先补包数据"
             % (pack_id or route_pack_id() or "<默认包>")
         )
-    from end.workflow_from_spec import MAX_SHOT_REFERENCES      # 素材链路现值 8
-    return min(ceiling, int(MAX_SHOT_REFERENCES))
+    from end.seam_ledger import reference_quota      # 同层；延迟 import 避开模块级环
+
+    quota = int(reference_quota(pack_id, "image") or 0)
+    return min(ceiling, quota) if quota > 0 else ceiling
 
 
 CONTINUITY_KEYS = ("extend", "reference_video", "first_frame")

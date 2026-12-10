@@ -12,6 +12,7 @@ from end.board_shots import (
     warn_packing_failures,
 )
 from end.packing_gate import OWNER_BOARD
+from end.seam_ledger import reference_quota, split_reference_quota
 from end.workflow_from_spec import MIN_SECONDS, _clamp_duration, _is_upload_id, _reference_ids
 
 _LOG = logging.getLogger(__name__)
@@ -22,6 +23,42 @@ MAX_MATERIALS = 8
 INTAKE_NAME = "intake.json"
 # 挂进看板产物 ``packing_failures`` 时的分账名：与看板自己那段互不覆盖。
 INTAKE_SOURCE = "intake"
+# 被交付配额挡在门外的素材 id 落在镜头上的键（S4：超额不再静默丢，见 ``_quota_clip_images``）。
+OVER_QUOTA_KEY = "images_over_quota"
+
+
+def quota_of(route):
+    """这条路线真能交付的参考图条数（唯一入口：``seam_ledger.reference_quota``）。
+
+    ``route`` 吃 ``spec["locks"]`` 字典 / pack id / 旧锁值；None 或读不到 → 由那一格落
+    ``MAX_MATERIALS`` 并 warning 一次。**本文件不再自己写 8**：三道硬编码墙里只有这一道归
+    素材链路自己，其余（提交侧厂商天花板）留在 ``end/render/prompts``，两层的数不许互抄。
+    """
+    return reference_quota(route, "image")
+
+
+def _quota_clip_images(images, route, report=None, scope=""):
+    """镜头挂图收口：超额的那几条**不丢**——落一条 ``Failure`` 并原样带回给调用方留数据。
+
+    返回 ``(保留, 被拒)``。配额从 ``reference_quota`` 问（路线驱动），问不到才落
+    ``MAX_MATERIALS``；老调用方（``route=None``）沿用 ``reference_id_cap()`` 的旧口径，行为不变。
+    """
+    kept, rejected, _limit = split_reference_quota(
+        images, route=route, kind="image", label=scope, report=report
+    )
+    return kept, rejected
+
+
+def _stamp_over_quota(shot, rejected):
+    """被拒 id 留在镜头数据里（空账撤键）：交付的部分照常交付，少的部分要看得见。"""
+    if not isinstance(shot, dict):
+        return shot
+    listed = [str(item) for item in (rejected or []) if str(item or "")]
+    if listed:
+        shot[OVER_QUOTA_KEY] = listed
+    else:
+        shot.pop(OVER_QUOTA_KEY, None)
+    return shot
 
 
 def material_title(filename, index):
@@ -656,7 +693,8 @@ def _direct_referencer(assets, upload_id):
     return matches[0]
 
 
-def _retarget_names(names, upload_ids, owners):
+def _retarget_names(names, upload_ids, owners, route=None, report=None, shot=None):
+    """Upload 换成资产 id 后按**本路线交付配额**收口；超额的那几条落在 ``OVER_QUOTA_KEY`` 上。"""
     result = []
     for name in names:
         if name in upload_ids:
@@ -666,7 +704,9 @@ def _retarget_names(names, upload_ids, owners):
             continue
         if name not in result:
             result.append(name)
-    return result[:8]
+    kept, rejected = _quota_clip_images(result, route, report=report, scope="素材改挂")
+    _stamp_over_quota(shot, rejected)
+    return kept
 
 
 def _place_narration(shots, records, owners, locks=None, report=None):
@@ -704,7 +744,13 @@ def _place_narration(shots, records, owners, locks=None, report=None):
             images = [str(name) for name in (shot.get("images") or [])]
             if asset_id not in images:
                 images.insert(0, asset_id)
-                shot["images"] = images[:8]
+                # S4：以前这里 ``images[:8]`` 直接把第 9 张之后的旁白配图丢掉，一声不响。
+                # 现在按这条路线的交付配额收口，超额的那几条留在 ``OVER_QUOTA_KEY`` 上，
+                # 并往 ``report`` 落一条 ``Failure``（owner=storyboard、code=EXT-MAT-01）。
+                kept, rejected = _quota_clip_images(images, locks, report=report,
+                                                    scope="素材 %s 旁白挂图" % upload_id)
+                shot["images"] = kept
+                _stamp_over_quota(shot, rejected)
             shot["narration"] = item["narration"]
             used.add(upload_id)
             break
@@ -753,16 +799,19 @@ def _attach_upload(asset, upload_id):
     asset["references"] = refs
 
 
-def _replace_name(names, old, new):
+def _replace_name(names, old, new, route=None, report=None, shot=None):
+    """换名后同样走配额入口；``_drop_standin`` 摘掉替身时不该顺手吃掉第 N+1 张图。"""
     result = []
     for name in names:
         text = new if str(name) == old else str(name)
         if text and text not in result:
             result.append(text)
-    return result[:8]
+    kept, rejected = _quota_clip_images(result, route, report=report, scope="替身摘除")
+    _stamp_over_quota(shot, rejected)
+    return kept
 
 
-def _drop_standin(kept, shots, standin, replacement_id):
+def _drop_standin(kept, shots, standin, replacement_id, route=None, report=None):
     old = str(standin.get("id") or "")
     if standin in kept:
         kept.remove(standin)
@@ -774,7 +823,8 @@ def _drop_standin(kept, shots, standin, replacement_id):
             continue
         images = shot.get("images")
         if isinstance(images, list):
-            shot["images"] = _replace_name(images, old, replacement_id)
+            shot["images"] = _replace_name(images, old, replacement_id, route=route,
+                                           report=report, shot=shot)
         if str(shot.get("end_image") or "") == old:
             shot["end_image"] = replacement_id
 
@@ -837,7 +887,7 @@ def bind_upload_references(spec, items=None, extra_ids=None, report=None):
             and match is not referencer
         ):
             _attach_upload(match, upload_id)
-            _drop_standin(kept, shots, referencer, match["id"])
+            _drop_standin(kept, shots, referencer, match["id"], route=locks, report=collected)
             continue
         if referencer is not None and _is_upload_standin(referencer, item):
             referencer["prompt"] = _asset_prompt(item, referencer)
@@ -854,12 +904,12 @@ def bind_upload_references(spec, items=None, extra_ids=None, report=None):
             _attach_upload(match, upload_id)
             for asset in list(kept):
                 if asset is not match and _is_upload_standin(asset, item):
-                    _drop_standin(kept, shots, asset, match["id"])
+                    _drop_standin(kept, shots, asset, match["id"], route=locks, report=collected)
             continue
         if referencer is not None:
             for asset in list(kept):
                 if asset is not referencer and _is_upload_standin(asset, item):
-                    _drop_standin(kept, shots, asset, referencer["id"])
+                    _drop_standin(kept, shots, asset, referencer["id"], route=locks, report=collected)
             continue
         if match is not None:
             _attach_upload(match, upload_id)
@@ -876,7 +926,8 @@ def bind_upload_references(spec, items=None, extra_ids=None, report=None):
             continue
         images = _shot_names(shot, "images")
         if images is not None:
-            shot["images"] = _retarget_names(images, upload_ids, owners)
+            shot["images"] = _retarget_names(images, upload_ids, owners, route=locks,
+                                             report=collected, shot=shot)
         end_image = str(shot.get("end_image") or "")
         if end_image in upload_ids:
             target = owners.get(end_image)

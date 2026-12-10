@@ -6,8 +6,9 @@ import logging
 import re
 import time
 
-from end.packing_gate import OWNER_BOARD
+from end.packing_gate import OWNER_BOARD, OWNER_FEED
 from end.prompt_gate import delivery_units
+from extensibility import Failure
 from end.workflow_from_spec import MAX_SHOT_REFERENCES, MIN_SECONDS, _clamp_duration
 
 _LOG = logging.getLogger(__name__)
@@ -171,7 +172,7 @@ def _images(row, assets, blob):
             continue
         if any(needle in blob for needle in _needles(asset)):
             listed.append(asset_id)
-    return listed[:MAX_SHOT_REFERENCES]
+    return listed[:_reference_cap()]
 
 
 # Longer keys first so 女主 is not read as 男, and 药盒 is not only 药.
@@ -265,7 +266,7 @@ def _match_assets(text, assets):
     for _pos, _rank, _board, _index, asset_id in ranked:
         if asset_id not in found:
             found.append(asset_id)
-    return found[:MAX_SHOT_REFERENCES]
+    return found[:_reference_cap()]
 
 
 def _h3_fields(text):
@@ -363,12 +364,31 @@ def _frame_ids(unit, rows):
     return found
 
 
-def images_for_feed_unit(unit, assets):
+def images_for_feed_unit(unit, assets, locks=None):
     """Stills for one delivery unit. A Picture tag takes a slot only for its own keyframe."""
     rows = [item for item in (assets or []) if isinstance(item, dict)]
     frames = _frame_ids(unit, rows)
     stills = [asset_id for asset_id in _match_assets(_source_text(unit), rows) if asset_id not in frames]
-    return (frames + stills)[:MAX_SHOT_REFERENCES]
+    return (frames + stills)[:_reference_cap(locks)]
+
+
+def _reference_cap(locks=None):
+    """这一层该收几张参考图：有路线身份走包，没有才落 `MAX_SHOT_REFERENCES` 旧口径。
+
+    S4 之前这里三处都直接 `[:MAX_SHOT_REFERENCES]`（写死 8），于是 happywan-45 在包里
+    登记的 20 个交付位根本流不到看板与提交；而编号对账会照实报"第 9~20 张越界"——
+    那不是误报，是配额没打通。
+    """
+    try:
+        from end.render.prompts import effective_ref_image_cap
+        from locks import route_pack_id
+
+        pack_id = route_pack_id(locks=locks) if isinstance(locks, dict) else (str(locks or "") or None)
+        if pack_id:
+            return int(effective_ref_image_cap(pack_id))
+    except Exception:      # noqa: BLE001（认不出路线就退回旧常数，不静默放大）
+        pass
+    return int(MAX_SHOT_REFERENCES)
 
 
 def _tag_with_id(tag, rest, asset_id):
@@ -658,6 +678,253 @@ def bind_feed_document(feed, assets):
     return body, groups
 
 
+# ---------------------------------------------------------------- S4之三：参考素材编号 ↔ media 顺序
+#
+# 厂商口径（`short-drama-director/references/happywan-adapter.md` §一，万相/Seedance 同规则，
+# 见 `wan-adapter.md` §三.8 与 `sd-feed-engine/references/asset-mapping-and-rules.md` §二 铁律 2）：
+# **编号按类分别计数**——第 k 个 ``reference_image`` = 图k、第 k 个 ``reference_video`` = 视频k、
+# 第 k 个 ``reference_audio`` = 音频k；提示词里的出现顺序必须与 media 数组同序，**不跨类连号**
+# （不存在"图5、视频6"）。
+#
+# 现状是**两套账**，它们在两个地方分叉：
+#   账本 A（提示词里的编号）＝稿子上写死的 图N / 视频N / 音频N。``_rewrite_subjects``
+#     （本文件 :419-446）只给 ``<Subject N>`` 贴一个资产 id 标记 ``(_id)``，**从不重编号**；
+#     ``<Subject N>`` / ``<Picture N>`` 是 H3 壳自己的自索引，与本层这条「图N ↔ media 位置」
+#     不是一套号——壳内自索引要不要跟着改是 h3 壳那侧的事，本轮不混进这条判据。
+#   账本 B（media 数组）＝``images_for_feed_unit``（本文件 :366-372）把**关键帧排到最前**再按
+#     命中序补静图，提交时 ``render/prompts.py:622-628`` 照这个列表逐个 append
+#     ``{"role": "reference_image"}``，并按本路线 ``limits.ref.image`` 截断。
+#   于是 A 说"图1 是客厅"，B 把 图3（关键帧）放在第 1 个 reference_image 位——厂商按 B 的
+#   **位置**记账，两边各说各话；截断（第 9 张被丢掉）同样只动 B 不动 A。
+#
+# 本轮把 B 的位置账算出来与 A 对账，**只报错、不重排**：素材顺序是用户/上游的创作决定
+# （``intake.py`` / ``image_store`` 正在被另一路改），代码没有权为了数字好看把它调一遍——
+# 与本轮一路拒绝"静默钳时长/静默夹 --max-refs"是同一条纪律。要修的是稿子那一侧的账
+# （改引用行序，或按 media 位置重编 图N），所以 owner 走 ``feed``（L2 返修那一档），
+# 不是 ``storyboard``（那条 owner 的含义是"根因在镜头表 → L4 escalate 重切全片"）。
+REF_CLASS_BY_ROLE = {
+    "reference_image": "图",
+    "reference_video": "视频",
+    "reference_audio": "音频",
+}
+REF_CLASSES = ("图", "视频", "音频")
+# 「意图 / 插图 / 配图 / 截图」里的「图」不是素材编号——一个窄前瞻守卫挡住它，
+# 与 ``seam_ledger.py:501`` 剥「图1（说明）」后缀的口径配套（那边解资产 id，这边解编号）。
+_REF_GUARD = "意图试绘插补配截略拼"
+REF_NUMBER_RE = re.compile(r"(?<![%s])(视频|音频|图)[ \t]*([0-9]{1,3})" % _REF_GUARD)
+# 复用已登记的 structure 码：``packing_gate.GATE_CODES["structure"] = EXT-PACK-05`` 已在
+# ``gates.packing_gate_lines`` 的 blocking 集合里（新造一个码名会被那边降级成 WARN，等于没拦）。
+REFERENCE_FAILURE_CODE = "EXT-PACK-05"
+# R4（提及序倒挂）用**没登记进 GATE_CODES 的码名**：``gates.packing_gate_lines`` 的既有分级
+# 是「owner 认得且 code 在 GATE_CODES 里才判 FAIL，否则降 WARN」——所以这条天然出成 WARN 行。
+# 分级理由：正文先说 图3 再说 图1 不改变 media 位置账（厂商仍按数组序编号），它是可修的风格
+# 问题，不是「把错的素材当对的用」。这里不新造 severity 字段，也不去改 packing_gate。
+REFERENCE_ORDER_HINT_CODE = "REF-ORDER"
+# 与看板时长账（``BOARD_SOURCE``）分账：两层各自刷新自己那一段，互不抹掉。
+NUMBERING_SOURCE = "board_numbering"
+
+
+def _asset_class_number(label):
+    """资产 id ``图3`` / ``图3_2`` / `` 视频 1`` → 它自报的类内编号；解不出 → ``None``。
+
+    ``A1`` / ``U1`` 这类 id 不带厂商编号（编号来自《素材接线单》的行序），返回 ``None``
+    让对账只判**在范围内的位置**，不拿 id 猜创作意图。
+    """
+    match = REF_NUMBER_RE.search(str(label or ""))
+    if not match:
+        return None
+    try:
+        return int(match.group(2))
+    except (TypeError, ValueError):
+        return None
+
+
+def parse_reference_numbers(text):
+    """提示词正文 → ``{类: [编号, …]}``，按**首次出现序**去重。
+
+    三类各自成账：``{"图": [1, 2], "视频": [6]}`` 就是"图5、视频6"那类跨类连号的形状。
+    """
+    found = {}
+    for cls, digits in REF_NUMBER_RE.findall(str(text or "")):
+        try:
+            number = int(digits)
+        except (TypeError, ValueError):
+            continue
+        bucket = found.setdefault(cls, [])
+        if number not in bucket:
+            bucket.append(number)
+    return found
+
+
+def media_reference_ledger(media):
+    """media 数组 → ``{类: [标识, …]}``（数组序 = 厂商编号序）。
+
+    收三种形状，因为这条账在链路上有三个现场：
+      * ``[{"role": "reference_image", "url": …}]``——提交时的真数组（``assemble_shot_media``）；
+      * ``["图1", "图3"]``——看板行上的 ``shot["images"]``（一律算图类，除非 id 自己写着 视频N/音频N）；
+      * ``{"reference_image": […], "视频": […]}``——调用方已经分类的账。
+    ``first_frame`` / ``last_frame`` 不占参考编号位（厂商是另一套槽），直接跳过。
+    """
+    ledger = {cls: [] for cls in REF_CLASSES}
+
+    def add(cls, item):
+        if cls not in ledger:
+            return
+        label = item
+        if isinstance(item, dict):
+            role = str(item.get("role") or "").strip()
+            cls = REF_CLASS_BY_ROLE.get(role, cls)
+            label = (item.get("asset_id") or item.get("id") or item.get("url")
+                     or item.get("name") or "")
+        label = str(label or "").strip()
+        if not label:
+            return
+        ledger[cls].append(label)
+
+    if isinstance(media, dict):
+        for key, values in media.items():
+            cls = REF_CLASS_BY_ROLE.get(str(key)) or (str(key) if str(key) in REF_CLASSES else "")
+            if not cls:
+                continue
+            for item in (values or []):
+                add(cls, item)
+        return ledger
+    for item in (media or []):
+        if isinstance(item, dict):
+            cls = REF_CLASS_BY_ROLE.get(str(item.get("role") or "").strip(), "")
+            if not cls:
+                continue                       # 首尾帧一类的非参考槽：不记参考账
+            add(cls, item)
+            continue
+        text = str(item or "").strip()
+        if not text:
+            continue
+        head = REF_NUMBER_RE.match(text)
+        cls = head.group(1) if head else "图"
+        add(cls, text)
+    return ledger
+
+
+def audit_reference_numbering(prompt, media, scope="", owner=OWNER_FEED, context=""):
+    """编号 ↔ media 顺序对账 → ``[Failure]``。**只记账，不改顺序、不改正文。**
+
+    四条判据（一条不过出一条，全过返回 ``[]``）：
+
+    R1 **范围**：提示词写了 图N，media 同类却不足 N 项 → 厂商按位置会把别的素材当 图N
+       （被 ``limits.ref.image`` 截断、或引用了一张没挂的图，都落在这里）。
+    R2 **位置 ↔ 自报编号**：media 第 k 项的 id 自己写着 图n 而 n ≠ k → 两套账分叉的正身。
+    R3 **跨类连号**：某类的编号正好接在另一类后面（图1…图5 + 视频6），且 media 给不出
+       6 个同类素材来解释它 → 按类分别计数的口径被写成了连号。
+    R4 **出现顺序**：同类编号在正文里的首次出现序应递增（先说 图3 再说 图1 = 倒序引用）——
+       这条走 ``REFERENCE_ORDER_HINT_CODE``，机检那侧渲染成 WARN，不拦人。
+
+    ``context`` 传整份稿子（其余单元 + 《素材接线单》）：判 R3 时要看见别的单元写过哪些号，
+    免得「本单元只提 图3」被误读成跨类连号。
+
+    ``media`` 里一个参考槽都没有时整条跳过：那是文生/首帧路线，编号归 ``intake`` 的
+    素材覆盖率那套管，本层不越界造噪声。media 里**没出现**的类也不判 R1/R2（例：稿子写
+    「视频1 = 上一段成片」而提交时压根不发上一段 mp4，是 ``assemble_shot_media`` 的既有契约）。
+    """
+    numbers = parse_reference_numbers(prompt)
+    if not numbers:
+        return []
+    ledger = media_reference_ledger(media)
+    if not any(ledger.values()):
+        return []
+    failures = []
+    for cls in REF_CLASSES:
+        nums = numbers.get(cls) or []
+        if not nums:
+            continue
+        slots = ledger.get(cls) or []
+        # R2：media 的位置账与 id 自报的编号账分叉（本层唯一能确证的"两套账"形状）。
+        if slots:
+            drift = []
+            for index, label in enumerate(slots, 1):
+                self_number = _asset_class_number(label)
+                if self_number is not None and self_number != index:
+                    drift.append((index, label, self_number))
+            if drift:
+                shown = "、".join("第 %d 位 = %s" % (index, label)
+                                  for index, label, _number in drift[:4])
+                more = "…共 %d 处" % len(drift) if len(drift) > 4 else ""
+                failures.append(Failure(
+                    owner, REFERENCE_FAILURE_CODE,
+                    "参考素材编号与 media 顺序分叉：%s%s——厂商按位置记编号，"
+                    "media 第 %d 个参考位就是 %s%d，稿子里写成 %s%d 的那张素材实际坐在第 %d 位"
+                    % (shown, more, drift[0][0], cls, drift[0][0],
+                       cls, drift[0][2], drift[0][0]),
+                    scope=scope,
+                    fix_hint="按 media 顺序改写《素材接线单》/引用行的行序，或把编号改成位置序；"
+                             "本层不自动重排素材（顺序是创作决定）。位置账：%s"
+                             % "、".join("%d=%s" % (index, label)
+                                        for index, label in list(enumerate(slots, 1))[:10]),
+                ))
+                continue
+        # R3：跨类连号（正文形状：某一类的编号接在另一类之后，且 media 解释不了）。
+        # 放在 R1 前面：同一条「图5、视频6」，报"连号"比报"越界"更点得到病根。
+        # 收窄：整份稿子里（``context`` = 同一份投喂稿的其余单元 + 接线单）出现过本类 1 号时
+        # 不算连号——「本单元只提 图3、上一单元提 图1」是正常切分，不是把两类接成一串编号。
+        others = [n for other, values in numbers.items() if other != cls for n in values]
+        declared = parse_reference_numbers(context)
+        if (others and min(nums) == max(others) + 1 and (not slots or min(nums) > len(slots))
+                and 1 not in (declared.get(cls) or [])):
+            tail = "、".join("%s%d" % (cls, n) for n in nums[:5])
+            failures.append(Failure(
+                owner, REFERENCE_FAILURE_CODE,
+                "跨类连号：%s 接在另一类素材的编号后面——厂商口径是每类各自从 1 起"
+                "（第 1 个 reference_video = 视频1），没有「图5、视频6」这种写法" % tail,
+                scope=scope,
+                fix_hint="把该类的编号从 1 重新起，并与 media 数组里同类素材的第 k 项对齐",
+            ))
+            continue
+        # R1：越界引用（含截断后失配）。
+        if slots and nums and max(nums) > len(slots):
+            over = [n for n in nums if n > len(slots)]
+            role = [key for key, value in REF_CLASS_BY_ROLE.items() if value == cls][0]
+            failures.append(Failure(
+                owner, REFERENCE_FAILURE_CODE,
+                "提示词引用 %s（本单元 media 只有 %d 个 %s 槽）→ 厂商按位置会把别的素材当成它"
+                % ("、".join("%s%d" % (cls, n) for n in over[:5]), len(slots), role),
+                scope=scope,
+                fix_hint="删掉没挂上的引用，或把它并入前 %d 张；被 limits.ref.image 截断时"
+                         "先减引用再提交" % len(slots),
+            ))
+            continue
+        # R4：同类编号倒序出现 → **非阻断**（见 REFERENCE_ORDER_HINT_CODE 的分级说明）。
+        if len(nums) > 1 and any(b <= a for a, b in zip(nums, nums[1:])):
+            failures.append(Failure(
+                owner, REFERENCE_ORDER_HINT_CODE,
+                "%s 类编号的出现顺序与 media 数组不一致：%s——「顺序必须与 media 数组一致」"
+                % (cls, "、".join("%s%d" % (cls, n) for n in nums[:8])),
+                scope=scope,
+                fix_hint="按 media 顺序改写引用行；本层不重排 media",
+            ))
+    return failures
+
+
+def audit_feed_numbering(units, media_by_unit, owner=OWNER_FEED, context=""):
+    """逐封装单元对账。``media_by_unit[i]`` 是第 i 个单元提交时的 media 账（``None`` → 跳过）。
+
+    ``context`` 传整份投喂稿：判「跨类连号」时要看见别的单元与《素材接线单》写过哪些号。
+    """
+    failures = []
+    texts = list(units or [])
+    total = len(texts)
+    for index, text in enumerate(texts):
+        if index >= len(media_by_unit or []):
+            break
+        media = (media_by_unit or [])[index]
+        if media is None:
+            continue
+        scope = "封装单元 %d/%d" % (index + 1, total)
+        for failure in audit_reference_numbering(text, media, scope=scope, owner=owner,
+                                                 context=context):
+            if failure.line() not in [item.line() for item in failures]:
+                failures.append(failure)
+    return failures
+
+
 # ---------------------------------------------------------------- P2/A4：越窗时长的可见出口
 # 看板是**投影**，不是裁决处：行上的秒数照原样落，越窗只登记一条 ``Failure``。
 # 把 50 压成 45（或把 3 抬成 4）等于程序替模型改稿，而且下游没人看得出少了 5 秒。
@@ -851,12 +1118,33 @@ def packing_membership(shots, limit=None, locks=None):
     return found
 
 
+def feed_media_ledgers(units, groups, shots):
+    """每个封装单元**提交时**的 media 账（与 ``assemble_shot_media`` 同源的那份顺序）。
+
+    真实画布行上的 ``images`` 优先——那是用户/上游挂定的顺序；行上没有（占位行、还没挂）
+    才用 ``bind_feed_document`` 刚算出来的绑定序。返回 ``None`` 表示这一单元没有 media 账，
+    对账跳过它（不拿空数组去判"引用了不存在的图"）。
+    """
+    rows = [shot for shot in (shots or []) if isinstance(shot, dict)]
+    ledgers = []
+    for index in range(len(units or [])):
+        row = rows[index] if index < len(rows) else {}
+        images = [str(item).strip() for item in (row.get("images") or []) if str(item).strip()]
+        bound = list((groups or [])[index]) if index < len(groups or []) else []
+        ledgers.append(images or bound or None)
+    return ledgers
+
+
 def apply_feed_binding(spec):
     """Point each feed unit at the asset stills it actually names.
 
     Real storyboard rows keep their own prompts and 资产栏 images. Packed
     unit text stays on ``feed``. A placeholder or empty canvas still receives
     one shot per unit, because there is no storyboard row to keep.
+
+    S4之三：绑完顺手做一次**编号 ↔ media 顺序对账**（``audit_feed_numbering``）。结果只进
+    看板产物 ``packing_failures``（source = ``board_numbering``）+ 一条 WARNING，
+    **不改 media、不改正文、不重排素材**——违反的是稿子那侧的账，修它要走封装返修（owner=feed）。
     """
     spec = dict(spec or {})
     assets = [item for item in (spec.get("assets") or []) if isinstance(item, dict)]
@@ -865,9 +1153,12 @@ def apply_feed_binding(spec):
         return spec
     spec["feed"] = feed
     current = [shot for shot in (spec.get("shots") or []) if isinstance(shot, dict)]
+    units = delivery_units(feed)
+    mine = audit_feed_numbering(units, feed_media_ledgers(units, groups, current), context=feed)
+    record_packing_failures(spec, mine, NUMBERING_SOURCE)
+    warn_packing_failures(mine, "参考素材编号与 media 顺序不一致（看板只记账：不重排素材、不改正文）")
     if current and not shots_are_placeholder(current):
         return spec
-    units = delivery_units(feed)
     shots = []
     for index, ids in enumerate(groups):
         shot = dict(current[index]) if index < len(current) else {}

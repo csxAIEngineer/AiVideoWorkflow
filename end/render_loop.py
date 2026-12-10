@@ -375,6 +375,43 @@ def wait_rpc_exit(project_id, timeout=10.0):
     return True
 
 
+SUBMIT_MEDIA_SOURCE = "submit_media"
+
+
+def _record_media_failures(spec, failures):
+    from end.board_shots import record_packing_failures
+
+    record_packing_failures(spec, failures, SUBMIT_MEDIA_SOURCE)
+
+
+def freshen_media_entries(entries):
+    """提交前重签快过期的素材地址（判据在根级 `media_ttl`，store 在本进程）。
+
+    没接 store 的测试路径原样放行——闸门是加固项，不该因为环境缺件把提交变成必然失败。
+    """
+    try:
+        from end.asset_io import freshen_media_entries as _fresh
+
+        return _fresh(entries or [])
+    except Exception as error:                                  # noqa: BLE001
+        if not entries:
+            return entries, []
+        log.warning("素材时效闸门没跑起来：%s", str(error)[:120])
+        return entries, []
+
+
+def audit_reference_numbering(prompt, media, scope="", context=""):
+    """编号 ↔ media 顺序对账。取不到实现时返回 ``[]``（不假装通过，也不误伤提交）。"""
+    try:
+        from end.board_shots import audit_reference_numbering as _audit
+        from end.board_shots import OWNER_FEED
+
+        return _audit(prompt, media, scope=scope, owner=OWNER_FEED, context=context)
+    except Exception as error:                                  # noqa: BLE001
+        log.warning("编号对账没跑起来：%s", str(error)[:120])
+        return []
+
+
 def normalize_video_submit_mode(value, locks=None):
     """提交参数档。`preview`/`generate` 是**语义档**，真正发出去的档名由路线包决定。
 
@@ -3744,6 +3781,21 @@ def run_local_pipeline(
             # Shot media mode is text, frames, or reference. Parameter mode
             # is separate: a full render uses generate; a retouch rerun uses preview.
             ctx._check_stopped()
+            # 提交前两道闸门（都只在这条链**真要发出去**的位置，因为这里拿得到最终 media）：
+            # ① 时效：POST 不重试，地址过期就是白扔一发已计费的请求；签名能力在 end 进程，
+            #    所以闸门必须在 RPC 之前，AI 侧那道在生产里拿不到 refresher（callable 过不去）。
+            # ② 编号：厂商按**位置**记 图N/视频N/音频N，而提示词里的编号是稿面写的。
+            #    看板那一次对账（board_shots）用的是它自己算的 media；这里用的是**真要发的那一份**，
+            #    截断或重签之后若有分叉，只有这一处看得见。只记账，不重排、不改正文。
+            media, ttl_report = freshen_media_entries(media)
+            if ttl_report:
+                log.warning("素材地址时效闸门（镜头 %s）：%s", shot_id, ttl_report)
+            numbering = audit_reference_numbering(
+                text, media, scope="镜头 %s" % shot_id, context="提交前对账")
+            if numbering:
+                _record_media_failures(spec, numbering)
+                log.warning("参考素材编号与 media 分叉（%s）：%s", shot_id,
+                            "；".join(str(item.line())[:120] for item in numbering[:2]))
             return cr.submit_video(
                 text,
                 model=VIDEO_MODE_MODELS[mode],

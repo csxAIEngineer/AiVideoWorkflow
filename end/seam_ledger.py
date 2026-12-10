@@ -14,6 +14,7 @@ import logging
 import re
 
 from end.product_names import UNIT_NAME, UNIT_TOKEN
+from extensibility import Failure
 # 参考图张数的单源在路线包：根级 locks.py 读包、end/render/prompts.py 出那一个函数。
 # 本文件不再自己写死 9、也不再另算一次 min，免得三处各写各的、哪天漂开。
 # H3_MAX_REFERENCE_IMAGES = 厂商天花板（包 limits.ref.image，现值 9）；提交链路的**有效值**
@@ -301,13 +302,143 @@ def reference_id_cap():
     WS1 起这一格只有一条算式、一个出处：``prompts.effective_ref_image_cap()``（包
     ``limits.ref.image`` × 素材链路 ``MAX_SHOT_REFERENCES``）。现网有效值仍是 8，行为不变；
     P3 素材链路改造后那个 min 由那边一起摘，本文件不用改。
+
+    S4 之后它是**没有路线身份时**的旧口径（未登记路线的项目仍走这一格）；有身份的项目走
+    ``reference_quota(route)``。两者今天同为 8（默认包 wan3-30 的 ``ui.ref_slots.image`` = 8），
+    所以老项目行为一字不变。
     """
     return effective_ref_image_cap()
 
 
-def cap_reference_ids(ids, label=""):
-    """Keep storyboard order. Drop the tail past the official cap and say which ids went."""
-    limit = reference_id_cap()
+# ---------------------------------------------------------------- 交付配额（S4：路线驱动）
+#
+# 分工（P3 定、S4 沿用，不许并轨）：
+#   · **提交侧**截断读厂商天花板 ``limits.ref.image``（``end/render/prompts.assemble_shot_media``
+#     用 ``ref_image_limit(pack_id)``）—— 那里管的是「这条 API 吃得下几张」；
+#   · **交付墙**读路线包 ``ui.ref_slots[kind]`` —— 这里管的是「这条路线在素材链路上真挂得上几张」。
+# 两个数各查各的：9 张的 wan3 项目不许在交付层被压成 8（厂商天花板 9 = 配额 8，取小的那一步
+# 由包表自己负责），50 张的 happywan 也不许把厂商天花板当交付能力端上来。
+#
+# ``ui.ref_slots`` 为什么不是 ``limits.ref``：包解析器的校验（pack_resolver §规则 4 之后那格）
+# 就是按「ref_slots 超 limits 即报错」写的 —— 前者是**现网交付位**，后者是**厂商上限**。
+# 交付层溢出的根因在分镜资产栏 → 与 ``packing_gate.OWNER_BOARD`` 同值同职责（L4 escalate 的键）。
+# 取字面量而不是 import 那个符号：本文件只吃 extensibility 的 Failure，不为一个字符串再拉一条边；
+# 两处取值是否漂开由 tests/test_s4_quota.py 钉住。
+QUOTA_OWNER = "storyboard"
+QUOTA_CODES = {"image": "EXT-MAT-01", "video": "EXT-MAT-02", "audio": "EXT-MAT-03"}
+REF_KINDS = ("image", "video", "audio")
+
+# 包表/包格读不到时的显式 fallback。数值口径 = ``end/intake.MAX_MATERIALS``（素材链路改造前
+# 那三道硬编码墙里的第一道）。**不在顶层 import intake**：``intake → board_shots`` 这条链迟早
+# 会绕回本文件，import 期成环；只在真正落 fallback 的那一格惰性取。
+_QUOTA_FALLBACK_ALIAS = "MAX_MATERIALS"
+_QUOTA_WARNED = False
+
+
+def _warn_quota_fallback_once(reason):
+    """读不到包表 = 显式降级，一次就够（照 ``locks._warn_pack_table_once`` 的做法）。"""
+    global _QUOTA_WARNED
+    if _QUOTA_WARNED:
+        return
+    _QUOTA_WARNED = True
+    _LOG.warning(
+        "参考素材交付配额读不到路线包（%s）：落回常数 %s=%s 并留这一条痕（只报一次）。"
+        "这不是静默降级——装了 config/route_packs.json 的机器请查包表或这条路线的 ui.ref_slots。",
+        reason, _QUOTA_FALLBACK_ALIAS, _quota_fallback(),
+    )
+
+
+def _quota_fallback():
+    """fallback 常数：``end.intake.MAX_MATERIALS``（惰性 import，见上面那格注释）。"""
+    try:
+        from end.intake import MAX_MATERIALS
+
+        return int(MAX_MATERIALS)
+    except Exception:                                      # noqa: BLE001 - 常数取不到时用出厂值
+        return 8
+
+
+def quota_route(locks_or_pack_id):
+    """``locks`` 字典 / pack id / 旧锁值 → pack id；读不到返回 ""（调用方落 fallback）。"""
+    import locks as _route_locks
+
+    if isinstance(locks_or_pack_id, dict):
+        try:
+            return str(_route_locks.route_pack_id(locks=locks_or_pack_id) or "")
+        except Exception as error:                         # noqa: BLE001
+            _warn_quota_fallback_once("route_pack_id(locks) 抛了 %s" % (type(error).__name__,))
+            return ""
+    text = str(locks_or_pack_id or "").strip().lower()
+    if not text:
+        return ""
+    try:
+        return str(_route_locks.route_pack_id(model=text) or text).strip().lower()
+    except Exception:                                      # noqa: BLE001
+        return text
+
+
+def reference_quota(locks_or_pack_id=None, kind="image"):
+    """这条路线**当前真能交付**的参考素材条数（包 ``ui.ref_slots[kind]``）。
+
+    参数吃三种身份：``spec["locks"]`` 字典、pack id 字符串、旧锁值（``h3`` / ``2.0`` …）——
+    单一入口，调用方不必自己先换算。读不到（没记路线 / 包表缺格 / 值非法）→ 落
+    ``end/intake.MAX_MATERIALS`` 并 ``warning`` **恰好一次**（``_QUOTA_WARNED``）。
+    """
+    name = str(kind or "image").strip().lower()
+    if name not in REF_KINDS:
+        _warn_quota_fallback_once("不认识的种类 ui.ref_slots.%s" % name)
+        return _quota_fallback()
+    route = quota_route(locks_or_pack_id)
+    if not route:
+        _warn_quota_fallback_once("这条项目没记路线，问不出 ui.ref_slots.%s" % name)
+        return _quota_fallback()
+    import locks as _route_locks
+
+    pack = _route_locks.route_pack(route)
+    slots = ((getattr(pack, "ui", None) or {}).get("ref_slots") or {}) if pack else {}
+    value = slots.get(name)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or int(value) <= 0:
+        _warn_quota_fallback_once("包 %s 的 ui.ref_slots.%s=%r 不是正整数" % (route, name, value))
+        return _quota_fallback()
+    return int(value)
+
+
+def report_reference_overflow(found, overflow, limit, kind="image", label="", report=None):
+    """超额的那几条**必须留痕**：WARNING 是老账，``Failure`` 是新账（两者都只在本轮真溢出时出）。
+
+    ``Failure`` 沿用 ``end/packing_gate`` 那一格形状（``owner`` / ``code`` / ``message`` /
+    ``scope`` / ``fix_hint``）——素材链路不再造第三种条目。``owner=storyboard`` = L4 escalate
+    的既有路由键，``code=EXT-MAT-0x`` 是素材链路口径（时长窗那族 EXT-PACK-01…06 归 packing_gate）。
+    """
+    if not overflow:
+        return found
+    prefix = ("%s 的" % label) if label else ""
+    _LOG.warning(
+        "%s参考%s超过本路线交付配额 %s 条，按分镜顺序保留 %s，被拒 %s",
+        prefix, kind, limit, "、".join(found), "、".join(overflow),
+    )
+    if isinstance(report, list):
+        report.append(Failure(
+            QUOTA_OWNER,
+            QUOTA_CODES.get(kind, QUOTA_CODES["image"]),
+            "%s参考%s共 %d 条，超过本路线交付配额 %d 条：已交付 %s，被拒 %s（被拒的没丢，留在镜头数据里）" % (
+                prefix or "本单元", kind, len(found) + len(overflow), limit,
+                "、".join(found), "、".join(overflow),
+            ),
+            scope=label,
+            fix_hint="把被点名的 %d 条从这一镜的资产栏摘掉，或换一条交付配额更高的路线（当前配额 %d）"
+                     % (len(overflow), limit),
+        ))
+    return found
+
+
+def split_reference_quota(ids, route=None, kind="image", label="", report=None):
+    """按交付配额切成 ``(保留, 被拒, 配额)``。保留侧守原顺序、去重；被拒的一条不丢。
+
+    ``route`` 传 None（调用方没有路线身份）→ 沿用旧的 ``reference_id_cap()`` 口径，行为不变；
+    传了字典/包 id/旧锁值 → 走 ``reference_quota(route, kind)``。
+    """
+    limit = reference_id_cap() if route is None else reference_quota(route, kind)
     found = []
     overflow = []
     for item in ids or []:
@@ -318,15 +449,18 @@ def cap_reference_ids(ids, label=""):
             overflow.append(text)
         else:
             found.append(text)
-    if overflow:
-        prefix = ("%s 的" % label) if label else ""
-        _LOG.warning(
-            "%s参考图超过提交上限 %s 张，按分镜顺序保留 %s，去掉 %s",
-            prefix,
-            limit,
-            "、".join(found),
-            "、".join(overflow),
-        )
+    report_reference_overflow(found, overflow, limit, kind=kind, label=label, report=report)
+    return found, overflow, limit
+
+
+def cap_reference_ids(ids, label="", route=None, kind="image", report=None):
+    """Keep storyboard order. Drop the tail past the official cap and say which ids went.
+
+    S4：``route`` 给了就按**这条路线的交付配额**收口（``ui.ref_slots``），没给沿用旧算式；
+    超出的一律留痕——老调用方看到 WARNING，传了 ``report``（list）的还拿到一条 ``Failure``，
+    被拒 id 同时由 ``split_reference_quota`` 的第二格带回，不再静默蒸发。
+    """
+    found, _overflow, _limit = split_reference_quota(ids, route=route, kind=kind, label=label, report=report)
     return found
 
 

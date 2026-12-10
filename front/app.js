@@ -69,13 +69,13 @@ let draftMaterials = [];
 let draftMaterialSeq = 0;
 let draggingMaterialId = "";
 let seamKept = new Set();
-// 参考素材上传张数：**现网交付上限**（本轮不放开——放开属 S4 素材链路改造）。
+// 参考素材上传张数的**兜底值**：读不到路线投影时才用，正常情况下这个数字来自包表。
 // 它和路线包里的两个数都不是一回事：
 //   · 包 limits.ref.image   = **厂商天花板**（happywan-45 写 50 张，不在本投影里）；
-//   · 投影 ref_slots.image  = 这条路线在 UI 上真给的位（wan3-30 = 9、happywan-45 = 20）；
-//   · 这里的值              = 上传链路今天吃得下的张数（读不到投影时的现值 8）。
-// 现在从包投影读数，但**只用于收紧**：投影读到 9 也仍旧夹到 8（放开是 S4 的事，
-// 届时要连着 end/intake.py 的 MAX_MATERIALS 与素材存储一起改，不是前端一行）。
+//   · 投影 ref_slots.image  = 这条路线在 UI 上真给的交付位（wan3-30 = 8、happywan-45 = 20）；
+//   · 这里的值              = 投影缺失（packs.list 没回话 / 该包没写 ref_slots）时的现值 8。
+// S4 起前端**不再自己夹数**：投影给几就几，配额由后端 `end/seam_ledger.reference_quota` 同源，
+// 超配额的素材也不再被任何一层静默丢掉——交付配额、机检点名、被拒 id 留在数据里，是同一条链。
 const MAX_MATERIALS = 8;
 const RPC_CLIENT = "basic";     // 本前端在后端路线表里的端名（pro/mini 各自声明自己的）
 let routePacks = [];            // video.packs.list 的用户可见投影（真源 config/route_packs.json）
@@ -3384,8 +3384,10 @@ function draftMaterialRecord(item) {
   };
 }
 
-// 上传张数：见文件顶部 MAX_MATERIALS 的注释——读路线投影的 ref_slots.image（现网交付位），
-// 且**只用于收紧**（夹在既有 8 以内，本轮不放开，放开属 S4 素材链路改造）。
+// 上传张数：读路线投影的 ref_slots.image（这条路线真给的交付位，S4 起**不再夹到 8**）。
+// 投影缺失才落 MAX_MATERIALS=8，理由是：packs.list 没回话 / 这条包没写 ref_slots 时，前端
+// 手上只剩改造前那个数——宁可按老口径收着传，也不要放一个没被任何一层认过的张数出去
+// （超配额本身不再有害：后端 reference_quota 会把超额的那些点名并留在数据里，不静默丢）。
 // 这里刻意写成 typeof 守卫 + 不调用别的函数：tests/test_draft_material_labels.py 只把本文件
 // 「isRichBrief 到 materialStrip」之间那一段切片进 node 跑，顶部的
 // routePacks / routePackDefault / minimaxVideoEl 都不在切片里——守卫不成立就等于「没投影」= 现值。
@@ -3400,11 +3402,20 @@ function materialImageCap() {
   }
   const declared = row && row.ref_slots ? Number(row.ref_slots.image) : 0;
   if (!Number.isFinite(declared) || declared <= 0) return MAX_MATERIALS;
-  return Math.min(MAX_MATERIALS, Math.floor(declared));
+  return Math.floor(declared);
+}
+
+// 超配额的说法：**不拦死**。说清这条路线挂几张、这次收进几张，以及超出的会在机检点名——
+// 旧文案「一次最多 8 张图」既写死了改造前的常数，又把用户当成做错事的一方。
+function materialOverflowNote(cap, taken) {
+  const room = Number.isFinite(taken) ? "，这次先收进来 " + taken + " 张" : "";
+  return "这条路线能挂 " + (Number.isFinite(cap) ? cap : MAX_MATERIALS) + " 张图" + room
+    + "。超了会在机检点名，不会被悄悄丢掉：想全传就先换一条交付配额更高的路线，或分两批传。";
 }
 
 function acceptDraftFiles(files) {
   const picked = [...(files || [])];
+  const cap = materialImageCap();
   const room = materialImageCap() - draftMaterials.length;
   const overflow = !room || picked.length > room;
   let skipped = false;
@@ -3418,7 +3429,8 @@ function acceptDraftFiles(files) {
     }
     accepted.push(addDraftMaterial(file));
   });
-  return { overflow: overflow, skipped: skipped, accepted: accepted };
+  return { overflow: overflow, skipped: skipped, accepted: accepted, taken: accepted.length,
+           cap: cap };
 }
 
 function clearDraftMaterials(root) {
@@ -3626,7 +3638,7 @@ function bindBriefComposer() {
     const files = [...(data.files || [])];
     if (files.length) {
       const result = acceptDraftFiles(files);
-      if (result.overflow) alert("一次最多 " + materialImageCap() + " 张图");
+      if (result.overflow) alert(materialOverflowNote(result.cap, result.taken));
       if (result.skipped) alert("只接受 png、jpeg、webp");
       result.accepted.forEach((item) => insertMaterialLabelAtCaret(item, briefEl));
       return;
@@ -3785,7 +3797,7 @@ if (materialFile) {
   materialFile.addEventListener("change", () => {
     const result = acceptDraftFiles(materialFile.files);
     materialFile.value = "";
-    if (result.overflow) alert("一次最多 " + materialImageCap() + " 张图");
+    if (result.overflow) alert(materialOverflowNote(result.cap, result.taken));
     if (result.skipped) alert("只接受 png、jpeg、webp");
     result.accepted.forEach((item) => insertMaterialLabelAtCaret(item));
   });

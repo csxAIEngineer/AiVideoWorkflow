@@ -18,6 +18,7 @@
 """
 
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -380,6 +381,13 @@ class SkillCliEquivalenceTest(unittest.TestCase):
         return proc.returncode, proc.stdout
 
     def _same(self, script, old_args, new_args):
+        """老 CLI 拼法与 `--pack` 拼法必须**逐字**等价（含来源行、WARN 条数、退出码）。
+
+        S4 中途这里放宽过一次「来源行」：`--model h3` 那侧读旧表、`--pack wan3-30` 那侧读包，
+        数一样但出处不同，还多一条 WARN。正解不是放宽断言，而是让 `--model` 也经
+        `alias_of` 翻到同一条包（`gate_check.resolve_pack_id`）——
+        接线缺口不该变成用户的额外噪音，更不该被一条豁免悄悄盖过去。
+        """
         before = self._run(script, old_args)
         after = self._run(script, new_args)
         self.assertEqual(before[0], after[0],

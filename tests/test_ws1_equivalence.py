@@ -370,14 +370,29 @@ class ReferenceImageCapTest(unittest.TestCase):
         self.assertEqual(rprompts.ref_image_limit("minih3-15"), 9)
         self.assertEqual(rprompts.ref_image_limit("happywan-45"), 50)
 
-    def test_b_effective_cap_stays_eight_for_every_route(self):
-        self.assertEqual(rprompts.effective_ref_image_cap(), 8)
-        self.assertEqual([rprompts.effective_ref_image_cap(pid)
-                          for pid in ("wan3-30", "minih3-15", "happywan-45")], [8, 8, 8])
+    def test_b_effective_cap_is_the_delivery_quota_not_the_ceiling(self):
+        """S4 之后：有效值 = `min(厂商天花板, 本路线交付配额)`，**不是**恒等于 8。
+
+        这条原来叫 "stays eight for every route"，钉的是 WS1 那句"不许把 50 接进现网"。
+        S4 把交付配额改成路线驱动，断言要跟着换，但保护目标一个字没松：
+        厂商天花板 50 仍然不许漏进提交链路——它只能被 `ui.ref_slots.image`（现值 20）夹住。
+
+        三条路线逐位不变是刻意的：wan3-30 / minih3-15 / seedance-prompts 仍是 8，
+        S4 的 delta 只落在 happywan-45（8 → 20）。
+        """
+        pids = ("wan3-30", "minih3-15", "happywan-45", "seedance-prompts")
+        self.assertEqual(rprompts.effective_ref_image_cap(), 8, "没路线身份 = 默认包 = 8")
+        self.assertEqual([rprompts.effective_ref_image_cap(x) for x in ("wan3-30", "minih3-15",
+                          "seedance-prompts")], [8, 8, 8], "S4 不该动这三条路线")
+        self.assertEqual(rprompts.effective_ref_image_cap("happywan-45"), 20,
+                         "happywan-45 的交付位是 20（包 ui.ref_slots.image），不是 8 也不是 50")
         self.assertEqual(seam_ledger.reference_id_cap(), 8)
-        self.assertNotIn(50, [rprompts.effective_ref_image_cap(pid)
-                             for pid in ("wan3-30", "minih3-15", "happywan-45")],
-                         "归因：厂商天花板 50 漏进提交链路（min 被摘早了）")
+        caps = [rprompts.effective_ref_image_cap(x) for x in pids]
+        self.assertNotIn(50, caps, "归因：厂商天花板 50 漏进提交链路（交付配额那一层被摘早了）")
+        from locks import ref_image_limit
+        for cap, pid in zip(caps, pids):
+            self.assertLessEqual(cap, int(ref_image_limit(pid)),
+                                 "%s 有效值 %s 超过厂商天花板，厂商会拒" % (pid, cap))
 
     def test_c_single_source_one_formula(self):
         """三处只有一处算式：seam_ledger.reference_id_cap 必须是 prompts 那个函数的薄壳。"""
