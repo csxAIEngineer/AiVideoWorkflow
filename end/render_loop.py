@@ -4762,7 +4762,7 @@ def run_local_pipeline(
     assets, shots = collect_steps(spec, locks=project_locks)
     from end.seam_ledger import seam_blocks_render
 
-    blocked = seam_blocks_render(spec, shots)
+    blocked = seam_blocks_render(spec, shots, locks=project_locks)
     if blocked:
         raise RuntimeError(blocked)
     # P2 · A2：出片前把**模型交上来的划分**再过一遍四道门。没交切点、或本路线 decider=dp

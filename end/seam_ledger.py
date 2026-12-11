@@ -1166,7 +1166,7 @@ def units_for_submit(spec, locks=None):
     if not units or not entries:
         return units
     aligned = normalize_entry_ids(entries, units)
-    report = check_seam_ledger({"entries": aligned}, units)
+    report = check_seam_ledger({"entries": aligned}, units, route=route)
     if not report.get("ok"):
         return units
     return write_unit_fields(units, apply_submit_params(aligned, units, route=route),
@@ -1719,7 +1719,10 @@ def seam_blocks_render(spec, shots=None, locks=None):
     ledger = spec.get("seam_ledger") if isinstance(spec.get("seam_ledger"), dict) else {}
     if not ledger.get("entries"):
         return "提示词封装已锁定，还没有分镜衔接，不能出图或出片。"
-    report = check_seam_ledger(ledger, units)
+    # 身份必须一路传到判据：units 用 locks 算了，check_seam_ledger 里的 map_submit_params
+    # 也要按同一路线算 official_images/配额，否则无身份落默认包（8张/30s），对着本路线
+    # 真实挂的参考图报"应绑定…不能写成…"，出图被稳定误拦（实测 f47b62877cc2）。
+    report = check_seam_ledger(ledger, units, route=locks)
     if not report.get("ok"):
         detail = str(report.get("report") or "").strip()
         if detail:
