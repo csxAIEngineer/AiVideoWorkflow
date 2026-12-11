@@ -19,6 +19,9 @@ load_dev_host
 DRY_RUN=0
 NO_CACHE=0
 RESTART_ONLY=0
+DEPLOY_REF=""        # 指定分支/提交时，用它的 git worktree 作同步源（部署已提交代码，不扰动工作分支）
+SRC_DIR="$ROOT"      # 实际 rsync 源；--ref 时指向临时 worktree
+WORKTREE_DIR=""      # 临时 worktree 路径，退出时清理
 
 usage() {
   cat <<'EOF'
@@ -30,9 +33,11 @@ usage() {
   --dry-run         只显示将要同步的文件，不改服务器
   --no-cache        强制不使用 Docker 缓存重建镜像
   --restart-only    不同步代码、不构建，只重启容器
+  --ref <分支/提交>  部署该分支的已提交代码（临时 worktree，不动当前工作分支）
   -h, --help        显示帮助
 
 主机和路径来自 scripts/dev-host.env。
+统一部署 main 请用 deploy-main-to-server.sh（等价于本脚本 --ref main）。
 EOF
 }
 
@@ -42,10 +47,24 @@ while [ $# -gt 0 ]; do
     --dry-run) DRY_RUN=1 ;;
     --no-cache) NO_CACHE=1 ;;
     --restart-only) RESTART_ONLY=1 ;;
+    --ref) DEPLOY_REF="${2:-}"; [ -n "$DEPLOY_REF" ] || fail "--ref 需要一个分支/提交"; shift ;;
     *) fail "未知参数: $1  见 --help" ;;
   esac
   shift
 done
+
+# --ref：取该分支/提交的已提交代码作部署源（git worktree），不切换/不扰动当前工作分支。
+# 统一部署 main 走 deploy-main-to-server.sh（它调本脚本 --ref main）。
+if [ -n "$DEPLOY_REF" ]; then
+  git -C "$ROOT" rev-parse --verify --quiet "$DEPLOY_REF^{commit}" >/dev/null \
+    || fail "找不到分支/提交: $DEPLOY_REF"
+  WORKTREE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/aivideo-deploy.XXXXXX")"
+  git -C "$ROOT" worktree add --detach "$WORKTREE_DIR" "$DEPLOY_REF" >/dev/null \
+    || fail "创建 $DEPLOY_REF 的临时 worktree 失败"
+  SRC_DIR="$WORKTREE_DIR"
+  trap 'git -C "$ROOT" worktree remove --force "$WORKTREE_DIR" >/dev/null 2>&1 || rm -rf "$WORKTREE_DIR"' EXIT
+  echo "==> 部署源：$DEPLOY_REF 的已提交代码（临时 worktree，不动当前工作分支）"
+fi
 
 apply_aliyun_mirrors() {
   ssh_run "python3 -" <<'MIRROR_PATCH'
@@ -123,11 +142,17 @@ if [ "$RESTART_ONLY" -eq 0 ]; then
     --exclude 'workflows/'
     --exclude 'agent-transcripts/'
     --exclude 'DemoAnalyse/runs/'
+    # 可再生缓存/依赖目录：不同步也不在服务器侧删除（干净 worktree 没有这些未跟踪目录，
+    # 不排除会被 --delete 误删）。
+    --exclude '.pnpm-store/'
+    --exclude '.npm-cache/'
+    --exclude '.pytest_cache/'
+    --exclude 'node_modules/'
   )
   if [ "$DRY_RUN" -eq 1 ]; then
     rsync_flags+=(-n --itemize-changes)
   fi
-  rsync "${rsync_flags[@]}" -e "$RSH" "$ROOT/" "$SSH_TARGET:$REMOTE_DIR/"
+  rsync "${rsync_flags[@]}" -e "$RSH" "$SRC_DIR/" "$SSH_TARGET:$REMOTE_DIR/"
   if [ "$DRY_RUN" -eq 1 ]; then
     echo "==> dry-run 结束，未改服务器，也未构建。"
     exit 0
