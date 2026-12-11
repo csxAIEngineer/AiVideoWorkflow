@@ -78,6 +78,10 @@ let seamKept = new Set();
 // 超配额的素材也不再被任何一层静默丢掉——交付配额、机检点名、被拒 id 留在数据里，是同一条链。
 const MAX_MATERIALS = 8;
 const RPC_CLIENT = "basic";     // 本前端在后端路线表里的端名（pro/mini 各自声明自己的）
+// 「导出投喂稿包 / 精修」（feed-to-pro Pro 画布握手）的 UI 总开关。
+// dev-server 分支 = true（开发期保留）；main 分支 = false（对外先隐藏这两个按钮）。
+// 两分支共用下方门控代码，只差这一行的值——合并时保留各自取值即可，冲突面最小。
+const FEED_TO_PRO_UI = true;
 let routePacks = [];            // video.packs.list 的用户可见投影（真源 config/route_packs.json）
 // 后端给的默认路线。**只是参考**：自必选门禁起，它不再被任何地方当「没选就用它」的回落值
 // （唯一的例外是 materialImageCap 收紧素材位——那条只影响上限，见其注释）。
@@ -4600,7 +4604,8 @@ function syncControlButtons(project) {
     button.classList.toggle("produce-attention", attention);
   });
   // 精修/导出门槛：投喂稿落盘即显示（含已出稿出片的项目），不再绑定 prompts_ready 相位。
-  const showFeedPackage = Boolean(project && project.feed_ready) || promptsReady(project);
+  // FEED_TO_PRO_UI 为总开关：main 分支置 false 时这两个按钮一律隐藏（对外先不开放 Pro 画布握手）。
+  const showFeedPackage = FEED_TO_PRO_UI && (Boolean(project && project.feed_ready) || promptsReady(project));
   document.querySelectorAll(".js-feed-package").forEach((button) => {
     button.classList.toggle("hidden", !showFeedPackage);
     button.disabled = !showFeedPackage || exportingFeedPackage;
