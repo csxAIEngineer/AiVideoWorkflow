@@ -81,7 +81,7 @@ const RPC_CLIENT = "basic";     // 本前端在后端路线表里的端名（pro
 // 「导出投喂稿包 / 精修」（feed-to-pro Pro 画布握手）的 UI 总开关。
 // dev-server 分支 = true（开发期保留）；main 分支 = false（对外先隐藏这两个按钮）。
 // 两分支共用下方门控代码，只差这一行的值——合并时保留各自取值即可，冲突面最小。
-const FEED_TO_PRO_UI = true;
+const FEED_TO_PRO_UI = false;
 let routePacks = [];            // video.packs.list 的用户可见投影（真源 config/route_packs.json）
 // 后端给的默认路线。**只是参考**：自必选门禁起，它不再被任何地方当「没选就用它」的回落值
 // （唯一的例外是 materialImageCap 收紧素材位——那条只影响上限，见其注释）。
