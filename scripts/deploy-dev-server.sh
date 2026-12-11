@@ -115,7 +115,7 @@ echo "==> 目标 $SSH_TARGET  目录 $REMOTE_DIR"
 if [ "$RESTART_ONLY" -eq 0 ]; then
   echo "==> 同步代码（排除 .env、data/、日志和本机历史项目）"
   rsync_flags=(-az --delete
-    --exclude '.git/'
+    --exclude '.git'
     --include '.env.example'
     --exclude '.env'
     --exclude '.env.*'
