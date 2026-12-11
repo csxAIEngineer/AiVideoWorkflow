@@ -59,10 +59,11 @@ if [ -n "$DEPLOY_REF" ]; then
   git -C "$ROOT" rev-parse --verify --quiet "$DEPLOY_REF^{commit}" >/dev/null \
     || fail "找不到分支/提交: $DEPLOY_REF"
   WORKTREE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/aivideo-deploy.XXXXXX")"
+  # trap 紧跟 mktemp：即便下面 worktree add 失败退出，也能回收临时目录（remove 失败回落 rm）。
+  trap 'git -C "$ROOT" worktree remove --force "$WORKTREE_DIR" >/dev/null 2>&1 || rm -rf "$WORKTREE_DIR"' EXIT
   git -C "$ROOT" worktree add --detach "$WORKTREE_DIR" "$DEPLOY_REF" >/dev/null \
     || fail "创建 $DEPLOY_REF 的临时 worktree 失败"
   SRC_DIR="$WORKTREE_DIR"
-  trap 'git -C "$ROOT" worktree remove --force "$WORKTREE_DIR" >/dev/null 2>&1 || rm -rf "$WORKTREE_DIR"' EXIT
   echo "==> 部署源：$DEPLOY_REF 的已提交代码（临时 worktree，不动当前工作分支）"
 fi
 
@@ -148,6 +149,9 @@ if [ "$RESTART_ONLY" -eq 0 ]; then
     --exclude '.npm-cache/'
     --exclude '.pytest_cache/'
     --exclude 'node_modules/'
+    # 用户交付文档（docx/xlsx）不是代码：不同步、也不被 --delete 误删服务器上的交付物。
+    --exclude '*.docx'
+    --exclude '*.xlsx'
   )
   if [ "$DRY_RUN" -eq 1 ]; then
     rsync_flags+=(-n --itemize-changes)
