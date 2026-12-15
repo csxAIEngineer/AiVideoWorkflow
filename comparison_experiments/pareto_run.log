@@ -1,0 +1,18 @@
+[config] model=deepseek-chat, briefs=8, levels=['L0', 'L1', 'L2', 'L3'], runs=5, total=160
+[progress] 20/160 elapsed=17s
+[progress] 40/160 elapsed=29s
+[progress] 60/160 elapsed=38s
+[progress] 80/160 elapsed=51s
+[progress] 100/160 elapsed=62s
+[progress] 120/160 elapsed=72s
+[progress] 140/160 elapsed=83s
+[progress] 160/160 elapsed=99s
+
+===== 帕累托实验汇总 =====
+level  schema%     合规%      结构熵      语义距离   角色Jaccard      事实覆盖
+L0       17.5%    0.0%    0.952     0.856       0.664     1.000
+L1       37.5%   22.5%    1.287     0.948       0.459     1.000
+L2       37.5%   37.5%    1.222     0.948       0.702     1.000
+L3       42.5%   25.0%    1.063     0.963       0.650     1.000
+
+结果已保存: /Users/shaneson/Github/storyagent_cvpr/AiVideoWorkflow/comparison_experiments/pareto_results.json

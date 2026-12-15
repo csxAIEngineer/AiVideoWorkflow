@@ -1,0 +1,71 @@
+[
+  {
+    "brief": "A girl finds a broken robot, repairs it, and the r",
+    "gen_ok": true,
+    "initial_errors": 0,
+    "after_review_errors": 0,
+    "llm_fixed": 0,
+    "llm_missed": 0,
+    "rounds": 0
+  },
+  {
+    "brief": "A boy finds a key, unlocks a box, and discovers a ",
+    "gen_ok": false
+  },
+  {
+    "brief": "A cat knocks a vase off a table, and the owner cle",
+    "gen_ok": true,
+    "initial_errors": 0,
+    "after_review_errors": 0,
+    "llm_fixed": 0,
+    "llm_missed": 0,
+    "rounds": 0
+  },
+  {
+    "brief": "A chef cooks a meal, serves it to a customer, and ",
+    "gen_ok": true,
+    "initial_errors": 0,
+    "after_review_errors": 0,
+    "llm_fixed": 0,
+    "llm_missed": 0,
+    "rounds": 0
+  },
+  {
+    "brief": "A child plants a seed, waters it, and a flower gro",
+    "gen_ok": true,
+    "initial_errors": 0,
+    "after_review_errors": 0,
+    "llm_fixed": 0,
+    "llm_missed": 0,
+    "rounds": 0
+  },
+  {
+    "brief": "A woman loses her phone, retraces her steps, and f",
+    "gen_ok": true,
+    "initial_errors": 0,
+    "after_review_errors": 0,
+    "llm_fixed": 0,
+    "llm_missed": 0,
+    "rounds": 0
+  },
+  {
+    "brief": "A dog chases a ball into a pond, and the owner lau",
+    "gen_ok": true,
+    "initial_errors": 2,
+    "after_review_errors": 0,
+    "llm_fixed": 2,
+    "llm_missed": 0,
+    "rounds": 1,
+    "residual_rules": []
+  },
+  {
+    "brief": "A dark lamp is switched on, and the room stays bri",
+    "gen_ok": true,
+    "initial_errors": 1,
+    "after_review_errors": 0,
+    "llm_fixed": 1,
+    "llm_missed": 0,
+    "rounds": 1,
+    "residual_rules": []
+  }
+]
