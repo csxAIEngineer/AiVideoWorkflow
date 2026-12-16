@@ -934,7 +934,8 @@ def script_skeleton_failures(text, skeleton):
                 )
             else:
                 errors.append(
-                    "场次标题不是锁定格式：%s。须为 ## EP001-SC01｜内·地点·日（0s - 15s）" % heading
+                    "场次标题不是锁定格式：%s。须为合规形状（机检认形状不认层级，## 或 # 均可，推荐 ##）："
+                    "## EP001-SC01｜内·地点·日（0s - 15s）" % heading
                 )
     if seconds not in (None, ""):
         durations = [

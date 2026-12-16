@@ -3733,19 +3733,25 @@ async function startBrief(text) {
       route_pack: selectedRoutePackId(),
       client: RPC_CLIENT,
     };
+    const materialHashes = [];
     if (items.length) {
       params.materials = [];
       for (const item of items) {
         const row = draftMaterialRecord(item);
         row.data_base64 = await fileToBase64(item.file);
+        // 案例 §7.5 加固：内容进指纹。对同一次读出的 base64 算 hash（base64 与文件字节
+        // 一一对应，等价于对字节算），不再二次读大文件；hash 只进指纹，不进 create 载荷。
+        materialHashes.push(createContentHash(row.data_base64));
         params.materials.push(row);
       }
     }
     // 案例 §7 幂等立项：给「这一次提交」带一次性键。同一份草稿重试（指纹没变）复用同一
     // nonce，服务端对同键返回已建项目而不新建——前端超时 abort ≠ 服务器没执行，
     // 盲目重发正是线上同一 brief 立出 4 个项目的原因。内容变了 / 上次已成功 → 换新键。
+    // §7.5 加固：指纹加内容 hash 维——失败重试窗口内换「同名同旁述不同内容」的图必须
+    // 换新键，否则会复用旧 nonce 拿回旧项目（旧图）。
     const fingerprint = JSON.stringify([
-      brief, snapshot.ids, items.map((item) => draftMaterialRecord(item)),
+      brief, snapshot.ids, items.map((item) => draftMaterialRecord(item)), materialHashes,
       params.route_pack, params.model, params.template, params.mode,
       params.soundtrack, params.hook_required, params.debug_llm, params.debug_stop,
     ]);
@@ -3753,6 +3759,9 @@ async function startBrief(text) {
       pendingCreateNonce = newCreateNonce();
       pendingCreateFingerprint = fingerprint;
     }
+    // §10.2-2 加固：pending 键写穿 sessionStorage（per-tab），整页刷新不丢。
+    // 复用同键时也重写一遍，保证内存态与存储不漂移；不可用时静默回落内存态。
+    savePendingCreate();
     params.client_nonce = pendingCreateNonce;
     const project = await rpc("projects.create", params);
     clearDraftMaterials();
@@ -3760,6 +3769,7 @@ async function startBrief(text) {
     // 立项成功：这个 nonce 使命结束，之后再提交同样内容也是新意图，不该被去重。
     pendingCreateNonce = "";
     pendingCreateFingerprint = "";
+    savePendingCreate();
   } catch (error) {
     if (redirectIfAuthError(error)) return;
     if (isRouteRequiredError(error)) {
@@ -3790,6 +3800,90 @@ function newCreateNonce() {
   return "web-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10)
     + "-" + Math.random().toString(36).slice(2, 10);
 }
+
+// --- 案例 §7.5 / §10.2-2 加固：内容 hash ＋ sessionStorage 持久化 -----------------
+// 下列 helper 同样必须留在 startBrief 与 sendText 之间（test_basic_page.js 的 vm 切片依赖）。
+
+// 轻量非加密内容 hash（FNV-1a 32 位）。现网纯 HTTP（非安全上下文）没有 crypto.subtle，
+// 用不了 SHA-256；此 hash 只回答「内容变没变」，不是安全凭据。输入取 fileToBase64
+// 同一次读出的 base64 文本：base64 与文件字节一一对应，对它算 hash 等价于对字节算，
+// 省掉对大图的第二次整读／解码（性能取舍：单趟 O(n)，Math.imul 保 32 位乘法不溢出成
+// 浮点；实测约 50ms/MB，5MB 图 ≈250ms，相对同 payload 的上传传输与 180s create 超时
+// 可忽略）。32 位 hash 有理论碰撞概率，
+// 对单份草稿 ≤8 张图可忽略；输出再带文本长度前缀，长度不同的内容必不碰撞。
+function createContentHash(text) {
+  const source = String(text == null ? "" : text);
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < source.length; index += 1) {
+    hash ^= source.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return source.length + ":" + (hash >>> 0).toString(16);
+}
+
+// sessionStorage 天然 per-tab：同 tab 整页刷新恢复正是所需；跨 tab 不去重（与加固前一致）。
+// 键名沿用「aivideo.」项目前缀（同 aivideo.canvas.* / aivideo.scriptRevision.pending.* 约定）。
+const PENDING_CREATE_STORAGE_KEY = "aivideo.create.pending";
+
+// vm 切片／非浏览器环境没有这个 API；隐私模式下连属性访问都可能抛 SecurityError——
+// 一律返回 null，调用方回落内存态，不报错。
+function pendingCreateStorage() {
+  try {
+    if (typeof sessionStorage === "undefined" || !sessionStorage) return null;
+    return sessionStorage;
+  } catch (_error) {
+    return null;
+  }
+}
+
+// 写穿：有 pending 键就写，清空就删。写失败（配额／隐私模式）保留内存态，
+// 去重退化为仅页面内有效，不阻塞提交。
+function savePendingCreate() {
+  const store = pendingCreateStorage();
+  if (!store) return;
+  try {
+    if (pendingCreateNonce) {
+      store.setItem(PENDING_CREATE_STORAGE_KEY, JSON.stringify({
+        nonce: pendingCreateNonce,
+        fingerprint: pendingCreateFingerprint,
+      }));
+    } else {
+      store.removeItem(PENDING_CREATE_STORAGE_KEY);
+    }
+  } catch (_error) {
+    // 回落内存态：两个 let 照常工作，只是失去刷新恢复。
+  }
+}
+
+// 页面加载即恢复：上一次提交失败（超时／报错）后整页刷新，同 tab 内找回同一把键，
+// 重试命中服务端去重而不是再立一个项目。只认本页写出的形状：nonce 非空且不超过
+// 服务端 128 字符上限、指纹非空；损坏／越界条目视为无 pending 并清掉。
+function restorePendingCreate() {
+  const store = pendingCreateStorage();
+  if (!store) return;
+  let raw = "";
+  try {
+    raw = String(store.getItem(PENDING_CREATE_STORAGE_KEY) || "");
+  } catch (_error) {
+    return;
+  }
+  if (!raw) return;
+  try {
+    const saved = JSON.parse(raw);
+    const nonce = saved && typeof saved.nonce === "string" ? saved.nonce : "";
+    const fingerprint = saved && typeof saved.fingerprint === "string" ? saved.fingerprint : "";
+    if (nonce && nonce.length <= 128 && fingerprint) {
+      pendingCreateNonce = nonce;
+      pendingCreateFingerprint = fingerprint;
+      return;
+    }
+  } catch (_error) {
+    // 损坏 JSON：落到下面清理。
+  }
+  try { store.removeItem(PENDING_CREATE_STORAGE_KEY); } catch (_error) { /* 清理失败不阻塞 */ }
+}
+
+restorePendingCreate();
 
 async function sendText(text) {
   const body = String(text || "").trim();

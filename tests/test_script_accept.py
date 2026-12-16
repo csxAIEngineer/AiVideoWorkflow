@@ -36,6 +36,40 @@ _ISSUE = {
 }
 
 
+# 离线守卫：tests/worker_model.py 的桥接把 critic 角色交给真实的
+# Agents.text.complete_text → invoke_text 链。不拦的话 invoke_text 经
+# responses_client 用 load_dotenv 读未跟踪 .env 的真实 key 发真实网络请求
+# （几十秒），撑大队列 Event.wait / wait_until_idle 时序窗，批量/并发下偶发判红。
+# responses_client 是读 key、建 HTTP 客户端的工厂——真正的请求边界；把它换成
+# 确定性离线桩后，预算、图、输出解析、parse_critic 整条语义链照常走完。
+_CRITIC_ACCEPT = '{"verdict": "accept", "issues": []}'
+
+
+class _OfflineTextClient:
+    """Deterministic stand-in for the OpenAI client ``responses_client`` builds.
+
+    Every turn answers an accept verdict with no issues, so the critic lets each
+    stage pass and the auto-chain reaches prompts_ready offline. ``_client`` is
+    None so ``_call_with_deadline`` never starts its socket-abort watcher.
+    """
+
+    _client = None
+
+    class responses:
+        @staticmethod
+        def create(**_kwargs):
+            return {
+                "status": "completed",
+                "output_text": _CRITIC_ACCEPT,
+                "output": [
+                    {
+                        "type": "message",
+                        "content": [{"type": "output_text", "text": _CRITIC_ACCEPT}],
+                    }
+                ],
+            }
+
+
 class ScriptAcceptTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -66,6 +100,9 @@ class ScriptAcceptTest(unittest.TestCase):
             patch("end.ai_client._spawn", side_effect=AssertionError("offline: no process")),
             patch("end.ai_client.call", side_effect=AssertionError("offline: no rpc")),
             patch("end.ai_client.ask_text", side_effect=AssertionError("offline: no model")),
+            # accept 流程不跑 worker（submit 已假）、审稿走 set_reviewer：
+            # 构造文本客户端即越界真实模型调用，与 ask_text 守卫同口径。
+            patch("AI.qwen_api.graph.responses_client", side_effect=AssertionError("offline: no text client")),
             patch("end.server.submit_agent_task", side_effect=submit),
             patch("end.server.start_render_thread", side_effect=no_render),
             patch("end.server._start_explicit_render", side_effect=no_render),
@@ -591,6 +628,10 @@ class HumanReleaseWorkerTest(unittest.TestCase):
             patch("end.ai_client._spawn", side_effect=AssertionError("offline: no process")),
             patch("end.ai_client.call", side_effect=AssertionError("offline: no rpc")),
             patch("end.ai_client.ask_text", side_effect=AssertionError("offline: no model")),
+            # critic 经桥接走真实 complete_text→invoke_text：只把网络边界
+            # responses_client 换成确定性离线桩（accept 无意见），语义链照走，
+            # 不再读 .env 发真实请求。
+            patch("AI.qwen_api.graph.responses_client", return_value=_OfflineTextClient()),
             patch("end.server.start_render_thread", side_effect=AssertionError("paid render")),
             patch("end.server._start_explicit_render", side_effect=AssertionError("paid render")),
             patch("end.server.load_skill_pack", return_value="pack"),

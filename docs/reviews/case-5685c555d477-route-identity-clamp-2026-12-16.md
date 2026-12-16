@@ -246,6 +246,8 @@ prepare_locks duration_seconds = 2
 - [ ] 填锁路径遇未识别时钟格式是否应回落到提问，而非静默抓数字
 - [ ] （验收新观察）「总时长 2:55:99」→175：非法第三段被时钟分支忽略、按 mm:ss 前缀读取；与「非法时钟拒绝」策略略不一致，罕见畸形输入，纳入同族盘点
 - [x] 边界留痕（验收逐条属实，钉于此）：裸「时长 2:55」→None 回落提问；`parse_duration_answer("2:55")`→None；秒位需两位（「2:5」→None）；「共 3:20」→200；「X分Y秒」丢秒（见上条）
+- [ ] （第二轮 fix-duration-family 新发现，待裁决）混合单位「2分55s」（秒位用 s）→120/裸 None；「总时长 2:55:」尾孤冒号→175（负向前瞻只禁 :数字）；多时长最左优先「90秒 2分55秒」→90（既有约定，非 bug）；「1.5分30秒」→120（正常）。注：第二轮后 `parse_duration_answer("2:55")`→175、X分Y秒→175 已修，上条对应两项作废。
+- [ ] （第二轮验收补充，预存罕见畸形，HEAD 同值，处置待裁决）「总时长 2:55:aa」→175（前瞻只禁 :数字）；「总时长 2:5599」→175（超长秒位前缀读）。另措辞精确化：尾孤冒号/混合单位/最左三条实为**预存行为保留**，非新引入。
 
 ### 8.6 口径发现（fix-h1-skeleton 中期报告，2026-12-16 13:5x，lead 已裁决）
 
@@ -295,6 +297,7 @@ prepare_locks duration_seconds = 2
 4. 口径文档：G1 门（strict 判红返修）vs 提交侧（非 strict 按稿面）两口径；提示词/返修文案仍推荐 ## 与机检认 H1 的层级差。
 5. 分支策略落地：部署脚本切换 dev-server（docs/branch-policy.md）；main 回灌另行决定。
 6. 服务器侧：修复未部署（本轮只改本地）；线上 4 个重复项目与停门项目待用户决定清理/重跑。
+7. （1b 验收新发现）C 组不装 offline_guard 的桥接测试预存触网缺口：**test_escalate_route 16/16 全触真实供应商边界**（socket 级探针阻断取证 21 次：escalate 16/repair_rules 3/storyboard_asset_prompt 2/stage_loops 0）——与 test_script_accept 同族，建议并入测试隔离后续任务；非 1b 阻塞。
 
 ### 10.3 集成验收（lead，2026-12-16 14:55）
 
@@ -302,3 +305,34 @@ prepare_locks duration_seconds = 2
 - **总 diff 复核**：17 文件 335+/66−，其中预存 3 文件（docs/hint-contracts.md、end/http_transport.py、tests/test_introspect.py）**排除于提交**；修复 14 文件＋4 新测试＋7 文档留痕，与 §10 所有权表逐文件吻合，无越界混入。
 - **关键 hunk lead 亲复核**：locks.py 时钟分支锚定总时长标签＋`(?<!总)`＋冒号守卫；rpc.js 按方法超时表（看门狗语义保留）；server.py 幂等包装（锁外执行首发、失败清键唤醒等待者、有界淘汰只清已完成、owner 隔离）；workflow_from_spec 仅非 strict 下界替换（上界 clip_limit／strict／4s 占位未动）。
 - **集成提交**：dev-server 本地提交（只含修复＋留痕）；**未 push、未部署**；服务器与线上数据零改动。
+
+## 11. 第二轮修复工程（后续清单 1–5，2026-12-16 16:45 启动）
+
+用户决策：第 6 项（线上重复项目/停门清理）**跳过**；1–5 按老方法修复（lead 分析定位 → 子AgentA 修 → 子AgentB 独立验收）。
+基线：第一轮集成提交 `88b0adc`；预存 3 处未提交修改继续排除。
+
+| 项 | 修复子Agent | 文件所有权 | 验收子Agent | 结论 |
+|---|---|---|---|---|
+| 1 test_script_accept 隔离 | fix-test-isolation | tests/test_script_accept.py | accept-test-isolation | **PASS**（17:0x，55s→3.2s） |
+| 1b offline_guard 同源缺口（lead 新增） | fix-offline-guard | tests/offline_guard.py | accept-offline-guard | **PASS＋RATIFY**（17:14） |
+| 2 nonce sessionStorage＋指纹内容 hash | fix-nonce-hardening | front/app.js、tests/test_case_nonce_hardening.py | accept-nonce-hardening | **PASS**（17:1x） |
+| 3 mm:ss 同族（复合单位/非法第三段/时钟作答） | fix-duration-family | locks.py、tests/test_case_duration_family.py | accept-duration-family | **PASS**（17:2x） |
+| 4 两口径文档＋返修文案对齐 | fix-caliber-docs | script_skeleton.py:937 文案、docs/packing-calibers.md、tests/test_case_heading_copy.py、tests/test_hint_contracts_script.py（唯一存量同步） | accept-caliber-docs | **PASS**（17:04） |
+| 5 部署脚本切 dev-server | fix-deploy-branch | scripts/deploy-dev-server.sh、deploy-main-to-server.sh、docs/branch-policy.md | accept-deploy-branch | **PASS**（16:5x） |
+
+lead 裁决摘要：① 只补测试侧离线守卫（critic 网络边界桩），不改业务代码；② 非加密 hash（现网无 crypto.subtle）、sessionStorage per-tab、不可用回落内存；③ 复合单位 N分M秒→N*60+M、非法第三段拒整回落提问、parse_duration_answer 接受裸时钟；④ G1/提交两口径**代码保留**，只对齐 :937 文案＋新建口径文档；⑤ 默认 ref=dev-server 已提交代码（worktree），wrapper 保留文件名改语义，**验证严禁真部署/联系服务器**。
+lead 追加裁决（1b）：fix-test-isolation 发现 tests/offline_guard.py 拦不到 httpx responses_client 的同源缺口 → 纳入本轮：守卫栈补 responses_client AssertionError 守卫，默认守、自桩内层优先；消费方普查清单进报告；误伤消费方不改、报 lead。
+lead 对 1b 偏离的追认：一刀切 side_effect 实测误伤 test_agent_layout 3 条合法自桩（client≠None 直通、无网络）；fix-offline-guard 按裁决逃逸 clause 改**直通守卫**（client=None 守死／client≠None 镜像工厂直通＝显式自桩放行），消费方零改动——**追认通过**，待 accept-offline-guard 独立复证偏离必要性。
+
+### 11.1 验收与集成结果（待回填）
+
+- lead 集成待办（第二轮）：① ~~deploy-guide 同步~~ **已完成**（lead 亲改 L32-43：dev-server 部署源、裸调默认已提交代码、需本地 dev-server 否则 --ref origin/dev-server）；② 脚本改动须随集成提交进 dev-server 才会在部署生效；③ 行为变化周知：裸调 deploy-dev-server.sh 不再带未提交改动。
+④ ~~v=99 缓存号 bump~~ **已完成**（lead 亲改：index.html:237 v=99→v=100＋**7 处钉桩同步**——test_front_auth.js:296、test_chat_column_scroll.py:85、test_trace_list_display.py:106、test_draft_material_labels.py:342、test_job_steps.py:58、test_chat_media_display.py:55、test_canvas_output_status.py:229；验证 28 passed＋web 层 PASS）。
+- **§5 PASS**（accept-deploy-branch）：3 文件 +28/−20；逻辑段（worktree/rsync/ssh/docker/dry-run/参数解析）与 HEAD **逐字节 IDENTICAL** 仅移位；11 例独立干跑（裸调/--ref main/sha/非法/空/restart-only/dry-run/单分支 clone 三例）全符合，未提交标记部署源=0；wrapper "$@" 透传与显式 --ref 覆盖保留；--dry-run 的 rsync -n 仍连服务器（自报准确）、--restart-only --dry-run 纯 echo 不连；单分支 clone 无本地 dev-server 时裸调失败、--ref origin/dev-server 可绕过（实证）；deploy/deploy.sh 与 dev-host-lib 零 diff。残留：deploy-guide L32/L35/L41/L42 写 main＋**L43 裸调描述双重过时**（lead 同步）；脚本未提交（lead 集成提交）。
+- **§4 PASS**（accept-caliber-docs，17:04）：script_skeleton 仅 :937-938 文案 hunk、判据零改动；502/502 独立探针（合规 5 形状×H1~H6 不点名、坏形状点名且新标记齐、机检⇔文案逐层对账、Segment 分支不回归、两口径行为 G 组证实）；文档行号抽查 22 处全一致；render_loop/packing_gate/workflow_from_spec 零 diff（裁决④代码保留证实）；57/132 passed、10 skip 归因预存 fixture。非阻塞留痕：修复者自报「7 测试」实为 6（计数笔误，覆盖无缺口）；自报 211/286 为更大超集口径，以验收指定命令 57/132 为准；旧文案历史引用实在 :1185（自报 :1184 偏 1 行）。
+- **§1 PASS**（accept-test-isolation）：diff 纯增 41/0 三 hunk；单跑×2 3.07/3.22s、批量×2 3.43/3.45s、1b 落地后最终态复跑绿（对比基线 55.12s ≈17×）；key 置空等效对照行为一致；语义保真反证：注入 blocking revise 时 seam 返修循环×3 真实传播（桩非死代码、链活着）；ScriptAcceptTest 守卫触发 0 次属实。**措辞精确化**：mock 机检为阶段门权威（stage_runner.py:3999），blocking critic 不翻最终门——第二判红源主因是**额外真实网络轮次的时延**撑大 wait_until_idle(30)，非「blocking 翻门」。残留属实：role-blind 桩（显式判红保证只在 ScriptAcceptTest）；from-import 绑定不受模块属性 patch 影响（test_text_route.py:11，供 1b 普查参考）。
+- **§2 PASS**（accept-nonce-hardening）：app.js +95/−1（4 物理 hunk/2 逻辑区）；35/35 独立探针（FNV-1a 向量＋BigInt 模 2^32 交叉实现 53 串全等；刷新恢复/成功清除/换内容换键/同字节复用；**hash 不进 create 载荷**顶层 12 键/materials 行 3 键；三种不可用回落跑完整 startBrief；10 种损坏条目清理；128 收/129 拒对齐服务端）；升级窗口「至多一次重复」实证；51 passed＋web PASS；无 crypto.subtle/randomUUID 依赖；hash 实测 ≈40ms/MB（自报 50 偏保守）。非阻塞微观察：空串条目加载期不 removeItem（下次写覆盖，无功能影响）；单 pending 槽不回溯旧键；**复制标签页共享 sessionStorage→服务端 (owner,nonce) 去重兜底**（per-tab 方案固有边界）；长度前缀为 base64 文本长（修复者注释准确）。v=99 待办确认（index.html:237＋test_draft_material_labels:342）。
+- **§3 PASS**（accept-duration-family）：locks.py +61/−18 恰 4 hunk 全在时长解析区、无 clip_limit 混入；end/locks shim 零 diff 且同一性证实；85/85 独立探针（三裁决×多标签/全角/空格、守卫反例全列、prepare_locks 受益）；正则组号直检（时钟 1/2/3、复合 4/5、简单 6/7）＋复合先于简单＋负向前瞻含全角；39 passed＋超集 591/1（skip 预存 feed.md）；repro 175。**HEAD 对照证实改动面恰为三裁决**（2:55:99 175→None、三处复合→175、parse 裸时钟 None→175），其余行为零变化。新边界四条属实入 §9.5；验收另补两条预存罕见畸形（2:55:aa／2:5599）入 §9.5 待裁决。
+- **1b PASS＋RATIFY**（accept-offline-guard，17:14）：offline_guard +22 纯增；47 消费方独立复核零 diff（仅预存 test_introspect）；**偏离必要性独立复证**：一刀切形→test_agent_layout 3 failed／交付直通形→3 passed；7/7 语义探针（守死/直通可用/桥接端到端/uninstall 恒等恢复/内层自桩优先/load_dotenv+OpenAI 计数 0/install 幂等 LIFO）；964/1/0＋C 组 4 文件 55/0（socket 级阻断防触网取证）。critique() 吞 AssertionError→revise-note 四处属实（确定性离线）。**新发现**：test_escalate_route 16/16 触真实边界（C 组预存缺口最重）→ §10.2 项 7。lead 追认直通守卫（镜像 graph.py:97-98）。
+- **lead 集成动作（第二轮）**：v=99→v=100＋7 钉桩同步（28 passed＋web PASS）；deploy-guide L32-43 同步；全量门禁与提交见下。
+- **第二轮集成验收（lead，17:24）**：`scripts/run_tests.sh` 离线 5 层全 PASS（exit 0）——manifest 44 methods；backend **3157 passed / 12 skipped**（291s；较一轮 +31＝duration_family 23＋heading_copy 6＋nonce_hardening 2）；web 8 checks；mini-static 8 组；mini-e2e 82/0。总 diff 22 跟踪文件 309+/60−＋4 新文件，逐文件归因与 §11 所有权表吻合；预存 3 文件排除于提交。lead 亲复核 hunk：offline_guard 直通守卫镜像 graph.py:97-98、locks 复合/时钟/负向前瞻组号序。集成提交 dev-server（只含二轮修复＋留痕＋v=100），未 push、未部署。

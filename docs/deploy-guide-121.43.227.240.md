@@ -29,18 +29,18 @@
 
 ## 2. 日常部署（最常用）
 
-> **以后统一用 main 分支部署**，入口 `deploy-main-to-server.sh`。
+> **自 2026-12-16 起统一用 dev-server 分支部署**（[branch-policy.md](branch-policy.md)）。入口 `deploy-main-to-server.sh`（历史入口名保留兼容）或 `deploy-dev-server.sh`。
 
 ```bash
-./scripts/deploy-main-to-server.sh             # 部署 main（统一入口，推荐）
+./scripts/deploy-main-to-server.sh             # 部署 dev-server 已提交代码（统一入口，推荐；历史入口名保留）
 ./scripts/deploy-main-to-server.sh --dry-run   # 只看将同步哪些文件，不动服务器
 ./scripts/deploy-main-to-server.sh --no-cache  # 强制无缓存重建
 ./scripts/deploy-main-to-server.sh --restart-only  # 只重启容器
 ```
 
-- 它是 `deploy-dev-server.sh --ref main` 的薄封装：取 **main 的已提交代码**（临时 git worktree）同步构建，**不切换/不扰动你当前工作分支**（dev-server 等）。
-- ⚠️ 要部署的改动**必须先提交到 main**（worktree 取已提交代码，未提交改动不会带上）。
-- `deploy-dev-server.sh [--ref <分支>]` 仍在：不带 `--ref` 部署当前工作树，带 `--ref` 部署指定分支。开发期临时部署可用，正式统一走 main。
+- 它是 `deploy-dev-server.sh --ref dev-server` 的薄封装：取 **dev-server 的已提交代码**（临时 git worktree）同步构建，**不切换/不扰动你当前工作分支**。
+- ⚠️ 要部署的改动**必须先提交到 dev-server**（worktree 取已提交代码，未提交改动不会带上）。
+- `deploy-dev-server.sh [--ref <分支/提交>]`：不带 `--ref` **默认部署 dev-server 已提交代码**（2026-12-16 起不再 rsync 当前工作树），带 `--ref` 显式覆盖。需本地存在 dev-server 分支；全新 clone 只有 origin/dev-server 时用 `--ref origin/dev-server`。
 
 脚本做的事（`scripts/dev-host.env` 提供主机/路径）：
 1. rsync 同步代码，**排除** `.env`、`data/`、`logs/`、`.venv*`、缓存目录、本机历史项目/大目录。

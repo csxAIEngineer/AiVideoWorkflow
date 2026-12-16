@@ -241,11 +241,17 @@ class ContractRegistryTest(unittest.TestCase):
 
     def test_heading_hint_reformat_branch_keeps_locked_format(self):
         # 旧官方稿只有 Segment 结构（没有真场次）→ 仍指向锁定格式改写。
+        # 案例 §10.2 第 4 项：文案与机检层级口径对齐——认形状不认层级（## 或 # 均可，
+        # 推荐 ##），不再把 ## 写成硬性要求；契约承诺的格式示例（promises[1]）仍逐字在正文里。
         errors = script_skeleton_failures(FIXTURE_OFFICIAL, script_skeleton({"locks": {}, "draft": ""}))
         heading_errors = [e for e in errors if e.startswith("场次标题不是锁定格式")]
         self.assertTrue(heading_errors, errors)
+        contract = HINTS["script.scene_heading_nonconforming"]
         for text in heading_errors:
-            self.assertIn("须为 ## EP001-SC01｜内·地点·日（0s - 15s）", text)
+            self.assertIn("须为合规形状", text)
+            self.assertIn("## 或 # 均可", text)
+            self.assertIn(contract.promises[1], text)
+            self.assertNotIn("须为 ## EP001-SC01", text)
             self.assertNotIn("删掉这行标题", text)
 
     def test_first_write_and_cast_hint_text_carries_markers(self):

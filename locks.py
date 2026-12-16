@@ -880,20 +880,43 @@ def _norm_unit(unit):
     return "秒" if value.lower() == "s" else value
 
 
+def _clock_seconds(first, second, third=None):
+    """mm:ss, or h:mm:ss when a third part is present. Zero is not a duration."""
+    if third is not None:
+        value = int(first) * 3600 + int(second) * 60 + int(third)
+    else:
+        value = int(first) * 60 + int(second)
+    return value or None
+
+
+def _compound_seconds(minutes, seconds):
+    """「N分M秒」/「N分钟M秒」: the seconds add to the minutes, not replace them."""
+    value = float(minutes) * 60 + float(seconds)
+    if value <= 0:
+        return None
+    if value == int(value):
+        return int(value)
+    return value
+
+
 # A shot span like 「镜头1（0-4秒）」 is a range, not a total. The old bare
 # match took the first 「N秒」 it saw, so a 0-4/4-8/… timeline locked 4 seconds.
 _DURATION_RANGE = re.compile(
     r"(?<![\d.])(\d+(?:\.\d+)?)\s*[-–—~至到]\s*(\d+(?:\.\d+)?)\s*(分钟|分|秒|s)?",
     re.I,
 )
-# An explicit total wins over everything. Two forms are recognised: a clock
-# 「总时长 2:55」 (mm:ss, optionally h:mm:ss) and a number whose unit is
-# mandatory, so 「共4个」 (a count, not a duration) can never be read as
-# seconds. The clock form only matches right after a total label, so an
-# aspect ratio like 9:16 elsewhere in the brief is never a duration.
+# An explicit total wins over everything. Three forms are recognised: a clock
+# 「总时长 2:55」 (mm:ss, optionally h:mm:ss), a compound 「总时长 2分55秒」
+# (minutes + seconds), and a number whose unit is mandatory, so 「共4个」 (a
+# count, not a duration) can never be read as seconds. The clock form only
+# matches right after a total label, so an aspect ratio like 9:16 elsewhere in
+# the brief is never a duration. A trailing 「:数字」 (e.g. 「2:55:99」) makes
+# the whole clock invalid instead of reading the mm:ss prefix.
 _TOTAL_LABEL = re.compile(
     r"(?:总时长|全长|总计|共)\s*[:：]?\s*"
-    r"(?:(\d{1,3}):([0-5]\d)(?::([0-5]\d))?|(\d+(?:\.\d+)?)\s*(分钟|分|秒|s))",
+    r"(?:(\d{1,3}):([0-5]\d)(?::([0-5]\d))?(?![:：]\d)"
+    r"|(\d+(?:\.\d+)?)\s*(?:分钟|分)\s*(\d+(?:\.\d+)?)\s*秒"
+    r"|(\d+(?:\.\d+)?)\s*(分钟|分|秒|s))",
     re.I,
 )
 
@@ -927,8 +950,8 @@ def _segment_total(spans):
 def explicit_duration_seconds(text):
     """Read a duration the user actually wrote. Genre words are not a duration.
 
-    Priority: explicit total label (unit or mm:ss clock) > 时长 label >
-    contiguous shot timeline > a lone shot span > bare 「N秒」 outside any
+    Priority: explicit total label (unit, compound or mm:ss clock) > 时长 label >
+    contiguous shot timeline > a lone shot span > bare 「N秒」/「N分M秒」 outside any
     span. Unrecognised text returns None so the duration question still gets
     asked.
     """
@@ -937,20 +960,25 @@ def explicit_duration_seconds(text):
     if total:
         if total.group(1) is not None:
             # Clock total: mm:ss, or h:mm:ss when the third part is present.
-            if total.group(3) is not None:
-                value = int(total.group(1)) * 3600 + int(total.group(2)) * 60 + int(total.group(3))
-            else:
-                value = int(total.group(1)) * 60 + int(total.group(2))
-            return value or None
-        return _as_seconds(total.group(4), _norm_unit(total.group(5)))
+            return _clock_seconds(total.group(1), total.group(2), total.group(3))
+        if total.group(4) is not None:
+            # Compound total: 「2分55秒」 = 2*60 + 55, not the minutes alone.
+            return _compound_seconds(total.group(4), total.group(5))
+        return _as_seconds(total.group(6), _norm_unit(total.group(7)))
     # The loose fallback must not match inside 「总时长」 (the total label above
     # owns it), and a number followed by a colon is a clock, not bare seconds.
     labeled = re.search(r"(?<!总)时长\s*[:：]?\s*(\d+(?:\.\d+)?)\s*(分钟|分|秒|s)?", raw, re.I)
     if labeled:
+        unit = _norm_unit(labeled.group(2))
+        if unit in ("分钟", "分"):
+            tail = re.match(r"\s*(\d+(?:\.\d+)?)\s*秒", raw[labeled.end():])
+            if tail:
+                # 「时长 2分55秒」: the seconds tail adds to the minutes.
+                return _compound_seconds(labeled.group(1), tail.group(1))
         if labeled.group(2) is None and re.match(r"\s*[:：]", raw[labeled.end(1):]):
             # 「时长 2:55」 without a total label: a clock we refuse to guess at.
             return None
-        return _as_seconds(labeled.group(1), _norm_unit(labeled.group(2)))
+        return _as_seconds(labeled.group(1), unit)
     spans = _duration_ranges(raw)
     segment = _segment_total(spans)
     if segment is not None:
@@ -958,17 +986,32 @@ def explicit_duration_seconds(text):
     if len(spans) == 1:
         return spans[0][1]
     stripped = _DURATION_RANGE.sub(" ", raw)
-    found = re.search(r"(?<![\d:.])(\d+(?:\.\d+)?)\s*(分钟|秒)", stripped)
+    # A bare compound 「2分55秒」 reads minutes + seconds; try it before the
+    # single-unit form at each position so the leftmost duration still wins.
+    found = re.search(
+        r"(?<![\d:.])(?:(\d+(?:\.\d+)?)\s*(?:分钟|分)\s*(\d+(?:\.\d+)?)\s*秒"
+        r"|(\d+(?:\.\d+)?)\s*(分钟|秒))",
+        stripped,
+    )
     if not found:
         return None
-    return _as_seconds(found.group(1), found.group(2))
+    if found.group(1) is not None:
+        return _compound_seconds(found.group(1), found.group(2))
+    return _as_seconds(found.group(3), found.group(4))
 
 
 def parse_duration_answer(text):
     seconds = explicit_duration_seconds(text)
     if seconds:
         return seconds
-    bare = re.fullmatch(r"\d+(?:\.\d+)?", str(text or "").strip())
+    answer = str(text or "").strip()
+    # A duration question may be answered with a bare clock 「2:55」/「1:02:55」.
+    # fullmatch rejects a malformed third segment (「2:55:99」) and single-digit
+    # seconds (「2:5」) outright, so an invalid clock falls back to None.
+    clock = re.fullmatch(r"(\d{1,3}):([0-5]\d)(?::([0-5]\d))?", answer)
+    if clock:
+        return _clock_seconds(clock.group(1), clock.group(2), clock.group(3))
+    bare = re.fullmatch(r"\d+(?:\.\d+)?", answer)
     if not bare:
         return None
     return _as_seconds(bare.group(0), "秒")

@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
-# 把当前仓库同步到阿里云开发机，在服务器上构建并重启 Docker 服务。
+# 把仓库的**已提交代码**同步到阿里云开发机，在服务器上构建并重启 Docker 服务。
+# 默认部署 dev-server 分支（自 2026-12-16 起的主分支/部署源，见 docs/branch-policy.md）。
+# 部署取已提交代码：未提交改动不会带上；如需其它分支/提交用 --ref 显式指定。
 # 不会上传或改服务器上的 .env，也不会同步本机 data/、日志或历史项目。
 # 不要对香港那台使用；香港仍走 deploy/deploy.sh。
 #
-# 用法：
+# 用法（默认等价于 --ref dev-server）：
 #   ./scripts/deploy-dev-server.sh
 #   ./scripts/deploy-dev-server.sh --dry-run
 #   ./scripts/deploy-dev-server.sh --no-cache
 #   ./scripts/deploy-dev-server.sh --restart-only
+#   ./scripts/deploy-dev-server.sh --ref <分支/提交>
 
 set -euo pipefail
 
@@ -19,25 +22,29 @@ load_dev_host
 DRY_RUN=0
 NO_CACHE=0
 RESTART_ONLY=0
-DEPLOY_REF=""        # 指定分支/提交时，用它的 git worktree 作同步源（部署已提交代码，不扰动工作分支）
-SRC_DIR="$ROOT"      # 实际 rsync 源；--ref 时指向临时 worktree
+DEPLOY_REF="dev-server"  # 默认部署 dev-server 已提交代码（主分支/部署源）；--ref 可覆盖。用 git worktree 作同步源，不扰动工作分支
+SRC_DIR="$ROOT"      # 实际 rsync 源；默认/显式 --ref 都会改指向临时 worktree（已提交代码）
 WORKTREE_DIR=""      # 临时 worktree 路径，退出时清理
 
 usage() {
   cat <<'EOF'
 用法: deploy-dev-server.sh [选项]
 
-把当前仓库同步到阿里云开发机并部署。默认会保留服务器上已有的 .env，
-也不会把本机 data/ 历史项目拷上去。
+把仓库的已提交代码同步到阿里云开发机并部署。默认部署 dev-server 分支
+（自 2026-12-16 起的主分支/部署源，见 docs/branch-policy.md）。
+默认会保留服务器上已有的 .env，也不会把本机 data/ 历史项目拷上去。
+
+警示：部署取**已提交代码**（临时 git worktree），未提交改动不会带上。
 
   --dry-run         只显示将要同步的文件，不改服务器
   --no-cache        强制不使用 Docker 缓存重建镜像
   --restart-only    不同步代码、不构建，只重启容器
-  --ref <分支/提交>  部署该分支的已提交代码（临时 worktree，不动当前工作分支）
+  --ref <分支/提交>  部署该分支/提交的已提交代码（临时 worktree，不动当前工作分支）
+                    默认 dev-server；显式 --ref 覆盖默认
   -h, --help        显示帮助
 
 主机和路径来自 scripts/dev-host.env。
-统一部署 main 请用 deploy-main-to-server.sh（等价于本脚本 --ref main）。
+deploy-main-to-server.sh 为历史兼容入口，现等价于本脚本 --ref dev-server。
 EOF
 }
 
@@ -53,8 +60,8 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-# --ref：取该分支/提交的已提交代码作部署源（git worktree），不切换/不扰动当前工作分支。
-# 统一部署 main 走 deploy-main-to-server.sh（它调本脚本 --ref main）。
+# 取 DEPLOY_REF（默认 dev-server）的已提交代码作部署源（git worktree），不切换/不扰动当前工作分支。
+# 未提交改动不会带上。deploy-main-to-server.sh 为兼容入口，调本脚本 --ref dev-server。
 if [ -n "$DEPLOY_REF" ]; then
   git -C "$ROOT" rev-parse --verify --quiet "$DEPLOY_REF^{commit}" >/dev/null \
     || fail "找不到分支/提交: $DEPLOY_REF"
