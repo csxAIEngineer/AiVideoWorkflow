@@ -886,9 +886,16 @@ _DURATION_RANGE = re.compile(
     r"(?<![\d.])(\d+(?:\.\d+)?)\s*[-–—~至到]\s*(\d+(?:\.\d+)?)\s*(分钟|分|秒|s)?",
     re.I,
 )
-# An explicit total wins over everything; the unit is mandatory so 「共4个」
-# (a count, not a duration) can never be read as seconds.
-_TOTAL_LABEL = re.compile(r"(?:总时长|全长|总计|共)\s*[:：]?\s*(\d+(?:\.\d+)?)\s*(分钟|分|秒|s)", re.I)
+# An explicit total wins over everything. Two forms are recognised: a clock
+# 「总时长 2:55」 (mm:ss, optionally h:mm:ss) and a number whose unit is
+# mandatory, so 「共4个」 (a count, not a duration) can never be read as
+# seconds. The clock form only matches right after a total label, so an
+# aspect ratio like 9:16 elsewhere in the brief is never a duration.
+_TOTAL_LABEL = re.compile(
+    r"(?:总时长|全长|总计|共)\s*[:：]?\s*"
+    r"(?:(\d{1,3}):([0-5]\d)(?::([0-5]\d))?|(\d+(?:\.\d+)?)\s*(分钟|分|秒|s))",
+    re.I,
+)
 
 
 def _duration_ranges(raw):
@@ -920,16 +927,29 @@ def _segment_total(spans):
 def explicit_duration_seconds(text):
     """Read a duration the user actually wrote. Genre words are not a duration.
 
-    Priority: explicit total label > 时长 label > contiguous shot timeline >
-    a lone shot span > bare 「N秒」 outside any span. Unrecognised text returns
-    None so the duration question still gets asked.
+    Priority: explicit total label (unit or mm:ss clock) > 时长 label >
+    contiguous shot timeline > a lone shot span > bare 「N秒」 outside any
+    span. Unrecognised text returns None so the duration question still gets
+    asked.
     """
     raw = str(text or "")
     total = _TOTAL_LABEL.search(raw)
     if total:
-        return _as_seconds(total.group(1), _norm_unit(total.group(2)))
-    labeled = re.search(r"时长\s*[:：]?\s*(\d+(?:\.\d+)?)\s*(分钟|分|秒|s)?", raw, re.I)
+        if total.group(1) is not None:
+            # Clock total: mm:ss, or h:mm:ss when the third part is present.
+            if total.group(3) is not None:
+                value = int(total.group(1)) * 3600 + int(total.group(2)) * 60 + int(total.group(3))
+            else:
+                value = int(total.group(1)) * 60 + int(total.group(2))
+            return value or None
+        return _as_seconds(total.group(4), _norm_unit(total.group(5)))
+    # The loose fallback must not match inside 「总时长」 (the total label above
+    # owns it), and a number followed by a colon is a clock, not bare seconds.
+    labeled = re.search(r"(?<!总)时长\s*[:：]?\s*(\d+(?:\.\d+)?)\s*(分钟|分|秒|s)?", raw, re.I)
     if labeled:
+        if labeled.group(2) is None and re.match(r"\s*[:：]", raw[labeled.end(1):]):
+            # 「时长 2:55」 without a total label: a clock we refuse to guess at.
+            return None
         return _as_seconds(labeled.group(1), _norm_unit(labeled.group(2)))
     spans = _duration_ranges(raw)
     segment = _segment_total(spans)

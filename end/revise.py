@@ -66,7 +66,8 @@ def accept_revise(project_id, node, target_id, suggestion):
         if progress.get("revising"):
             raise RuntimeError("正在按建议生成")
         spec = site.load_spec(project_id) or {}
-        _require_current(spec, node, target_id)
+        _require_current(spec, node, target_id,
+                         locks=site.read_locks(site.project_dir(project_id)))
         progress["revising"] = {
             "node": node,
             "target_id": target_id,
@@ -108,6 +109,7 @@ def perform_revise(project_id):
                 return
             spec = site.load_spec(project_id) or {}
             model_name = project.get("model") or ""
+            locks = site.read_locks(site.project_dir(project_id))
             site._PIPELINE_HANDOFF[project_id] = "writer"
         text, previs = generate_revision(
             job.get("node"),
@@ -115,6 +117,7 @@ def perform_revise(project_id):
             job.get("target_id") or "",
             job.get("suggestion") or "",
             model_name,
+            locks=locks,
         )
         _save_revision(site, project_id, job, text, previs)
     except Exception as error:
@@ -127,10 +130,10 @@ def perform_revise(project_id):
                 site._PIPELINE_HANDOFF[project_id] = "yielded"
 
 
-def generate_revision(node, spec, target_id, suggestion, model_name):
+def generate_revision(node, spec, target_id, suggestion, model_name, locks=None):
     """Return (new_text, previs). previs is only set for a storyboard revision."""
     node = str(node or "")
-    current = _require_current(spec, node, target_id)
+    current = _require_current(spec, node, target_id, locks=locks)
     if node in ("script", "storyboard"):
         parsed = run_suite_call(revision_brief(node, current, suggestion), model_name)
         if node == "script":
@@ -175,7 +178,7 @@ def _field(parsed, name):
     return text
 
 
-def _require_current(spec, node, target_id):
+def _require_current(spec, node, target_id, locks=None):
     if node == "script":
         text = str((spec or {}).get("script") or "").strip()
         if not text:
@@ -186,7 +189,8 @@ def _require_current(spec, node, target_id):
         if not text:
             raise ValueError("分镜是空的")
         return text
-    assets, shots = collect_steps(spec or {})
+    # collect_steps 带路线身份（案例 5685c555d477）：缺 locks 会按默认包钳时长。
+    assets, shots = collect_steps(spec or {}, locks=locks)
     rows = assets if node == "asset" else shots
     label = "资产" if node == "asset" else "镜头"
     found = next((item for item in rows if item.get("id") == target_id), None)

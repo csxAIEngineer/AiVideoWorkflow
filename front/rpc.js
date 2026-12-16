@@ -1,10 +1,24 @@
 let rpcSerial = 0;
 const RPC_TIMEOUT_MS = 20000;
+// 案例 §7：大 payload 方法（create 带 brief+全部附图 base64、set_asset_image 整图 base64）
+// 在慢上行下光传输就能吃满 20s——前端先 abort、服务器却继续做完，用户重试就重复立项。
+// 这类方法放宽到 180s（仍小于 nginx proxy_read_timeout 600s）；看门狗保留，busy 复位语义不变。
+// 轮询/轻量方法（projects.tick / projects.get / projects.list 等）维持 20s 短超时。
+const RPC_LARGE_PAYLOAD_TIMEOUT_MS = 180000;
+const RPC_TIMEOUT_BY_METHOD = {
+  "projects.create": RPC_LARGE_PAYLOAD_TIMEOUT_MS,
+  "projects.set_asset_image": RPC_LARGE_PAYLOAD_TIMEOUT_MS,
+};
+
+function rpcTimeoutMs(method) {
+  const override = RPC_TIMEOUT_BY_METHOD[method];
+  return typeof override === "number" ? override : RPC_TIMEOUT_MS;
+}
 
 async function rpc(method, params) {
   // 挂起请求会让调用方的 busy 标志永久卡死：超时强制失败，交给调用方复位。
   const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-  const timeout = controller ? setTimeout(() => controller.abort(), RPC_TIMEOUT_MS) : null;
+  const timeout = controller ? setTimeout(() => controller.abort(), rpcTimeoutMs(method)) : null;
   let body = null;
   try {
     const response = await fetch("/rpc", {

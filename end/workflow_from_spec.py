@@ -44,6 +44,57 @@ def _route_duration_window(model=None, locks=None):
     return max(low, float(MIN_SECONDS)), high
 
 
+def _explicit_route_pack(model=None, locks=None):
+    """locks 里**显式**的路线身份（``route.pack`` / ``route`` / ``pack``）或 model 直给的 pack id。
+
+    与 ``locks.route_pack_id`` 的差别：那边会把 ``h3`` 这类旧锁值经 ``alias_of`` 翻成 wan3-30；
+    这里只认**包表里登记的 pack id**（``route_pack`` 命中才算）。旧锁值的一发最短 4 秒是兼容
+    口径（tests/test_p2_clamp.py、tests/test_p2_wire.py 钉着），不许被 alias 翻译顺手放开。
+    认不出 → ""（调用方回落旧口径，不猜路线）。
+    """
+    identity = None
+    if isinstance(locks, dict):
+        route = locks.get("route")
+        if isinstance(route, dict):
+            identity = route.get("pack")
+        elif route:
+            identity = route
+        if not identity:
+            identity = locks.get("pack")
+    if not identity:
+        identity = model
+    identity = str(identity or "").strip().lower()
+    if not identity:
+        return ""
+    from end.locks import route_pack
+
+    return identity if route_pack(identity) is not None else ""
+
+
+def _submit_min_seconds(model=None, locks=None):
+    """旧钳位分支（``report=None``）的**下界**：显式路线身份 → 该包自己的 ``unit_min``。
+
+    案例 5685c555d477（route_pack=happywan-45）：包窗是 [2,45]，分镜写 2 秒，旧口径
+    ``max(4, min(limit, x))`` 却一律抬到 ``MIN_SECONDS=4``——路线明明允许 2 秒，提交链路
+    自己把它抬成 4 秒（闸门报告里那句「提交前被钳位」）。下界从此回到包事实：
+    **有显式路线身份按包，无身份 / 旧锁值保持 4 秒**（兼容面一格不动）；上界仍走
+    ``clip_limit``（判据语义不改）。包表读不到 → 回落 4 秒（显式降级，不猜数）。
+    strict（``report`` 是 list）那条路不受影响：越窗只报失败、原样返回。
+    """
+    pack_id = _explicit_route_pack(model=model, locks=locks)
+    if pack_id:
+        from end.packing_gate import unit_window_for
+
+        window = unit_window_for(model=model, locks=locks) or {}
+        try:
+            low = float(window.get("unit_min"))
+        except (TypeError, ValueError):
+            low = 0.0
+        if low > 0:
+            return int(low) if low.is_integer() else low
+    return MIN_SECONDS
+
+
 def _report_duration_failure(report, wanted, low, high, scope, owner):
     """越窗 → 一条 ``packing_gate`` 形状的 ``Failure``（``EXT-PACK-01`` = G1 时长窗）。
 
@@ -81,15 +132,18 @@ def _fmt_seconds(value):
     return str(int(number)) if abs(number - int(number)) < 1e-9 else ("%.3f" % number).rstrip("0")
 
 
-# TODO(P2/A4, lead 与另两路 agent)：``report`` 没给的调用方仍走旧静默钳位，因为**本文件之外**的
-# 三条路径接不住失败，改它们要动别人名下的文件：
-#   * ``end/board_shots.py:682``  ``_clamp_duration(duration_raw, dialogue)`` —— 分镜行落库，
+# TODO(P2/A4, lead 与另两路 agent)：``report`` 没给的调用方仍走旧钳位分支，因为**本文件之外**的
+# 路径接不住失败，改它们要动别人名下的文件：
+#   * ``end/board_shots.py``  ``shots_from_storyboard`` 非 strict 分支 —— 分镜行落库，
 #     拿到失败无处上报（该侧 owner=storyboard 的路由归裁决那一路）；
-#   * ``end/intake.py:709``  ``_clamp_duration(None, narration)`` —— 立项占位（还没有分镜），
+#   * ``end/intake.py``  ``_clamp_duration(None, narration)`` —— 立项占位（还没有分镜），
 #     docs/p2-packing-migration.md §3-S1 明确要求**保留 4s 占位**，只该改名 placeholder_duration()；
 #   * ``end/render_loop.py``（经 ``collect_steps``）—— 出片构图期，门已跑完，没有环能返修；
 #     这里拿到失败的正当出口是 ``paused_by="failure"``，属于另一路 agent 的活。
-# 这三条接住失败之后，把 ``report=None`` 的旧钳位分支整块删掉。
+# 案例 5685c555d477 之后：旧分支的**下界**已按显式路线身份回到包 ``unit_min``
+# （``_submit_min_seconds``，happywan-45 的 2 秒不再被抬成 4 秒）；**上界**钳位与
+# 无身份/旧锁值的 4 秒下界原样保留（tests/test_accept_duration.py、test_p2_clamp.py 钉着）。
+# 这些路径接住失败之后，把 ``report=None`` 的旧钳位分支整块删掉。
 def _clamp_duration(value, dialogue="", model=None, locks=None, report=None, scope="", owner=None,
                     min_seconds=None):
     """Keep a beat's own length. One call follows the model's clip limit.
@@ -98,7 +152,9 @@ def _clamp_duration(value, dialogue="", model=None, locks=None, report=None, sco
     （owner 默认 ``feed``；单镜那条由调用方传 ``storyboard``）。``min_seconds`` 只换**下界口径**：
     单元跨度按包 ``unit_min``，单镜按一发最短 ``MIN_SECONDS``（把每镜都抬到 unit_min 是错的——
     几个短镜合成一个单元本来就合法）。``report=None`` → 旧行为
-    （``max(4, min(clip_limit, x))`` 静默压），只为上面那三条还没接住失败的路径保命，见上面 TODO。
+    （``max(下界, min(clip_limit, x))`` 静默压）：下界在**显式路线身份**下取该包 ``unit_min``
+    （``_submit_min_seconds``，案例 5685c555d477），无身份/旧锁值仍是 ``MIN_SECONDS``；
+    上界判据不变。只为上面那些还没接住失败的路径保命，见上面 TODO。
     """
     from end.locks import clip_limit
 
@@ -117,7 +173,7 @@ def _clamp_duration(value, dialogue="", model=None, locks=None, report=None, sco
             wanted = None
         if wanted is not None:
             if not strict:
-                return max(MIN_SECONDS, min(limit, wanted))
+                return max(_submit_min_seconds(model=model, locks=locks), min(limit, wanted))
             if not low <= wanted <= high:
                 _report_duration_failure(report, wanted, low, high, scope, owner)
             return wanted
@@ -125,7 +181,7 @@ def _clamp_duration(value, dialogue="", model=None, locks=None, report=None, sco
     if chars:
         needed = int(round(chars / CHARS_PER_SECOND)) + 1
         if not strict:
-            return max(MIN_SECONDS, min(limit, needed))
+            return max(_submit_min_seconds(model=model, locks=locks), min(limit, needed))
         if not low <= needed <= high:
             _report_duration_failure(report, needed, low, high, scope, owner)
         return needed

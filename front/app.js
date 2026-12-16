@@ -3741,9 +3741,25 @@ async function startBrief(text) {
         params.materials.push(row);
       }
     }
+    // 案例 §7 幂等立项：给「这一次提交」带一次性键。同一份草稿重试（指纹没变）复用同一
+    // nonce，服务端对同键返回已建项目而不新建——前端超时 abort ≠ 服务器没执行，
+    // 盲目重发正是线上同一 brief 立出 4 个项目的原因。内容变了 / 上次已成功 → 换新键。
+    const fingerprint = JSON.stringify([
+      brief, snapshot.ids, items.map((item) => draftMaterialRecord(item)),
+      params.route_pack, params.model, params.template, params.mode,
+      params.soundtrack, params.hook_required, params.debug_llm, params.debug_stop,
+    ]);
+    if (!pendingCreateNonce || pendingCreateFingerprint !== fingerprint) {
+      pendingCreateNonce = newCreateNonce();
+      pendingCreateFingerprint = fingerprint;
+    }
+    params.client_nonce = pendingCreateNonce;
     const project = await rpc("projects.create", params);
     clearDraftMaterials();
     adoptProject(project, true);
+    // 立项成功：这个 nonce 使命结束，之后再提交同样内容也是新意图，不该被去重。
+    pendingCreateNonce = "";
+    pendingCreateFingerprint = "";
   } catch (error) {
     if (redirectIfAuthError(error)) return;
     if (isRouteRequiredError(error)) {
@@ -3760,6 +3776,19 @@ async function startBrief(text) {
     sending = false;
     syncComposer();
   }
+}
+
+// 案例 §7：幂等立项的 nonce 状态。放在 startBrief 与 sendText 之间，保证
+// tests/test_basic_page.js 的 startBrief 切片（到 sendText 为止）在 vm 里能跑通。
+// 失败保留：同稿重试命中同键；成功清空或内容变化时由 startBrief 换新键。
+let pendingCreateNonce = "";
+let pendingCreateFingerprint = "";
+
+function newCreateNonce() {
+  // 只需本浏览器会话内唯一，不要求密码学强度：时间戳 + 两段随机足够。
+  // 不用 crypto.randomUUID——现网是纯 HTTP（非安全上下文），该 API 不存在。
+  return "web-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10)
+    + "-" + Math.random().toString(36).slice(2, 10);
 }
 
 async function sendText(text) {

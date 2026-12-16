@@ -1183,7 +1183,9 @@ def shots_from_storyboard(value, assets=None, locks=None, report=None):
                                        scope="镜头 %s" % shot_id, owner=OWNER_BOARD,
                                        min_seconds=MIN_SECONDS)
         else:
-            duration = _clamp_duration(duration_raw, dialogue)
+            # 旧静默钳位也要带路线身份：丢了 locks 就等于让**默认包**替本路线钳数
+            # （案例 5685c555d477 的丢失形状）。下界/上界口径见 _clamp_duration。
+            duration = _clamp_duration(duration_raw, dialogue, locks=locks)
         shots.append(
             {
                 "id": shot_id,

@@ -1,0 +1,304 @@
+# 案例记录 · 5685c555d477 路线身份丢失 → 时长钳位错误（停在技术校验）
+
+记录时间：2026-12-16 12:24（北京时间）｜方式：只读快照，未改动项目任何状态。
+状态：**已记录，待查代码根因**（用户指示先记录例子，暂不修复、不重跑）。
+2026-12-16 12:38 补充：§7 追加「20 秒 RPC 超时 × 大 payload × 重复立项」附带观察（与钳位 bug 相互独立；本项目本身即重试产物）。
+2026-12-16 13:25 补充：§8 追加「H1 场次标题 → 骨架抽空 → 分镜门误报镜号」观察（发生在重复项 d223f252c659 上；与 §7 的重复立项同源串联）。
+2026-12-16 13:40 补充：§9 追加根因「立项锁把 mm:ss 误读成秒（2:55 → 2 秒）」——§8 症状的上游；含可重跑复现脚本。
+
+## 1. 项目元数据（服务器 PG `projects` 表）
+
+| 项 | 值 |
+|---|---|
+| 项目 id | `5685c555d477` |
+| 标题 | EP001-SC01｜内·窑坊·夜（0s - 2s） |
+| 归属 | user_id 8 = **gelaoshi**（内测账号） |
+| 所在机器 | 阿里云开发机 121.43.227.240，`/root/aivideo`，PG 容器 `aivideo-db-1` |
+| 路线包 | `happywan-45`（45 秒路线） |
+| 提交模式 | `preview-480` |
+| 模型 / 模板 | `qwen3.8-flash` / `short-drama-director` |
+| 创建 / 启动 | 2026-12-16 02:44:29 UTC（北京 10:44） |
+| 最后更新 | 2026-12-16 04:18:36 UTC（北京 12:18） |
+| finished_at | 空（未完成） |
+
+## 2. 快照时的运行状态（progress_json）
+
+- `status=gate`，`stage=技术校验`，`phase=gate_machine`，`percent=50`
+- `pipeline`：accepted = script / asset / storyboard / feed / seam；`current=feed`，`action=wait`，`passed=false`
+- `semantic_status=failed`，`semantic_owner=feed`；**语义审查未被调用**，出图未继续
+- `generation_hold=technical`（技术性暂停，停在拼接之前）
+- 计数器：`model_repairs=8`，`repairs=0`，`machine_repairs=0`，`auto_retries=0`，`retry_write=false`
+- 页面挂起问题：`question.id=feed`，唯一选项「根据建议修改」
+- 其他：`soundtrack=off`，`lock_machine=true`，`worker_loop=true`，`debug_llm=false`
+
+## 3. 闸门报告原文（progress_json.pipeline.report / repair，逐字）
+
+> 这一发成片对不上稿：请求 4 秒，落盘成片实测 4.042 秒，差 +0.042 秒（容差 ±0.5 秒）。这一发：reference_task_type=reference、参考图 2 张、参考视频 0 条。厂商 usage：声明 output_video_duration=4 秒（其余 input_video_duration=0.0、fps=24、SR=480、ratio=4:7），另外写了 dynamic_range、video_count。**分镜写的是 2 秒，这一发实际按 4 秒提交（提交前被钳位，是我们自己减掉的）。**短掉的 2 秒不是云端减的：提交链路拿不到路线身份时 `clip_limit` 会落回默认包，于是 45 秒的稿子按 30 秒发出去，厂商给回 30 秒、按它的口径完全正确。先查调用方有没有把 locks 传进 `collect_steps`，再谈云端。 已停在拼接之前并暂停出片：先把路线身份补回提交链路再重跑——没修好之前重发也只会再被钳一次。
+
+要点拆解：
+
+1. 时长容差本身**通过**（+0.042s 在 ±0.5s 内）；失败点是**稿实不符**：分镜 2 秒（与标题 0s–2s 一致），实际按 4 秒提交。
+2. 钳位发生在**提交前、我们自己这一侧**，不是云端减的。
+3. 系统给出的根因假设：提交链路拿不到路线身份 → `clip_limit` 落回默认包（30s 档）→ 时长按错误窗口钳位。
+4. 8 次模型修复无效是预期内的：这是机械性钳位错误，改稿修不掉。
+5. 口径不一致的背景：原始 brief 是 **175 秒（2:55）七幕全片**（逐字证据见 §6），项目却走 `happywan-45`（45s 路线）、标题只切第一镜 `EP001-SC01（0s–2s）`——brief、路线窗口、分镜时长三者口径不一致，是这场钳位纠纷的背景。
+
+## 4. 相关代码指针（本地仓库 grep，行号为 2026-12-16 快照；具体丢失点待查）
+
+- 诊断文案的产生处：`end/render_loop.py:2361`、`:2398`、`:2566`（报告即系统自产）。
+- 失败模式已有注释记载：`end/packing_gate.py:133-134`、`:922-924`——锁值没登记进 `alias_of` 时 `clip_limit("happywan-45") == 30`（实测），路线窗被悄悄改写；必须显式传窗，只透传 locks 兜不住这条路线。
+- `collect_steps` 定义：`end/workflow_from_spec.py:583`（签名含 `locks=None`）。
+- **不带 locks 的调用点（候选丢失点，待逐一核对本发走的是哪条）**：
+  - `end/comfy_loop.py:523`
+  - `end/image_node.py:86`
+  - `end/rerun.py:101`、`:289`、`:411`
+  - `end/revise.py:189`
+  - `end/script_review.py:891`
+- 带 locks 的对照调用：`end/render_loop.py:4068`、`:4231`、`:4257`、`:4271`、`:4762`。
+- 相关历史案例：`docs/p35-scaffold-repair-deadlock.md`（同为 happywan-45 路线的闸门对撞案例，根因不同）。
+
+## 5. 处置建议（闸门原话）与后续
+
+- 先把路线身份补回提交链路再重跑；**没修好之前重发只会被再钳一次**。
+- 待办：
+  - [ ] 核对本发提交实际走的 `collect_steps` 调用点，确认 locks 在哪丢的
+  - [ ] 确认 `happywan-45` 锁值是否登记进 `alias_of`（packing_gate 注释所述路径）
+  - [ ] 修复后重跑，验证 2 秒分镜按 2 秒提交
+- 本记录未对项目做任何写操作；账号/项目状态查询均为只读。
+- 附带观察（与钳位独立的另一个 bug）：见 §7。
+
+## 6. 证据复现
+
+原始提示词（`projects.brief` 列逐字快照，2026-12-16 12:27 北京时间只读取回，8106 字节）：
+[case-5685c555d477-original-brief.txt](case-5685c555d477-original-brief.txt)
+
+取回命令：
+
+```bash
+ssh -i ~/.ssh/ssh-rsa root@121.43.227.240 \
+  'DSN=$(sed -n "s/^AIVIDEO_PG_DSN=//p" /root/aivideo/.env); \
+   docker exec aivideo-db-1 psql "$DSN" -At \
+   -c "SELECT brief FROM projects WHERE id='\''5685c555d477'\'';"'
+```
+
+状态快照查询：
+
+```bash
+ssh -i ~/.ssh/ssh-rsa root@121.43.227.240 \
+  'DSN=$(sed -n "s/^AIVIDEO_PG_DSN=//p" /root/aivideo/.env); \
+   docker exec aivideo-db-1 psql "$DSN" -x \
+   -c "SELECT id,title,status,stage,progress_json FROM projects WHERE id='\''5685c555d477'\'';"'
+```
+
+### 6.1 机制修正（fix-route-clamp 交付发现，2026-12-16 14:2x，验收独立复核中）
+
+闸门报告（§3）的诊断**部分过时**，修复期实测修正：
+
+- 生产提交链 `render_loop.py:4762/:4990` **早已带 locks**（早前 c07eddc/fd6757f 修过）；本案 2→4 的真机制＝`_clamp_duration` 旧钳位分支（report=None）一律 `max(MIN_SECONDS=4, min(clip_limit,x))`：happywan-45 窗 [2,45] 内合法的 2 秒被 **legacy H3 的 4 秒下界**抬成 4。
+- 「丢 locks → 45→30」是**另一事故**（79e5e6284835）的机制；候选无锁调用点中唯一真备选提交链 `comfy_loop.run_cloud_pipeline:523` 无生产调用方（仅测试引用）；image_node/rerun/revise/script_review 属视图/编辑/审查路径，一并补锁。
+- `clip_limit("happywan-45")` 现==**45**（P3 pack_index 直认）；`packing_gate.py` 注释 ==30 为 P3 前旧实测，已更新。**无需 alias_of 登记、无需改根 locks.py**。
+- 修复口径：旧分支下界改「显式路线身份→该包 unit_min；无身份→MIN_SECONDS」；上界 clip_limit、strict(report)、4s 占位未动；越窗上界钳位（45 on wan3-30→30）保留。
+- 两口径并存：G1 门下界仍 max(unit_min,4)（2–3 秒单元门阶段判红返修）；提交侧按稿面原样发不再静默抬。
+
+## 7. 附带观察：20 秒 RPC 超时 × 大 payload × 重复立项（2026-12-16 12:38 补记）
+
+来源：用户两张现场截图（§7.6）＋「点上传也超时、可能内容太多」的现场报告；服务器证据均只读。
+**未清理、未修复**：重复项目清理待用户确认；代码修复另开任务。
+
+### 7.1 现象
+
+- 12:28:45 与 12:31:30，页面（121.43.227.240:8787）两次弹原生 alert「连接中断：请求超时」。
+- 用户报告：点「上传图素材」同样超时；「内容太多」作为触发条件成立（见 §7.2）。
+- 第二张截图可见提交输入区：约 8KB 的 brief 全文 + U1/U2 两张图素材 + HappyWan 45s 路线。
+
+### 7.2 机制
+
+| 环节 | 事实 | 证据 |
+|---|---|---|
+| 前端看门狗 | 所有 `/rpc` 一律 20s abort，抛「连接中断：请求超时」 | `front/rpc.js:2`（`RPC_TIMEOUT_MS=20000`）、`:29` |
+| 上传 | `projects.set_asset_image`，整图 base64 进 RPC body | `front/app.js:4564-4580`；`end/server.py:4383` |
+| 提交 | `projects.create`，brief + 全部附图 base64 同一请求 | `front/app.js:3740`；`end/server.py:3904` |
+| 服务器侧耐心 | nginx `proxy_read_timeout 600s`、`client_max_body_size 200m` | 服务器 `/etc/nginx/conf.d/aivideo.conf:33,35` |
+| 超时 ≠ 没执行 | 前端 abort 后服务器继续做完 | 12:31 提交：项目行落库 12:31:20，`POST /rpc` 12:31:49 才 200（5993B，nginx access log） |
+
+大 base64 payload 在慢上行下**光传输就能吃满 20s**；create 的同步段（素材解码落盘、写锁、`start_drill` 写库）再叠加。`start_drill` 本身是异步投递任务（`end/server.py:2024-2032`），不等 LLM；>20s 的精确构成（传输 vs 同步段 vs 等锁）**未 profile，标待查**。
+
+### 7.3 后果：同一份 brief 的 4 个项目（重复立项）
+
+| 项目 | 创建（北京） | 归属 | 快照状态 |
+|---|---|---|---|
+| `0cc0da8f96da` | 10:44:05 | gelaoshi | drilling / lock_wait 0%（排队卡住） |
+| `5685c555d477` | 10:44:29 | gelaoshi | gate / 技术校验（**本案例主项目，本身即重试产物**，距上一发 24s） |
+| `4e93c8a0a70f` | 12:27:21 | gelaoshi | drilling / lock_wait 0%（排队卡住） |
+| `d223f252c659` | 12:31:20 | shaneson | drilling / lock_wait 0%（排队卡住） |
+
+- 3 个 lock_wait 项在等锁排队，**让锁后会开跑、烧 API 额度**。
+- gelaoshi 的微信客户端（123.90.9.114）6s 轮询在 12:27:48 后骤停，与 alert 阻塞 JS／页面挂起一致。
+
+### 7.4 诊断修正（留痕）
+
+初判「客户端/网络瞬时问题」被两件事推翻：用户的上传超时报告；12:31:49 的服务器完成日志（请求确实到达并执行）。超时是前端看门狗行为，不是链路丢失。第一次 alert（12:28:45）无对应服务器完成记录，与大 body 传输中途 abort（请求未收全）一致。
+
+### 7.5 处置与待查
+
+- 操作约定：超时后**先刷新列表确认是否已生效**再决定重试，不盲目重发。
+- [x] 边界留痕（验收观察 a）：提交指纹＝draftMaterialRecord{filename,narration}，**不含文件字节**；超时失败后换同名同旁述但内容不同的图重试会复用 nonce 拿回旧项目（旧图）；仅限失败重试窗口，与「同稿」语义一致；加固可选指纹含内容 hash（后续决策）
+- [ ] 清理 3 个 lock_wait 重复项（待用户确认；其中 2 个属 gelaoshi）
+- [ ] 代码修复方向：上传独立通道／按方法放宽超时；create 幂等键；异步回执 + 轮询
+- [ ] profile create/upload 的 >20s 构成（传输 vs 同步段 vs 等锁）
+
+### 7.6 截图证据
+
+12:28:45 第一次 alert：
+
+![12:28:45 超时弹窗](case-5685c555d477-timeout-alert-1228.webp)
+
+12:31:30 第二次 alert（可见提交输入区与 U1/U2 素材）：
+
+![12:31:30 超时弹窗与输入区](case-5685c555d477-timeout-alert-1231.webp)
+
+## 8. 附带观察：H1 场次标题 → 骨架抽空 → 分镜门误报镜号（2026-12-16 13:25 补记）
+
+对象：`d223f252c659`（§7 的重复项之一，shaneson 归属）。快照 13:19:56（北京）：`status=gate`、`stage=分镜门`、`phase=gate_storyboard`、62%；`repairs=3`、`model_repairs=6`、`worker_exhausted=true`；`semantic_status=blocked`、`semantic_owner=script`；选项「根据建议修改 / 先用这一稿继续」。
+闸门报告原文：**「无法从剧本抽出场次骨架，不能校验时长锁」**。
+证据逐字件：[case-d223f252c659-script-storyboard-evidence.md](case-d223f252c659-script-storyboard-evidence.md)（剧本、分镜、关键锁）。
+**未改动任何稿子或状态**；处置待用户决定。
+
+### 8.1 用户之问与概念澄清
+
+问：「分镜缺镜号，但镜号不是写在骨架上的吗？」
+答：镜号确由骨架发，且**这份分镜的镜号没写错**；坏在骨架的上一层——剧本一个场次都没被抽出来，骨架为空。
+
+两层骨架：
+
+| 层 | 内容 | 产生处 |
+|---|---|---|
+| 场次标题 | `EP001-SC01｜…（0s - 25s）` | 模型写在剧本里 |
+| 镜号 | `S01、S02…` | 骨架程序按场次编号：`Agents/workers/storyboard_skeleton.py:293`（`"id": "S%02d" % index`），分镜照抄 |
+
+d223 分镜写 `## S01`、时长 2 —— 命名与命名空间都合规，**不是分镜漏写镜号**。
+
+### 8.2 真实触发链
+
+1. 闸门失败条件：骨架 `shots` 为空 **且** `duration_lock` 非空 → 报「无法从剧本抽出场次骨架」（`storyboard_skeleton.py:780-782`）。d223 `locks.duration_seconds=2`，锁在、骨架空。
+2. 骨架为空的原因：`_scene_units` → `parse_script_scenes` → `_scene_blocks` 用 `_SCENE_HEAD = ^#{2,6}\s+`（`Agents/workers/script_skeleton.py:8`；合规标题正则 `_CONFORMING_HEADING` `:25` 同口径）。
+3. d223 剧本唯一场次标题是**单个 `#`（H1）**：`# EP001-SC01｜内·窑坊·夜（0s - 25s）` → 不被认作场次标题 → 0 场次 → 0 镜。
+4. 责任在**剧本格式漂移**（模型写成 H1）；3 次规则返修 + 6 次模型返修都没碰标题层级 → `worker_exhausted` 停门。
+
+### 8.3 旁证与附带口径问题
+
+- 同路线的 `5685c555d477` 现剧本也是 H1 标题，且同样在分镜门磨 7 轮（03:03:37–03:09:53 UTC）后才于 03:10:12 推进——**共性格式坑，非孤例**。5685 最终如何过门：事件标签只记阶段名，未记判据，**待查**。
+- 口径不一致：标题 `（0s - 25s）`（模型按 brief 把第一幕写成 25 秒）vs 锁 `duration_seconds=2`。即便标题被认出，`_scene_seconds` 也会把时长按锁重分配——稿与锁从一开始未对齐。
+
+### 8.4 处置选项（待用户决定）
+
+1. **点名返修**：返修简报加「场次标题改 `##`」一项，改剧本一行，不动代码（最省事）。
+2. 放宽解析器认 H1：需连带评估 `_CONFORMING_HEADING` 机检口径，影响面大。
+3. 页面「先用这一稿继续」：可跳过，但时长锁无人校验，**不建议**。
+
+### 8.5 待查
+
+- [ ] 5685 分镜门最终过门路径（返修改对标题？还是 KEEP 跳过？）
+- [ ] 剧本 worker 的标题格式约束为何没拦住 H1（提示词 / 机检 `_CONFORMING_HEADING` 是否只在 script 门生效、返修是否回灌）
+- [ ] 与 §7 串联：重复项各自跑流水线，格式漂移概率 ×N；清理重复项可降低复发面
+
+## 9. 根因：立项锁把 mm:ss 误读成秒（2:55 → 2 秒）（2026-12-16 13:40 补记）
+
+来源：用户现场结论「d223f252c659 完整复现线上问题：一段 2 分钟的任务，最终被切割成只剩下 2 秒」。
+本地只读复现确认：**「2 秒」不是切割，是立项锁阶段把 `2:55` 误读成 2 秒**。未改代码、未碰服务器。
+复现脚本：[case-duration-parse-repro.py](case-duration-parse-repro.py)（读 §6 逐字 brief，仓库根目录 `python3 docs/reviews/case-duration-parse-repro.py` 可重跑）。
+
+### 9.1 复现输出（2026-12-16 13:40 本地）
+
+```
+explicit_duration_seconds = 2
+_TOTAL_LABEL match = None
+loose fallback match = '时长 2'
+prepare_locks duration_seconds = 2
+```
+
+### 9.2 误读机制
+
+| 步 | 位置 | 行为 |
+|---|---|---|
+| 严格总时长正则 | `locks.py:891` `_TOTAL_LABEL` | 单位**强制**（分钟/分/秒/s）；`2:55` 是 mm:ss 无单位词 → 失配（设计本意防「共4个」计数误读） |
+| 宽松兜底 | `locks.py:931` | `时长` 标签、单位**可选**，在「**总**时长 2:55」内部匹配子串「时长 2」→ 抓分钟位 `2` |
+| 单位归一 | `locks.py` `_norm_unit` | None → 默认「秒」→ 2 秒 |
+| 静默填锁 | `locks.py:976-979` `prepare_locks` | track/source/model/aspect 齐备即自动填 `duration_seconds`，**不再问用户** |
+| 时钟解析缺失 | `explicit_duration_seconds` 全函数 | 无任何 mm:ss 支持 |
+
+### 9.3 连锁：把三层症状串起来
+
+- 175 秒稿 → 锁 2 秒 → 剧本/分镜/提交全按 2 秒口径：5685 的模型按锁写了 `（0s - 2s）` 剧本。
+- d223 的模型按 brief 幕时间码写 25 秒第一幕，与 2 秒锁对撞 → **§8 的骨架/分镜门症状是本根因的下游**。
+- 与 §1 为两个独立 bug 叠加：解析 175→2；钳位再把分镜 2→提交 4。
+- 「2 秒」与路线窗无关：happywan-45 的窗是 45 秒，产不出 2；错在锁的源头解析。
+
+### 9.4 修复方向（待用户决定，未改代码）
+
+1. `_TOTAL_LABEL` 增加 mm:ss 时钟解析（`2:55` → 175）。
+2. 兜底正则加负向后顾禁配「总时长/全长」内部；或数字后跟 `:` 时拒绝无单位读取。
+3. 回归测试：把本 brief 钉成 fixture，断言 175。
+
+### 9.5 待查
+
+- [ ] 盘点同族误读：其它 mm:ss / 「X分Y秒」写法是否也被兜底正则抓错
+- [ ] 填锁路径遇未识别时钟格式是否应回落到提问，而非静默抓数字
+- [ ] （验收新观察）「总时长 2:55:99」→175：非法第三段被时钟分支忽略、按 mm:ss 前缀读取；与「非法时钟拒绝」策略略不一致，罕见畸形输入，纳入同族盘点
+- [x] 边界留痕（验收逐条属实，钉于此）：裸「时长 2:55」→None 回落提问；`parse_duration_answer("2:55")`→None；秒位需两位（「2:5」→None）；「共 3:20」→200；「X分Y秒」丢秒（见上条）
+
+### 8.6 口径发现（fix-h1-skeleton 中期报告，2026-12-16 13:5x，lead 已裁决）
+
+放宽解析器后骨架可抽出（1 场次、S01 按锁 2 重分配），但**证据分镜原文**过机检仍报两条**真锁失败**（非 H1 误报）：
+
+1. `S01 资产锁被改写`：证据无资产对照表，骨架回退 `extract_asset_catalog(剧本)` 合成 图1/图2/图3；分镜只写 图1，图2 → 不等。
+2. `S01 对白原文被改写`：骨架把整场 5 句台词 join 成锁定槽（且混入被误当对白的「情节：」「视觉基调：」字段行——`_SKIP_DIALOGUE` 第二真源漏登记，extensibility 注册表认得它们）；分镜只写第 1 句且加表演注记 → 包含判定不过。
+
+生产路径（`Agents/workers/storyboard.py:222-225`）先 `restore_storyboard_locks` 再机检：restore 把对白/资产/时长回写为骨架值后 `failures==[]`。
+**lead 裁决**：验收口径＝骨架误报消失＋restore 后 `failures==[]`＋原文不再报「无法抽出骨架」；原文两条真锁失败钉进测试与报告。**不放宽**资产/对白锁语义。另授权分离的一致性修复：`_SKIP_DIALOGUE` 按注册表补登记字段行（只补字段名，不改判定语义）。
+连锁备注：解析器修复后剧本门对 d223 会报「场次时段合计 25 秒，锁定为 2 秒」——§9 锁误读的下游真问题，归 fix-duration-parse，集成时复核。
+另（验收观察 a）：d223 剧本门还报「出声说话人『瓷杯自述』未出现在出场名单」——证据剧本真内容差异（与 p35 案例同族），与 H1 修无关，留痕不修。
+
+## 10. 修复工程留痕（Agent Teams，2026-12-16 13:45 启动）
+
+组织：lead 负责分析定位与集成；每个问题一个**修复子Agent**＋一个**独立验收子Agent**（验收不改代码，只证伪/证实）。
+基线排除：开工前工作区已有未提交修改 `docs/hint-contracts.md`、`end/http_transport.py`、`tests/test_introspect.py`——非本次修复产物，验收 diff 范围排除。
+测试门禁：`scripts/run_tests.sh`（离线 1~5 层）；定向用 `python3 -m pytest`（conftest 隔离 .env）。
+硬约束：不碰服务器/不部署/不改 data/；不 commit（lead 集成）；文件所有权互斥，越界需求上报 lead。
+
+| 问题 | 修复子Agent | 文件所有权 | 验收子Agent | 结论 |
+|---|---|---|---|---|
+| §9 mm:ss 误读 | fix-duration-parse | locks.py、tests/test_case_duration_parse.py | accept-duration-parse | **PASS**（14:01） |
+| §8 H1 骨架抽空 | fix-h1-skeleton | Agents/workers/script_skeleton.py、storyboard_skeleton.py、tests/test_case_h1_skeleton.py | accept-h1-skeleton | **PASS**（14:24） |
+| §1 路线身份钳位 | fix-route-clamp | end/workflow_from_spec.py、board_shots.py、comfy_loop.py、image_node.py、rerun.py、revise.py、script_review.py、packing_gate.py（仅注释）、tests/test_case_route_identity.py（render_loop/pack_resolver 实测无需改） | accept-route-clamp | **PASS**（14:42，机制修正见 §6.1） |
+| §7 超时×重复立项 | fix-rpc-timeout | front/rpc.js、front/app.js、end/server.py、tests/test_p3_ui.py（仅同步被钉断言）、tests/test_case_create_idempotency.py | accept-rpc-timeout | **PASS**（14:13） |
+
+所有权冲突预案：`clip_limit` 定义在根 locks.py（§9 领地）；§1 若需改它，上报 lead 协调，不越界。
+集成：四路验收通过后 lead 跑全量门禁并复核总 diff，结果回填本表与 §10.1。
+分支决策（用户 2026-12-16 13:46）：修复继续在 `dev-server` 工作树进行；**以后 dev-server 取代 main 作主分支/部署源**，见 [docs/branch-policy.md](../branch-policy.md)；部署脚本切换待后续任务，本次未动。
+
+### 10.1 验收与集成结果（待回填）
+
+- **§9 PASS**（accept-duration-parse，2026-12-16 14:01）：diff 仅 locks.py +28/−8 与新测试；31 项独立探针 0 失败；复现关键行 175；新回归 16 passed；存量超集 30 文件 539 passed/1 skipped（skip 归因预存环境）；语义审查：时钟锚定总时长标签、`(?<!总)`＋冒号守卫纵深防御有效（空格拆标签绕过后顾仍被冒号守卫兜住）；5 条残留边界属实非阻塞；新观察「2:55:99→175」已入 §9.5。
+- **§7 PASS**（accept-rpc-timeout，2026-12-16 14:13）：diff＝rpc.js +15/−1、app.js +29（两 hunk 均 nonce）、server.py 单 hunk +71；原主体 `_create_project_once` 与 git HEAD **逐字节 122 行 IDENTICAL**；test_p3_ui.py 未改；定向 42+248=290 全绿；web+manifest PASS；独立 node 探针 8/8+18/18（指纹 9 维逐维证敏）；独立后端 6 用例（临时 tests/test_accept_tmp_rpc_probe.py 跑完已删，已声明）：跨 owner 反例走完整分发（B 用 A 的 nonce 得 B 自己的新项目）、4 路并发同键单项目、在飞条目不被淘汰、首发失败唤醒 follower 并真正再建、129 字符→400；缺键旧客户端/小程序零影响；6 条残留风险属实。非阻塞观察 a（指纹不含文件字节）已入 §7.5。
+- §8 / §1：待回填。
+- **§8 PASS**（accept-h1-skeleton，2026-12-16 14:24）：diff＝script_skeleton +10/−2（仅两正则层级＋注释，形状谓词零改动）、storyboard_skeleton +7/−0（仅 _SKIP_DIALOGUE 补 15 字段名）；44/44 独立探针过六条裁决口径；锁语义未放宽经行为反证（restore 稿改资产仍红、对白只写首句仍红）；对账测试 monkeypatch 转红实证；16 新＋473 定向＋493 批量×2 全绿；**全量 tests/ 3126 passed/12 skipped/0 failed（403s，四路修复共存）＝集成基线**。flaky 归因独立复核：**预存并发/时机 flake**（单跑×2 绿、回退对照绿、fixture 纯散文、server.py diff 仅 create hunk、resume_agent_tasks 零改动）——修复者「兄弟改 server.py」假设不成立，表述已纠。残留 6 条属实；观察 a（瓷杯自述不在出场名单）入 §8.6。
+- **§1 PASS**（accept-route-clamp，2026-12-16 14:42）：机制修正独立证实——旧版 `_clamp_duration` 隔离 exec：locks 齐全仍 2→4（4s 下界），丢 locks 只影响上界（45→30，另一事故）；49+21 项独立探针全过（含 route-str/route-dict 两形、越窗上界保留、无锁+report 只报不改数、21 调用点间谍）；19 新＋696 核心＋716 批量全绿；diff 8 文件 167+/51−，render_loop/retouch/intake/gate_policy/stage_gates/end/locks/pack_resolver 零 diff；G1 下界实在 `end/packing_gate.py:713 effective_unit_min=max(unit_min,4)` 未动，与提交侧非 strict 分支互斥自洽。
+- **flaky 最终归因**（accept-route-clamp 隔离实验）：预存**测试隔离缺口**——test_script_accept 只 patch ai_client/Popen，未 patch critic 路径（Agents.text.complete_text→invoke_text→responses_client），经 load_dotenv 读未跟踪 .env 真实 key 发真实网络调用（50-80s）撑大 Event.wait 时序窗；纯净 HEAD 无 .env 稳绿 3.3s、带 .env 51s、带 .env+并发负载复现红。**与四路修复无关**；后续另开测试隔离任务。
+- 集成复核清单（lead）：① ~~flaky 归因~~ 已结（上条）；② §9 落地后 d223 真实锁=175，剧本门「25 vs 175」属内容真差异（剧本只写第一幕），非解析 bug；③ 全量门禁集成重跑（结果见下）。
+
+### 10.2 后续任务清单（非本轮，待用户排期）
+
+1. test_script_accept 测试隔离：patch critic 网络路径／隔离 .env（flaky 根因）。
+2. §7 加固可选：nonce 存 sessionStorage（整页刷新不丢）；提交指纹含内容 hash（失败重试换图边界）。
+3. §9 同族盘点：「X分Y秒」丢秒、「2:55:99」前缀读、parse_duration_answer 时钟作答。
+4. 口径文档：G1 门（strict 判红返修）vs 提交侧（非 strict 按稿面）两口径；提示词/返修文案仍推荐 ## 与机检认 H1 的层级差。
+5. 分支策略落地：部署脚本切换 dev-server（docs/branch-policy.md）；main 回灌另行决定。
+6. 服务器侧：修复未部署（本轮只改本地）；线上 4 个重复项目与停门项目待用户决定清理/重跑。
+
+### 10.3 集成验收（lead，2026-12-16 14:55）
+
+- **全量门禁** `scripts/run_tests.sh` 离线 5 层全 PASS（exit 0）：manifest 44 methods 一致；backend **3126 passed / 12 skipped**（397s）；web 8 checks；mini-static 8 组；mini-e2e **82 PASS / 0 FAIL**。与 §8 验收基线一致。
+- **总 diff 复核**：17 文件 335+/66−，其中预存 3 文件（docs/hint-contracts.md、end/http_transport.py、tests/test_introspect.py）**排除于提交**；修复 14 文件＋4 新测试＋7 文档留痕，与 §10 所有权表逐文件吻合，无越界混入。
+- **关键 hunk lead 亲复核**：locks.py 时钟分支锚定总时长标签＋`(?<!总)`＋冒号守卫；rpc.js 按方法超时表（看门狗语义保留）；server.py 幂等包装（锁外执行首发、失败清键唤醒等待者、有界淘汰只清已完成、owner 隔离）；workflow_from_spec 仅非 strict 下界替换（上界 clip_limit／strict／4s 占位未动）。
+- **集成提交**：dev-server 本地提交（只含修复＋留痕）；**未 push、未部署**；服务器与线上数据零改动。
