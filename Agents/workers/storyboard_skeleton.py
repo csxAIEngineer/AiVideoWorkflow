@@ -711,8 +711,20 @@ def _empty_shot(shot_id, duration):
 from end.storyboard_contract import _HEADING, _blocks, _canonical_id, _duration, format_asset_line, parse_asset_line
 
 
+# 旁白栏的「无台词」标记：不参与跨行去重（多行都写「无」不是重复旁白）。
+_NO_NARRATION = ("无", "无。")
+
+
 def restore_storyboard_locks(text, skeleton):
-    """Write shot ids, durations, assets, and spoken lines back onto the board."""
+    """Write shot ids, durations, assets, and spoken lines back onto the board.
+
+    Narration is also deduplicated across rows: a sentence repeated verbatim
+    (exact equality after strip) belongs to its first row; later rows are set
+    to 「无」 with a WARNING, never a block. Case 4a9655ea0716: the board hung
+    the opening VO on both S01 and S02, and the packing fallback handed unit 2
+    a second reading. Near-identical sentences are left alone — only exact
+    repeats merge, and 「无」 markers / unfilled 【填写】 slots never take part.
+    """
     skeleton = skeleton or {}
     shots = list(skeleton.get("shots") or [])
     if not shots:
@@ -720,6 +732,7 @@ def restore_storyboard_locks(text, skeleton):
     existing = {block["id"]: block for block in _blocks(text)}
     layers = _picture_layers(text)
     blocks = []
+    seen_narration = set()
     for shot in shots:
         fields = dict((existing.get(shot["id"]) or {}).get("fields") or {})
         fields["时长"] = str(shot["duration"])
@@ -733,6 +746,20 @@ def restore_storyboard_locks(text, skeleton):
         fields["对白"] = shot.get("dialogue") or "无"
         if shot.get("narration"):
             fields["旁白"] = shot["narration"]
+        # 旁白跨行去重（非阻断）：比较骨架覆盖后的**有效值**——无论旁白是模型
+        # 写进稿子的还是骨架带来的，精确同句只归并到首行，后续重复行置「无」。
+        # 只做 strip 后精确相等，不做模糊/包含匹配，不误伤相近句。
+        narration = str(fields.get("旁白") or "").strip()
+        if narration and narration not in _NO_NARRATION and not _FILLED_SLOT.match(narration):
+            if narration in seen_narration:
+                fields["旁白"] = "无"
+                _LOG.warning(
+                    "分镜旁白跨行重复（精确同句）：%s 与前面某行旁白完全相同，"
+                    "归并到首行，本行置「无」（不阻断）：%s",
+                    shot["id"], narration,
+                )
+            else:
+                seen_narration.add(narration)
         _apply_picture_layer(fields, layers.get(shot["id"]) or "")
         blocks.append(_render_shot(shot["id"], fields, shot))
     return "\n\n".join(blocks).strip() + "\n"

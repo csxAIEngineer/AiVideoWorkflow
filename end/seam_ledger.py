@@ -964,6 +964,14 @@ def _shot_slices(board, unit_count):
     if len(groups) != unit_count:
         if len(board) == unit_count:
             return [[shot] for shot in board]
+        # 失配从前在这里静默返回空切片：下游 _unit_spoken_fields 只能走兜底，
+        # case 4a9655ea0716 的重复旁白正是这一格触发的（贪心 5 组 ≠ 3 单元）。
+        # 只留痕，不改分组/返回逻辑。
+        _LOG.warning(
+            "分镜分组与封装单元数失配：贪心分组 %s 组 ≠ %s 个单元（%s 行分镜），"
+            "返回空切片；单元台词/旁白聚合将拿不到覆盖行（case 4a9655ea0716 重复旁白的触发点）。",
+            len(groups), unit_count, len(board),
+        )
         return empty
     slices = []
     cursor = 0
