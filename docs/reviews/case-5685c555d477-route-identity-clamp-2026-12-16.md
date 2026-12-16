@@ -369,6 +369,76 @@ lead 对 1b 偏离的追认：一刀切 side_effect 实测误伤 test_agent_layo
 - **三轮合计**：12 修复/研究子Agent＋8 独立验收子Agent（#3/#5 各 fix+accept，一/二轮 10 修复 10 验收），零越界、零服务器写操作、零 data/ 污染。
 - **仍开放（用户暂缓/待裁决）**：#1 线上部署重跑、#2 线上重复项目清理（暂缓）；可选后续——多图读图并行化（#4）、剧本门「至少一场」底线机检（#6）、上传独立通道/异步回执（§7.5 治本）。
 
+## 13. 全量含真实模型测试（2026-12-16 19:49–20:13，用户要求「文本流程不被机检卡住」）
+
+命令 `scripts/run_tests.sh --real`（job bash-ed025c692cc64139）；preflight 真实连通 OK（qwen3.8-flash 1.5s）。止于 feed，不出图/出片（harness 既定）。
+
+**离线 5 层全 PASS**：manifest 44；backend **3188 passed/12 skipped**（253s）；web 8；mini-static 8 组；mini-e2e 82/0。三轮修复离线全绿。
+
+**真实层：harness exit 0（汇总显示「real PASS/全部通过」具误导）——实际 3 案例文本流程全卡在剧本门，按用户标准未达标。** `real_flow_check.py` 对案例门失败不抛错、照常 exit 0，故「real PASS」仅表示 harness 没崩，不代表文本流程过门。
+
+| 案例 | 剧本门结果 | 根因（真实模型写稿内容错误） |
+|---|---|---|
+| 962f81776136 眼睛先下班(60s) | 停：时长 75≠60 | SC03/SC04 时间段重叠（均 45-60s），逐场相加 75；重写 1 次未改对 |
+| 93874d8761e6 红白喜事(120s) | 停：语义 continuity 阻断 | 时长其实对(120=120)；保镖/律师在出场名单但正文未描写（语义审查非机检） |
+| 2f666ecb4f77 丝路新通(无角色60s) | 停：时长 90≠60＋场次缺出场 | 模型写成多 EP 混乱结构(EP001/002/003/004)、时间段重叠相加 90；EP002/003/004 三场漏写「出场：」行 |
+
+**非三轮修复回归（坐实）**：① 三案例场次标题全 `##`(H2) 非 H1 → §8 H1 修复不涉；② 时长锁显式 60/120，不走 §9/§3/§5 brief 解析；③ `git diff 88b0adc^..HEAD -- script_skeleton.py` 仅 H1 正则＋:937 文案，**时长合计门:951/出场门:966 零改动**。
+
+**「卡死」辨析**：未发生 max_chain=40 无限空转——harness 每案例剧本门限 1 次额外重写、2 步即有界停止（非死循环）；但文本流程**被门卡住没过**（blocked，非 spinning）。用户标准「不被机检卡住」按 blocked 解读＝未达标。
+
+**定性**：真实模型内容质量问题（重叠时段/漏出场/出场-正文不一致）＋剧本门 1 次重写预算不足以纠正——**预存问题，与本案三轮修复无关**。是否 pursuit（提示词约束模型别写重叠时段/漏出场、或加重写预算、或重跑看非确定性）待用户决策；本轮仅跑测＋定位，未改码。
+
+### 13.1 根本原因（用户洞察「三个是同一个问题」，lead 定位坐实）
+
+**一句话：剧本「首写提示词」与「剧本机检」之间存在场次结构契约缺口——机检把场次当成总时长的一个精确划分来卡，但首写从没把这个划分契约告诉模型；模型即兴写场次必然违约，而返修又被「只改点名项/结构只读」锁死无法重排场次，于是任何首写结构错误都变成永久卡门。**
+
+**机检侧要求的结构不变量**（`Agents/workers/script_skeleton.py:940-966`，三轮未改）：
+- ① 时长合计：`total = sum(每场 duration)`，`total != 锁` 即报「场次时段合计 X 锁定 Y」——**sum-based，隐含「场次是时间轴的连续、不重叠划分」**。
+- ② 每场出场：`characterless = 全片无真实出场 且 无角色对白` 才豁免；否则每场必须有「出场：」。
+- ③ 出声说话人 ⊆ 出场名单（`scene_speaker_cast_issues` blocking）。
+
+**首写侧给的契约**（`format_script_skeleton` scenes-空分支，首写骨架无已确认场次）：只给「场次标题锁定格式示例 `## EP001-SC01（0s-15s）`＋DURATION_TARGET＋每场要有出场」，**没有场次数、没有每场时长预算、没有「起止秒连续不重叠、逐场相加=总时长」**。提示词甚至明说「还没有已确认的场次结构…可在正文里写出结构」→ 模型自由发挥场次划分。
+
+**三案例＝同一契约缺口的三种违约**：
+- 962：SC03/SC04 时段重叠（均 45-60s）→ 逐场 sum=75≠60（违约①；时间轴其实 0-60 是对的，但多写了一场重叠）。
+- 2f666：多 EP 混乱＋时段重叠 sum=90≠60（违约①）；且部分场把景物列成「出场」使 `any_real_cast=True`→`characterless=False`，触发**全场**出场要求，而 EP002/003/004 漏写「出场：」（违约②）——无角色豁免因「有的场写了出场」而失效。
+- 93874：时长对（120=120），但出场名单含正文未描写的保镖/律师（违约③，语义 continuity）。
+
+**为何卡住修不掉**：返修简报「机检没过。只改点名的失败项，没有点名的段落原样保留」（`Agents/worker.py:429`），与「结构只读不得增删」互斥（:431 注释明示 F1 机制）——**无法合并重叠场、无法跨场补出场、无法重排 cast**，故结构错误在 1 次重写预算内必然修不掉 → 停在剧本门。
+
+**非三轮修复回归**：`git diff 88b0adc^..HEAD -- script_skeleton.py` 仅 H1 正则＋:937 文案；时长合计门/出场门/format_script_skeleton scenes-空分支/worker.py 返修约束**零改动**。契约缺口预存。
+
+**修复方向（待裁决，未改码）**：a) 首写注入**确定性场次-时长骨架**（按锁时长/段缝预切场次、给每场起止秒预算，模型只填内容）——治本，消除即兴划分；b) 首写提示词**补划分契约**（场次数/每场时长/连续不重叠/sum=总时长/每场出场/cast⊆正文）——轻量；c) 返修**放开结构重排**（允许合并/增删场）——解「修不掉」，但与「结构只读」纪律冲突需权衡；d) 机检时长改**时间轴跨度**而非逐场 sum（容忍重叠）——放宽口径，慎用。推荐 a 或 b。
+
+### 13.2 option a 首版修复＝生产死代码（accept-scene-skeleton 抓出，lead 核实，FAIL）
+
+fix-scene-skeleton 首版离线全绿（3215 passed、判据零改、planned 隔离、27 新测试），但**预切骨架在真实生产首写根本没发给模型**——死代码。三方证据（验收）＋lead 亲核：
+- **接线断点**：`Agents/workers/generator.py:188 opening_or_fallback(state, fallback)` opening 非空即返回 opening、**丢弃 fallback**；生产 `end/stage_runner.py:_produce_script`→`_script_suite_brief`（恒非空）作 opening 传入 `run_script_loop` → 唯一首写注入点 `_first_write_user`（含 `_with_skeleton`/预切）**永不执行**。`_script_suite_brief` 只有场次格式文案、无预切骨架。
+- **证据**：真实重跑 962 trace 0002（首写）user 消息无「当前剧本骨架/首写预切场次骨架」任何文本；离线 probe_wiring 复现（opening 非空=生产形状→首写无骨架；opening 空=回退形状→含预切）；`generator_messages`（27 测试钉的 API）生产零调用、仅测试消费。
+- **含义**：962 本次真实重写过剧本门是**模型非确定性＋既有路线卡引导**，非预切功劳。首版 27 测试钉单元函数＋测试专用 API，**没钉生产接线**——「离线绿≠生产生效」的典型教训。
+- **处置**：叫停真实重跑止损；返工把预切接进 `stage_runner._script_suite_brief` fresh 首写（注入点 lead 已定位），再重新验收（含真实重跑）。
+- **验收终报确认**（accept-scene-skeleton）：离线各项 PASS（判据逐字零改 42 函数、planned 隔离 54 检查＋1136 次 HEAD 行为比对 0 差异、3215/12/0）；生产接线 FAIL 三方证据坐实。962 部分重跑止于 storyboard 入口、无 max_chain 空转、过门归因非预切（模型自发 2 场×30s 跟路线卡）。非阻塞 F-A/F-B（restore whitespace/EP 归一窄边，门 verdict 0 差异）、F-C（test_feed_dialogue_noise 硬依赖可变 harness 输出无 skip 守卫）、F-D（锁值无上限理论）。
+- **重验收陷阱（务必）**：`stage_runner:2913 prior_draft=_read(剧本.md)`——真实重跑前**必须先移出 3 案例旧文件夹**（output/real-flow-check/<pid>），否则旧稿成 prior、首写预切注入失效→误判返工无效。改前基线存档 /tmp/accept_scene_skeleton/before/。移出后 test_feed_dialogue_noise 会因缺 962 feed.md 而 fail（F-C），离线全量前需恢复或单独排除。
+
+### 13.3 返工接线＋重新验收（fix-scene-wiring / accept-scene-wiring，PASS）
+
+**返工**：`end/stage_runner.py _script_suite_brief` +20/−1，fresh=not(revise/repair/rewriting/script_from) 且正整数时长锁→追加 `format_script_skeleton(script_skeleton({locks,draft:""}))`（判定委托 _planned_duration 单一真源）；repair/精修/script_from 不注入；`_script_brief` 核实为零调用死代码未注入。新接线测试 17（钉生产接线非单元）。离线全量 **3232 passed/12 skipped**（3215+17）。
+
+**真实重跑逐案例（重跑前已移出旧文件夹避 prior_draft 陷阱；qwen3.8-flash，text.complete 59 次）**：
+
+| 案例 | 首写trace含预切 | 模型按预切 | 剧本机检 | 语义门 | 到达阶段 |
+|---|---|---|---|---|---|
+| 962 (60s) | ✅ | specialist 4×15，**director 合并改 2×30**（sum=60 不重叠） | ✅过 | suspect 接受 | **script→asset→storyboard→feed 全过** |
+| 93874 (120s) | ✅ | **终稿精确 8×15**（sum=120、8 场全有出场） | ✅过 | ❌照片道具连续性 | 停剧本门（语义） |
+| 2f666 (无角色60s) | ✅ | specialist 4×15，director 合并 2×30（sum=60、2 场全有出场） | ✅过 | ❌玉米种子幽灵道具/转场 | 停剧本门（语义） |
+
+**结论（区分机检 vs 语义）**：改前三案例全卡剧本门（sum75≠60／律师语义／sum90≠60+缺出场）。本次**结构性机检违约（sum≠锁/重叠/缺出场）全部消除**——§13.1  targeted 根因已修；962 文本流程全通至 feed。**93874/2f666 机检全过、余语义审查阻断**（预切不治语义，与 §13.1 残留预判一致）。按用户「不被机检卡住」口径＝机检根因已达标；若口径是「全流程到 feed」则 2/3 仍停语义门（另一层问题）。无 max_chain 空转。
+
+**F-W1（重要，供裁决）**：预切是**软契约**——specialist 层遵循，但 **director 合并层可重划分**（962/2f666 被合并 2×30）；director user 只附节点正文未附预切简报；机检不查「与预切划分一致」（planned 非锁 by design）→过门归因=sum 合规而非预切强制。是否 pursuit（合并层附预切／机检加 planned 划分一致性／接受合并自由）待裁决。F-W2 路线卡「60s→2段」与预切 4×15 并存未冲突；F-W3 对白节点 EP 编号终稿归一未影响门。
+
+**验收证据**：接线探针 43/43（生产形状 opening 反转证实预切送达 specialist）；判据函数级比对 failures diff 恰为 planned-skip 6 行、去除后逐字==HEAD，时长/出场/说话人判据零改；残留 3 条（返修轮 opening 张力/fresh pipeline 级/lock_brief 两次）属实非阻塞。纪律：零仓库代码改动、零 DB 副作用、未碰服务器/.env。
+
 ### 12.3 #4 profile 结论（research-create-profile，只读＋离线测量）
 
 **一句话**：>20s 主因＝①慢上行传输大 base64 body ＋ ②**create 同步段里每张图一次串行视觉 LLM 读图**（案例未点明的隐藏大头）；③等锁**不是**因素。本地 decode/落盘/写锁/写库全 ms 级（20MB payload 全链仅 74ms）。180s 是合理宽裕上界但非硬保证。
