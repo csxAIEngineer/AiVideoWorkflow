@@ -59,8 +59,12 @@ def replace_figure_block(text, number, prompt):
     return "\n\n".join(chunks).strip() + "\n"
 
 
-def apply_saved_content(spec, body):
-    """Return a new spec with canvas edits. Raises ValueError when nothing applies."""
+def apply_saved_content(spec, body, locks=None):
+    """Return a new spec with canvas edits. Raises ValueError when nothing applies.
+
+    ``locks`` 透传给 ``_apply_shots`` 的 collect_steps（案例 5685c555d477：缺路线身份
+    会按默认包钳时长）；手里有项目目录的调用方读锁传入。
+    """
     if not isinstance(body, dict):
         raise ValueError("内容格式不对")
     spec = dict(spec or {})
@@ -75,7 +79,7 @@ def apply_saved_content(spec, body):
         spec = _apply_assets(spec, body.get("assets"))
         changed = True
     if "shots" in body:
-        spec = _apply_shots(spec, body.get("shots"))
+        spec = _apply_shots(spec, body.get("shots"), locks=locks)
         changed = True
     if not changed:
         raise ValueError("没有要保存的内容")
@@ -96,9 +100,12 @@ def persist_edits(folder, spec, body):
         _write_feed(folder, spec.get("feed") or "")
 
 
-def steps_to_invalidate(spec, node, target_id=""):
-    """Render steps whose output the edited node no longer matches."""
-    assets, shots = collect_steps(spec or {})
+def steps_to_invalidate(spec, node, target_id="", locks=None):
+    """Render steps whose output the edited node no longer matches.
+
+    ``locks`` 透传给 collect_steps：路线身份决定镜头时长的取数窗（案例 5685c555d477）。
+    """
+    assets, shots = collect_steps(spec or {}, locks=locks)
     node = str(node or "")
     if node == "script":
         return _image_steps(assets) + _video_steps(shots) + list(_TAIL)
@@ -182,17 +189,19 @@ def rerun_from(project_id, node, target_id="", video_submit_mode="generate"):
         if not rerun_ready(project, folder):
             raise RuntimeError("提示词还没写完，不能从这里重跑")
         spec = site.load_spec(project_id) or {}
-        _require_text(spec, node, target_id)
+        # 路线身份读一次，重跑链路的 collect_steps 全带上（案例 5685c555d477）。
+        locks = site.read_locks(folder)
+        _require_text(spec, node, target_id, locks=locks)
         if node in ("asset", "shot"):
             question = _render_question(site, project, spec)
             if question is not None:
                 return question
-        steps = steps_to_invalidate(spec, node, target_id)
+        steps = steps_to_invalidate(spec, node, target_id, locks=locks)
         resume = None
         if node in ("script", "storyboard"):
             resume = writing_resume(
                 (project.get("progress") or {}).get("pipeline") or {},
-                site.read_locks(folder),
+                locks,
                 node,
             )
         site.gate_for(project_id).resume()
@@ -283,10 +292,10 @@ def _sync_image_prompts(image, assets, edited_ids):
     return image
 
 
-def _apply_shots(spec, incoming):
+def _apply_shots(spec, incoming, locks=None):
     if not isinstance(incoming, list) or not incoming:
         raise ValueError("镜头格式不对")
-    _assets, shots = collect_steps(spec)
+    _assets, shots = collect_steps(spec, locks=locks)
     if not shots:
         raise ValueError("还没有镜头")
     known = {shot["id"]: index for index, shot in enumerate(shots)}
@@ -396,7 +405,7 @@ def _shot_steps(shots, target_id):
     return _video_steps(shots[index:]) + list(_TAIL)
 
 
-def _require_text(spec, node, target_id):
+def _require_text(spec, node, target_id, locks=None):
     if node == "script" and not str(spec.get("script") or "").strip():
         raise ValueError("提示词是空的")
     if node == "storyboard" and not str(spec.get("storyboard") or "").strip():
@@ -408,7 +417,7 @@ def _require_text(spec, node, target_id):
         if not str(asset.get("prompt") or "").strip():
             raise ValueError("提示词是空的")
     if node == "shot":
-        _assets, shots = collect_steps(spec)
+        _assets, shots = collect_steps(spec, locks=locks)
         shot = next((item for item in shots if item["id"] == target_id), None)
         if shot is None:
             raise ValueError("没有镜头 " + target_id)

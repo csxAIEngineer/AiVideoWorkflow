@@ -3901,7 +3901,78 @@ def _materials_from_params(params):
     return files
 
 
+# --- 案例 §7：幂等立项 -----------------------------------------------------------
+# 前端看门狗 abort ≠ 服务器没执行：大 payload 超时后用户重发同一份 brief，没有幂等键
+# 就会重复立项（线上同一 brief 4 个项目）。协议：params.client_nonce（别名 request_id）
+# 是客户端为「这一次提交」生成的一次性键；同键（同一登录身份）返回已建项目，不新建。
+# 缺键 → 完全走旧行为（旧客户端 / 小程序不受影响）。注册表是进程内存：
+# ThreadingHTTPServer 单进程多线程，一把锁足够；重启即失（重复提交都发生在同一运行期，
+# 跨重启去重不在本次最小修复范围，见案例修复报告残留风险）。
+_CREATE_NONCE_LOCK = threading.Lock()
+_CREATE_NONCES = OrderedDict()  # (owner_id, nonce) -> {"event": Event, "id": project_id|None}
+_CREATE_NONCE_MAX = 4096
+_CREATE_NONCE_WAIT_SECONDS = 120.0
+_CREATE_NONCE_MAX_LEN = 128
+
+
+def _create_nonce_key(params):
+    nonce = str(params.get("client_nonce") or params.get("request_id") or "").strip()
+    if not nonce:
+        return None
+    if len(nonce) > _CREATE_NONCE_MAX_LEN:
+        raise RpcError(400, "client_nonce 太长")
+    # 按登录身份隔离：A 的键不能命中 B 的项目（鉴权关闭时 owner 恒 None，与旧行为同格）。
+    owner = (_current_session("user") or {}).get("id") if _auth_active() else None
+    return (owner, nonce)
+
+
 def rpc_create_project(params):
+    key = _create_nonce_key(params)
+    if key is None:
+        return _create_project_once(params)
+    while True:
+        with _CREATE_NONCE_LOCK:
+            entry = _CREATE_NONCES.get(key)
+            first = entry is None
+            if first:
+                entry = {"event": threading.Event(), "id": None}
+                _CREATE_NONCES[key] = entry
+                # 有界注册表：只淘汰最旧的**已完成**条目，在飞条目不动。
+                while len(_CREATE_NONCES) > _CREATE_NONCE_MAX:
+                    for old_key, old in _CREATE_NONCES.items():
+                        if old is not entry and old["event"].is_set():
+                            del _CREATE_NONCES[old_key]
+                            break
+                    else:
+                        break
+        if first:
+            try:
+                view = _create_project_once(params)
+            except BaseException:
+                # 失败不毒化键：清掉条目并唤醒等待者，让同键重试能真正再建。
+                with _CREATE_NONCE_LOCK:
+                    if _CREATE_NONCES.get(key) is entry:
+                        del _CREATE_NONCES[key]
+                entry["event"].set()
+                raise
+            entry["id"] = view["id"]
+            entry["event"].set()
+            return view
+        # 同键后来者：首发还在做就等它做完（正是「前端 abort 后服务器继续做」的场景），
+        # 等到头拿同一个项目；等超时报 409 请用户稍后刷新确认，绝不另建一个。
+        if not entry["event"].wait(_CREATE_NONCE_WAIT_SECONDS):
+            raise RpcError(409, "同一次提交还在处理中，请稍后刷新列表确认")
+        project = read_project(entry["id"]) if entry["id"] else None
+        if project is not None:
+            return public_view(project)
+        # 首发失败（条目已被清）或项目已删除：清掉陈旧条目，回到循环重新立项。
+        with _CREATE_NONCE_LOCK:
+            if _CREATE_NONCES.get(key) is entry:
+                del _CREATE_NONCES[key]
+
+
+def _create_project_once(params):
+    """单次立项实现（原 rpc_create_project 主体，未改）；幂等包装见 rpc_create_project。"""
     brief = str(params.get("brief") or "").strip()
     if not brief and not params.get("start"):
         raise RpcError(400, "先选一个方向")

@@ -5,7 +5,12 @@ import re
 from end.locks import lock_brief
 from hint_contracts import HintContract, register
 
-_SCENE_HEAD = re.compile(r"^#{2,6}\s+(.+?)\s*$")
+# 场次标题认 H1～H6（案例 5685c555d477/d223f252c659 §8）：模型把场次写成单个 #
+# （`# EP001-SC01｜内·窑坊·夜（0s - 25s）`）时，旧口径 ^#{2,6} 抽不到场次 →
+# 分镜骨架 shots 为空 → 分镜门误报「无法从剧本抽出场次骨架」。放宽到 #{1,6}；
+# 「是不是场次」仍由 _is_scene_heading 判（须有场次 ID 或时间范围），所以普通
+# 文章 H1（无场次 ID/时间范围，如 `# 第001集｜皮肤卫士`）不会被当场次。
+_SCENE_HEAD = re.compile(r"^#{1,6}\s+(.+?)\s*$")
 _SCENE_ID = re.compile(r"(EP\d+[-_]?SC\d+|SC\d+|第\d+场|场\s*\d+)", re.I)
 _TIME_RANGE = re.compile(
     r"[（(]\s*(\d+(?:\.\d+)?)\s*s?\s*[-–—~至到]\s*(\d+(?:\.\d+)?)\s*s?\s*[)）]",
@@ -22,8 +27,11 @@ _STYLE_LINE = re.compile(
     r"(?m)^([ \t]*[-*]?[ \t]*(?:画风正文|STYLE_LOOK|画面风格)[ \t]*[:=：][ \t]*).+$"
 )
 _END_MARK = re.compile(r"(?m)^#{2,6}\s*本集结束\s*$")
+# 合规口径与 _SCENE_HEAD 同步认 H1（案例 §8）：形状仍是 EP-SC 场号｜地点时分
+# （起s - 止s），只放宽标题层级。注意消费点两类：_nonconforming_scene_headings
+# 拿整行（含 #）来 match；其余消费点统一前置 "## " 再 match，两种都兼容。
 _CONFORMING_HEADING = re.compile(
-    r"^#{2,6}\s+(EP\d+-SC\d+)\s*｜\s*.+?"
+    r"^#{1,6}\s+(EP\d+-SC\d+)\s*｜\s*.+?"
     r"[（(]\s*\d+(?:\.\d+)?\s*s\s*[-–—~至到]\s*\d+(?:\.\d+)?\s*s\s*[)）]\s*$",
     re.I,
 )
@@ -926,7 +934,8 @@ def script_skeleton_failures(text, skeleton):
                 )
             else:
                 errors.append(
-                    "场次标题不是锁定格式：%s。须为 ## EP001-SC01｜内·地点·日（0s - 15s）" % heading
+                    "场次标题不是锁定格式：%s。须为合规形状（机检认形状不认层级，## 或 # 均可，推荐 ##）："
+                    "## EP001-SC01｜内·地点·日（0s - 15s）" % heading
                 )
     if seconds not in (None, ""):
         durations = [

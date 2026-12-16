@@ -130,8 +130,10 @@ def effective_window(model=None, locks=None, total_seconds=None, facts=None):
 
     与 ``unit_window_for`` 同一个实现，只是名字点明「按锁值收窄过」：
     ``facts_for`` 用于**裁决**（拿不到就抛），本函数用于**取数**（拿不到给 ``{}``，调用方自己回落
-    ``pack_limit(locks=…)``）。为什么不能直接信 ``clip_limit``：锁值没登记进 ``alias_of`` 时它给的是
-    默认包那个数（实测 ``clip_limit("happywan-45") == 30``），路线窗就此被悄悄改写。
+    ``pack_limit(locks=…)``）。为什么不能直接信 ``clip_limit``：**拿不到路线身份**时它给的是
+    默认包那个数（实测 ``clip_limit() == 30``；P3 起 pack id 经 ``pack_index()`` 直认，
+    ``clip_limit("happywan-45") == 45``，但身份丢失/未登记仍落 30），路线窗就此被悄悄改写
+    （案例 5685c555d477）。窗永远从路线事实取，不拿兜底常数冒充。
     """
     return unit_window_for(model=model, locks=locks, total_seconds=total_seconds, facts=facts)
 
@@ -919,9 +921,11 @@ def evaluate_packing(cuts, seams=None, rows=None, facts=None, model=None, locks=
 def dp_fallback_groups(rows, facts=None, model=None, locks=None, total_seconds=None):
     """只在 ``packing.fallback == "dp"`` 时调用（L3）：老算法继续出片，但窗显式来自路线事实。
 
-    **必须显式传窗**（``limit`` / ``target_max`` / ``merge_limit`` / ``minimum``）：``clip_limit``
-    只在锁值登记进 ``alias_of`` 时才落到包上，而 ``happywan-45`` 的 ``alias_of`` 是空表
-    （``locks.clip_limit("happywan-45") == 30`` 实测），只透传 ``locks`` 兜不住这条路线。
+    **必须显式传窗**（``limit`` / ``target_max`` / ``merge_limit`` / ``minimum``）：窗从
+    路线事实（``effective_window``）取，不回头裸问 ``clip_limit``——**拿不到路线身份**时
+    ``clip_limit`` 落回默认包 30（实测；P3 起 pack id 直认 ``happywan-45`` → 45，但身份
+    丢失/锁值未登记进 ``alias_of`` 仍落 30），只透传 ``locks`` 兜不住身份丢失那条路
+    （案例 5685c555d477）。
     ``locks`` 同时传下去：空槽 ``""`` 经 ``alias_of`` 命中 ``wan3-30`` = 30，不改变现网行为。
     """
     seconds = durations_of(normalize_rows(rows or []))

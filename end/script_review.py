@@ -777,7 +777,7 @@ def planned_image_texts(asset, template=None):
     return texts
 
 
-def planned_video_text(spec, shot, index, template=None, soundtrack="off", user_image_ids=(), has_tail=None, continuity=""):
+def planned_video_text(spec, shot, index, template=None, soundtrack="off", user_image_ids=(), has_tail=None, continuity="", locks=None):
     """Clip prompt for one tail state. ``has_tail`` defaults to later shots only.
 
     ``continuity`` selects the policy variant: ``extend`` submits as reference and
@@ -793,7 +793,7 @@ def planned_video_text(spec, shot, index, template=None, soundtrack="off", user_
         mode = "first_frame"
     elif continuity == "extend":
         mode = "reference"
-    _assets, shots = _assets_shots(spec)
+    _assets, shots = _assets_shots(spec, locks=locks)
     spoken = _shot_spoken(spec, shots, index)
     return delivery_prompt(
         shot,
@@ -823,7 +823,7 @@ def _payload(text, binding):
     return {"text": text, "binding": binding, "hash": content_hash(blob)}
 
 
-def video_payloads(spec, shot, index, template=None, soundtrack="off", user_image_ids=()):
+def video_payloads(spec, shot, index, template=None, soundtrack="off", user_image_ids=(), locks=None):
     """Both tail states for a later shot, plus the continuity-policy variants.
 
     Shot 1 has no previous frame. A later temporal shot may submit as ``extend``
@@ -838,7 +838,7 @@ def video_payloads(spec, shot, index, template=None, soundtrack="off", user_imag
         continuity_caps,
     )
 
-    _assets, shots = _assets_shots(spec)
+    _assets, shots = _assets_shots(spec, locks=locks)
     flags = (False, True) if index else (False,)
     rows = []
     images = list((shot or {}).get("images") or [])
@@ -853,6 +853,7 @@ def video_payloads(spec, shot, index, template=None, soundtrack="off", user_imag
             soundtrack=soundtrack,
             user_image_ids=user_image_ids,
             has_tail=has_tail,
+            locks=locks,
         )
         rows.append(_payload(text, _binding(
             shot.get("id"),
@@ -871,6 +872,7 @@ def video_payloads(spec, shot, index, template=None, soundtrack="off", user_imag
                 text = planned_video_text(
                     spec, shot, index, template=template, soundtrack=soundtrack,
                     user_image_ids=user_image_ids, has_tail=False, continuity="extend",
+                    locks=locks,
                 )
                 rows.append(_payload(text, _binding(
                     shot.get("id"), "reference", False, images, "",
@@ -878,6 +880,7 @@ def video_payloads(spec, shot, index, template=None, soundtrack="off", user_imag
             text = planned_video_text(
                 spec, shot, index, template=template, soundtrack=soundtrack,
                 user_image_ids=user_image_ids, has_tail=True, continuity="first_frame",
+                locks=locks,
             )
             rows.append(_payload(text, _binding(
                 shot.get("id"), "first_frame", True, images, tail_from,
@@ -885,10 +888,25 @@ def video_payloads(spec, shot, index, template=None, soundtrack="off", user_imag
     return rows
 
 
-def _assets_shots(spec):
+def _assets_shots(spec, locks=None):
     from end.workflow_from_spec import collect_steps
 
-    return collect_steps(spec)
+    # 案例 5685c555d477：collect_steps 缺路线身份会按默认包钳时长（2→4 / 45→30）。
+    return collect_steps(spec, locks=locks)
+
+
+def _folder_locks(folder):
+    """项目目录 → 路线锁；读不到给 {}（显式降级，与 render_loop._read_locks_safe 同口径）。
+
+    带 folder 的审查入口（technical_generation_block / record_generation_technical）
+    在这一层把身份补进 generation_bundle，调用方（server / render_loop）不必改。
+    """
+    try:
+        from end.locks import read_locks
+
+        return read_locks(folder) or {}
+    except Exception:      # noqa: BLE001（锁读不到 = 显式降级，不在审查中途炸）
+        return {}
 
 
 def disk_source_hash(folder, brief=""):
@@ -911,10 +929,14 @@ def disk_source_hash(folder, brief=""):
     return content_hash(blob)
 
 
-def generation_bundle(spec, template=None, soundtrack="off", user_ids_for=None):
-    """Final image and video prompts, plus the manuscript they must follow."""
+def generation_bundle(spec, template=None, soundtrack="off", user_ids_for=None, locks=None):
+    """Final image and video prompts, plus the manuscript they must follow.
+
+    ``locks`` 是路线身份：带项目目录的调用方（technical_generation_block /
+    record_generation_technical）读锁传入，collect_steps 不再落回默认包（案例 5685c555d477）。
+    """
     spec = spec or {}
-    assets, shots = _assets_shots(spec)
+    assets, shots = _assets_shots(spec, locks=locks)
     user_ids_for = user_ids_for or (lambda _shot, _index: ())
     items = []
     for asset in assets:
@@ -936,6 +958,7 @@ def generation_bundle(spec, template=None, soundtrack="off", user_ids_for=None):
             template=template,
             soundtrack=soundtrack,
             user_image_ids=user_ids_for(shot, index),
+            locks=locks,
         ):
             items.append({
                 "kind": "video",
@@ -971,7 +994,8 @@ def technical_generation_block(folder, spec=None, brief="", template=None, sound
             "owner": "feed",
             "technical": True,
         }
-    items, _manuscript = generation_bundle(spec, template, soundtrack, user_ids_for)
+    items, _manuscript = generation_bundle(spec, template, soundtrack, user_ids_for,
+                                           locks=_folder_locks(folder))
     if not items:
         return {
             "ok": False,
@@ -1010,7 +1034,8 @@ def record_generation_technical(folder, spec=None, brief="", template=None, soun
     folder = Path(folder)
     spec = _spec(folder, spec)
     script, _clash = current_script(folder, spec)
-    items, manuscript = generation_bundle(spec, template, soundtrack, user_ids_for)
+    items, manuscript = generation_bundle(spec, template, soundtrack, user_ids_for,
+                                          locks=_folder_locks(folder))
     source_hash = disk_source_hash(folder, brief)
     state = load_reviews(folder)
     previous = state.get("delivery")
@@ -1118,7 +1143,9 @@ def authorize_video_submit(folder, shot_id, has_tail, user_image_ids=(), templat
 
     def build():
         spec = _spec(folder, None)
-        _assets, shots = _assets_shots(spec)
+        # 提交授权与快照侧同口径带路线身份（案例 5685c555d477），两侧取数窗一致。
+        locks = _folder_locks(folder)
+        _assets, shots = _assets_shots(spec, locks=locks)
         index = next((i for i, shot in enumerate(shots) if shot.get("id") == shot_id), None)
         if index is None:
             raise GenerationBlocked("磁盘上没有镜头 %s" % shot_id, {"ok": False, "owner": "feed", "reason": "没有这个镜头"})
@@ -1132,6 +1159,7 @@ def authorize_video_submit(folder, shot_id, has_tail, user_image_ids=(), templat
             user_image_ids=user_image_ids,
             has_tail=bool(has_tail),
             continuity=continuity,
+            locks=locks,
         )
         assert_generation_prompt(folder, text)
         from end.render_loop import choose_video_mode
@@ -1178,7 +1206,7 @@ def authorize_image_submit(folder, asset_id, reference, template=None, brief="",
 
     def build():
         spec = _spec(folder, None)
-        assets, _shots = _assets_shots(spec)
+        assets, _shots = _assets_shots(spec, locks=_folder_locks(folder))
         asset = next((item for item in assets if item.get("id") == asset_id), None)
         if asset is None:
             raise GenerationBlocked("磁盘上没有资产 %s" % asset_id, {"ok": False, "owner": "asset", "reason": "没有这个资产"})
@@ -1225,7 +1253,8 @@ def _video_lease_current(folder, lease):
     if disk_source_hash(folder, lease.get("brief") or "") != lease.get("source_hash"):
         return False
     spec = _spec(folder, None)
-    _assets, shots = _assets_shots(spec)
+    locks = _folder_locks(folder)
+    _assets, shots = _assets_shots(spec, locks=locks)
     shot_id = lease.get("step_id")
     index = next((i for i, shot in enumerate(shots) if shot.get("id") == shot_id), None)
     if index is None:
@@ -1240,6 +1269,7 @@ def _video_lease_current(folder, lease):
         user_image_ids=lease.get("user_image_ids") or (),
         has_tail=bool(lease.get("has_tail")),
         continuity=continuity,
+        locks=locks,
     )
     from end.render_loop import choose_video_mode
 
@@ -1263,7 +1293,7 @@ def _image_lease_current(folder, lease):
     from end.render_loop import image_prompt
 
     spec = _spec(folder, None)
-    assets, _shots = _assets_shots(spec)
+    assets, _shots = _assets_shots(spec, locks=_folder_locks(folder))
     asset = next((item for item in assets if item.get("id") == lease.get("step_id")), None)
     if asset is None:
         return False

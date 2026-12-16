@@ -81,9 +81,14 @@ def prepare_image_node(spec, locked_ids=None, items=None, policy=None):
     return spec
 
 
-def video_nodes(spec, soundtrack="off"):
-    """One required Image-Node, then one node per shot, plus the other functions."""
-    assets, shots = collect_steps(spec or {})
+def video_nodes(spec, soundtrack="off", locks=None):
+    """One required Image-Node, then one node per shot, plus the other functions.
+
+    ``locks`` 是路线身份：手里有项目目录的调用方应 ``read_locks(folder)`` 传进来
+    （案例 5685c555d477：collect_steps 缺身份会按默认包钳时长）。不传时沿用
+    ``assemble_steps`` 对 ``spec["locks"]`` 的兜底，行为与改前一致。
+    """
+    assets, shots = collect_steps(spec or {}, locks=locks)
     by_id = {asset["id"]: asset for asset in assets}
     nodes = [
         _function("script", "提示词"),

@@ -520,7 +520,13 @@ def accept_clip_duration(loop, shot, path, spec=None):
 
 def run_cloud_pipeline(spec, work_dir, on_progress=None):
     """workflow0 stills one-by-one, then workflow1 clips one-by-one, then local join."""
-    assets, shots = collect_steps(spec)
+    # 案例 5685c555d477：提交链路必须带路线身份——collect_steps 拿不到 locks 时落回默认包，
+    # 分镜秒数按错误窗口钳（45→30、2→4）。与 render_loop 的重读路径同一条口径
+    # （_read_locks_safe：锁文件缺失 = 显式降级 {}，不在出片中途炸）。
+    from end.render_loop import _read_locks_safe
+
+    project_locks = _read_locks_safe(work_dir) if work_dir else {}
+    assets, shots = collect_steps(spec, locks=project_locks)
     if not assets or not shots:
         raise ValueError("没有可用的资产图或镜头")
     assets = ordered_assets(assets)
