@@ -907,15 +907,16 @@ _DURATION_RANGE = re.compile(
 )
 # An explicit total wins over everything. Three forms are recognised: a clock
 # 「总时长 2:55」 (mm:ss, optionally h:mm:ss), a compound 「总时长 2分55秒」
-# (minutes + seconds), and a number whose unit is mandatory, so 「共4个」 (a
-# count, not a duration) can never be read as seconds. The clock form only
-# matches right after a total label, so an aspect ratio like 9:16 elsewhere in
-# the brief is never a duration. A trailing 「:数字」 (e.g. 「2:55:99」) makes
-# the whole clock invalid instead of reading the mm:ss prefix.
+# (minutes + seconds; the seconds unit may be 秒 or s, 「2分55s」), and a number
+# whose unit is mandatory, so 「共4个」 (a count, not a duration) can never be
+# read as seconds. The clock form only matches right after a total label, so
+# an aspect ratio like 9:16 elsewhere in the brief is never a duration. A
+# trailing digit or colon (e.g. 「2:55:99」, 「2:5599」, 「2:55:」) makes the
+# whole clock invalid instead of reading the mm:ss prefix.
 _TOTAL_LABEL = re.compile(
     r"(?:总时长|全长|总计|共)\s*[:：]?\s*"
-    r"(?:(\d{1,3}):([0-5]\d)(?::([0-5]\d))?(?![:：]\d)"
-    r"|(\d+(?:\.\d+)?)\s*(?:分钟|分)\s*(\d+(?:\.\d+)?)\s*秒"
+    r"(?:(\d{1,3}):([0-5]\d)(?::([0-5]\d))?(?![\d:：])"
+    r"|(\d+(?:\.\d+)?)\s*(?:分钟|分)\s*(\d+(?:\.\d+)?)\s*(?:秒|s)"
     r"|(\d+(?:\.\d+)?)\s*(分钟|分|秒|s))",
     re.I,
 )
@@ -971,7 +972,7 @@ def explicit_duration_seconds(text):
     if labeled:
         unit = _norm_unit(labeled.group(2))
         if unit in ("分钟", "分"):
-            tail = re.match(r"\s*(\d+(?:\.\d+)?)\s*秒", raw[labeled.end():])
+            tail = re.match(r"\s*(\d+(?:\.\d+)?)\s*(?:秒|s)", raw[labeled.end():])
             if tail:
                 # 「时长 2分55秒」: the seconds tail adds to the minutes.
                 return _compound_seconds(labeled.group(1), tail.group(1))
@@ -989,7 +990,7 @@ def explicit_duration_seconds(text):
     # A bare compound 「2分55秒」 reads minutes + seconds; try it before the
     # single-unit form at each position so the leftmost duration still wins.
     found = re.search(
-        r"(?<![\d:.])(?:(\d+(?:\.\d+)?)\s*(?:分钟|分)\s*(\d+(?:\.\d+)?)\s*秒"
+        r"(?<![\d:.])(?:(\d+(?:\.\d+)?)\s*(?:分钟|分)\s*(\d+(?:\.\d+)?)\s*(?:秒|s)"
         r"|(\d+(?:\.\d+)?)\s*(分钟|秒))",
         stripped,
     )
