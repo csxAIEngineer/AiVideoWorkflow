@@ -1,0 +1,180 @@
+[
+  {
+    "name": "dialogue_speed",
+    "category": "speed",
+    "is_real_violation": true,
+    "nc_detected": true,
+    "nc_errors": 1,
+    "nc_warnings": 1,
+    "cc_detected": false,
+    "cc_violations": 0,
+    "nc_rules": [
+      "dialogue_speed"
+    ],
+    "cc_rules": []
+  },
+  {
+    "name": "duration_over",
+    "category": "duration",
+    "is_real_violation": true,
+    "nc_detected": true,
+    "nc_errors": 1,
+    "nc_warnings": 1,
+    "cc_detected": false,
+    "cc_violations": 0,
+    "nc_rules": [
+      "duration_max"
+    ],
+    "cc_rules": []
+  },
+  {
+    "name": "state_cause_order",
+    "category": "causal",
+    "is_real_violation": true,
+    "nc_detected": true,
+    "nc_errors": 1,
+    "nc_warnings": 1,
+    "cc_detected": false,
+    "cc_violations": 0,
+    "nc_rules": [
+      "transition_cause_order"
+    ],
+    "cc_rules": []
+  },
+  {
+    "name": "continuous_location",
+    "category": "continuity",
+    "is_real_violation": true,
+    "nc_detected": true,
+    "nc_errors": 1,
+    "nc_warnings": 1,
+    "cc_detected": false,
+    "cc_violations": 0,
+    "nc_rules": [
+      "continuous_location_mismatch"
+    ],
+    "cc_rules": []
+  },
+  {
+    "name": "first_shot_continuous",
+    "category": "continuity",
+    "is_real_violation": true,
+    "nc_detected": true,
+    "nc_errors": 1,
+    "nc_warnings": 1,
+    "cc_detected": false,
+    "cc_violations": 0,
+    "nc_rules": [
+      "first_shot_continuous"
+    ],
+    "cc_rules": []
+  },
+  {
+    "name": "missing_ref",
+    "category": "schema",
+    "is_real_violation": true,
+    "nc_detected": true,
+    "nc_errors": 1,
+    "nc_warnings": 1,
+    "cc_detected": false,
+    "cc_violations": 0,
+    "nc_rules": [
+      "char_ref_missing"
+    ],
+    "cc_rules": []
+  },
+  {
+    "name": "costume_change",
+    "category": "costume",
+    "is_real_violation": true,
+    "nc_detected": true,
+    "nc_errors": 3,
+    "nc_warnings": 1,
+    "cc_detected": true,
+    "cc_violations": 2,
+    "nc_rules": [
+      "costume_change",
+      "costume_change",
+      "costume_change"
+    ],
+    "cc_rules": [
+      "pass2_costume_wardrobe",
+      "pass2_costume_wardrobe"
+    ]
+  },
+  {
+    "name": "prop_destroyed_intact",
+    "category": "prop_state",
+    "is_real_violation": true,
+    "nc_detected": true,
+    "nc_errors": 1,
+    "nc_warnings": 1,
+    "cc_detected": true,
+    "cc_violations": 2,
+    "nc_rules": [
+      "prop_destroyed_intact"
+    ],
+    "cc_rules": [
+      "pass2_prop_state",
+      "pass2_prop_state"
+    ]
+  },
+  {
+    "name": "weather_conflict",
+    "category": "weather",
+    "is_real_violation": true,
+    "nc_detected": true,
+    "nc_errors": 1,
+    "nc_warnings": 1,
+    "cc_detected": true,
+    "cc_violations": 1,
+    "nc_rules": [
+      "weather_location_conflict"
+    ],
+    "cc_rules": [
+      "pass2_weather_location"
+    ]
+  },
+  {
+    "name": "identity_orientation",
+    "category": "identity",
+    "is_real_violation": true,
+    "nc_detected": true,
+    "nc_errors": 1,
+    "nc_warnings": 1,
+    "cc_detected": true,
+    "cc_violations": 1,
+    "nc_rules": [
+      "identity_orientation"
+    ],
+    "cc_rules": [
+      "pass2_identity_orientation"
+    ]
+  },
+  {
+    "name": "adjacent_same_char_hardcut",
+    "category": "adjacent",
+    "is_real_violation": false,
+    "nc_detected": false,
+    "nc_errors": 0,
+    "nc_warnings": 1,
+    "cc_detected": false,
+    "cc_violations": 0,
+    "nc_rules": [],
+    "cc_rules": []
+  },
+  {
+    "name": "transition_missing_shot",
+    "category": "causal",
+    "is_real_violation": true,
+    "nc_detected": true,
+    "nc_errors": 1,
+    "nc_warnings": 1,
+    "cc_detected": false,
+    "cc_violations": 0,
+    "nc_rules": [
+      "transition_shot_missing"
+    ],
+    "cc_rules": []
+  }
+]

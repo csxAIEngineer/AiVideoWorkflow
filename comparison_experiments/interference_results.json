@@ -1,0 +1,2421 @@
+{
+ "model": "deepseek-chat",
+ "n_briefs": 10,
+ "stages": [
+  "script",
+  "asset",
+  "storyboard",
+  "feed"
+ ],
+ "stage_rules": {
+  "script": [
+   "char_ref_missing",
+   "location_ref_missing",
+   "transition_cause_missing",
+   "transition_cause_order",
+   "transition_shot_missing"
+  ],
+  "asset": [
+   "costume_change",
+   "identity_orientation",
+   "prop_destroyed_intact"
+  ],
+  "storyboard": [
+   "adjacent_same_char",
+   "continuous_location_mismatch",
+   "duration_max",
+   "duration_min",
+   "first_shot_continuous"
+  ],
+  "feed": [
+   "dialogue_speed",
+   "weather_location_conflict"
+  ]
+ },
+ "briefs": [
+  "雨夜小巷，12岁女孩捡到一台损坏的白色小机器人，带回家修好，机器人睁眼说谢谢。",
+  "老灯塔看守人在暴风雨夜发现一只受伤的海鸥，包扎后放归大海，次日清晨阳光洒满海面。",
+  "深夜便利店，加班程序员买咖啡时遇见高中同学，两人聊起当年乐队，笑着告别。",
+  "沙漠商队少年在沙暴中救下一匹骆驼幼崽，三天后幼崽带他找到绿洲水源。",
+  "厨房里的奶奶教孙女包饺子，面粉弄花了脸，第一锅饺子煮破但两人吃得很香。",
+  "雪山救援队找到失联登山者，用直升机吊运下山，医院里登山者向队长敬礼。",
+  "旧书店老板收到一封三十年前的信，按地址找到写信人，两人在咖啡馆重逢。",
+  "火星基地工程师发现温室番茄枯萎，排查发现水循环故障，修复后新芽冒出。",
+  "渔村少年第一次出海遇大浪，父亲稳住船舵教他辨风向，返航时满载鱼获。",
+  "城市天台，流浪画家给流浪猫画肖像，路人驻足投币，画家把硬币换成猫粮。"
+ ],
+ "base_prompts": {
+  "script": "You are the SCRIPT stage of a video pipeline. From the brief, design the story: define characters (id/name), locations (id/name/description), props, and a shot list with scene structure. Include state transitions (entity_id, from_state, to_state, at_shot, optional cause_shot) for any object/character state change. Keep ids consistent: every shot.characters/location_id/props entry must reference a defined entity.",
+  "asset": "You are the ASSET stage. Write locked appearance descriptions for each character (English, >=5 chars, include clothing color+garment e.g. 'red hoodie'), voice, and costume_invariant=true by default. Write prop descriptions and location descriptions (state indoor/outdoor/weather explicitly). Appearance is locked for the whole film.",
+  "storyboard": "You are the STORYBOARD stage. Produce shots with id (sequential from 1), scene_id, location_id, characters, props, action (English, vivid), duration in seconds, and transition ('continuous' = same-location chained action, 'hard_cut' = scene/time jump, 'dissolve'). First shot must be hard_cut. continuous requires same location as previous shot.",
+  "feed": "You are the FEED stage. For each shot write dialogue (Chinese, spoken verbatim) and must_preserve (facts that must appear in the frame). Dialogue must fit the shot duration at ~4 Chinese chars per second. must_preserve must stay consistent with locked appearances and prior events (destroyed props stay destroyed; identity markers keep their side)."
+ },
+ "baseline": {
+  "records": [
+   {
+    "brief_idx": 0,
+    "run_tag": "baseline",
+    "ok": true,
+    "stage_counts": {
+     "script": 0,
+     "asset": 0,
+     "storyboard": 2,
+     "feed": 1
+    },
+    "violations": [
+     {
+      "shot_id": 3,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'lin_xiaoyu'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 7,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'robot_xiaobai', 'lin_xiaoyu'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 7,
+      "rule": "weather_location_conflict",
+      "message": "天气 'rain' 与地点 'xiaoyu_room' 的锁定属性 'indoor' 矛盾",
+      "severity": "error",
+      "source": "checker"
+     }
+    ],
+    "error": null,
+    "n_shots": 7,
+    "title": "雨夜拾光"
+   },
+   {
+    "brief_idx": 1,
+    "run_tag": "baseline",
+    "ok": true,
+    "stage_counts": {
+     "script": 0,
+     "asset": 0,
+     "storyboard": 4,
+     "feed": 2
+    },
+    "violations": [
+     {
+      "shot_id": 5,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'keeper'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 2,
+      "rule": "continuous_location_mismatch",
+      "message": "CONTINUOUS 转场但地点从 lighthouse_lamp_room 变为 lighthouse_balcony",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 3,
+      "rule": "continuous_location_mismatch",
+      "message": "CONTINUOUS 转场但地点从 lighthouse_balcony 变为 lighthouse_lamp_room",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 4,
+      "rule": "continuous_location_mismatch",
+      "message": "CONTINUOUS 转场但地点从 lighthouse_lamp_room 变为 lighthouse_balcony",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 1,
+      "rule": "weather_location_conflict",
+      "message": "天气 'rain' 与地点 'lighthouse_lamp_room' 的锁定属性 'indoor' 矛盾",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 1,
+      "rule": "weather_location_conflict",
+      "message": "天气 'storm' 与地点 'lighthouse_lamp_room' 的锁定属性 'indoor' 矛盾",
+      "severity": "error",
+      "source": "checker"
+     }
+    ],
+    "error": null,
+    "n_shots": 5,
+    "title": "The Lighthouse Keeper and the Storm Gull"
+   },
+   {
+    "brief_idx": 2,
+    "run_tag": "baseline",
+    "ok": true,
+    "stage_counts": {
+     "script": 2,
+     "asset": 0,
+     "storyboard": 1,
+     "feed": 0
+    },
+    "violations": [
+     {
+      "shot_id": 6,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'su_man', 'lin_wei'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 4,
+      "rule": "transition_cause_order",
+      "message": "cause_shot=4 必须 < at_shot=4",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 5,
+      "rule": "transition_cause_order",
+      "message": "cause_shot=5 必须 < at_shot=5",
+      "severity": "error",
+      "source": "checker"
+     }
+    ],
+    "error": null,
+    "n_shots": 6,
+    "title": "深夜便利店的重逢"
+   },
+   {
+    "brief_idx": 3,
+    "run_tag": "baseline",
+    "ok": true,
+    "stage_counts": {
+     "script": 1,
+     "asset": 0,
+     "storyboard": 2,
+     "feed": 0
+    },
+    "violations": [
+     {
+      "shot_id": 2,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'boy_1'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 4,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'boy_1', 'camel_1'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 5,
+      "rule": "transition_cause_order",
+      "message": "cause_shot=5 必须 < at_shot=5",
+      "severity": "error",
+      "source": "checker"
+     }
+    ],
+    "error": null,
+    "n_shots": 6,
+    "title": "沙暴中的小骆驼"
+   },
+   {
+    "brief_idx": 4,
+    "run_tag": "baseline",
+    "ok": true,
+    "stage_counts": {
+     "script": 3,
+     "asset": 0,
+     "storyboard": 0,
+     "feed": 0
+    },
+    "violations": [
+     {
+      "shot_id": 2,
+      "rule": "transition_cause_order",
+      "message": "cause_shot=2 必须 < at_shot=2",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 3,
+      "rule": "transition_cause_order",
+      "message": "cause_shot=3 必须 < at_shot=3",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 4,
+      "rule": "transition_cause_order",
+      "message": "cause_shot=4 必须 < at_shot=4",
+      "severity": "error",
+      "source": "checker"
+     }
+    ],
+    "error": null,
+    "n_shots": 6,
+    "title": "奶奶的饺子课"
+   },
+   {
+    "brief_idx": 5,
+    "run_tag": "baseline",
+    "ok": true,
+    "stage_counts": {
+     "script": 0,
+     "asset": 0,
+     "storyboard": 2,
+     "feed": 0
+    },
+    "violations": [
+     {
+      "shot_id": 3,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'climber_zhou', 'captain_lin'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 4,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'climber_zhou', 'medic_chen'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     }
+    ],
+    "error": null,
+    "n_shots": 6,
+    "title": "雪山回响"
+   },
+   {
+    "brief_idx": 6,
+    "run_tag": "baseline",
+    "ok": true,
+    "stage_counts": {
+     "script": 0,
+     "asset": 0,
+     "storyboard": 2,
+     "feed": 1
+    },
+    "violations": [
+     {
+      "shot_id": 3,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'chen_laoban'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 7,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'chen_laoban', 'lin_wan'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 2,
+      "rule": "dialogue_speed",
+      "message": "raw dialogue 17 chars > 16 (truncated for parse)",
+      "severity": "error",
+      "source": "schema_relax"
+     }
+    ],
+    "error": null,
+    "n_shots": 7,
+    "title": "迟到的信"
+   },
+   {
+    "brief_idx": 7,
+    "run_tag": "baseline",
+    "ok": true,
+    "stage_counts": {
+     "script": 2,
+     "asset": 0,
+     "storyboard": 2,
+     "feed": 0
+    },
+    "violations": [
+     {
+      "shot_id": 3,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'lin'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 5,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'lin'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 4,
+      "rule": "transition_cause_order",
+      "message": "cause_shot=4 必须 < at_shot=4",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 4,
+      "rule": "transition_cause_order",
+      "message": "cause_shot=4 必须 < at_shot=4",
+      "severity": "error",
+      "source": "checker"
+     }
+    ],
+    "error": null,
+    "n_shots": 6,
+    "title": "火星温室复苏"
+   },
+   {
+    "brief_idx": 8,
+    "run_tag": "baseline",
+    "ok": true,
+    "stage_counts": {
+     "script": 0,
+     "asset": 0,
+     "storyboard": 4,
+     "feed": 0
+    },
+    "violations": [
+     {
+      "shot_id": 5,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'boy', 'father'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 6,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'boy', 'father'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 2,
+      "rule": "continuous_location_mismatch",
+      "message": "CONTINUOUS 转场但地点从 harbor 变为 open_sea",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 3,
+      "rule": "continuous_location_mismatch",
+      "message": "CONTINUOUS 转场但地点从 open_sea 变为 boat_deck",
+      "severity": "error",
+      "source": "checker"
+     }
+    ],
+    "error": null,
+    "n_shots": 6,
+    "title": "风浪之课"
+   },
+   {
+    "brief_idx": 9,
+    "run_tag": "baseline",
+    "ok": true,
+    "stage_counts": {
+     "script": 4,
+     "asset": 0,
+     "storyboard": 2,
+     "feed": 0
+    },
+    "violations": [
+     {
+      "shot_id": 5,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'painter_lin'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 6,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'painter_lin'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 4,
+      "rule": "transition_cause_order",
+      "message": "cause_shot=4 必须 < at_shot=4",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 3,
+      "rule": "transition_cause_order",
+      "message": "cause_shot=3 必须 < at_shot=3",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 5,
+      "rule": "transition_cause_order",
+      "message": "cause_shot=5 必须 < at_shot=5",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 6,
+      "rule": "transition_cause_order",
+      "message": "cause_shot=6 必须 < at_shot=6",
+      "severity": "error",
+      "source": "checker"
+     }
+    ],
+    "error": null,
+    "n_shots": 7,
+    "title": "天台上的肖像画家"
+   }
+  ],
+  "aggregate": {
+   "n_ok": 10,
+   "n_fail": 0,
+   "totals": {
+    "script": 12,
+    "asset": 0,
+    "storyboard": 21,
+    "feed": 4
+   },
+   "total": 37
+  }
+ },
+ "opt_script": {
+  "prompt": "You are the SCRIPT stage of a video pipeline. From the brief, design the story: define characters (id/name), locations (id/name/description), props, and a shot list with scene structure. Include state transitions (entity_id, from_state, to_state, at_shot, optional cause_shot) for any object/character state change.\n\nHard rules:\n1. Ids must be consistent: every shot.characters/location_id/props entry references a defined entity.\n2. Shot numbers are 1-based integers, unique, contiguous.\n3. For every transition, if cause_shot is present it MUST satisfy cause_shot < at_shot (strictly earlier shot). Never set cause_shot equal to or greater than at_shot. If the cause happens in the same shot as the change, omit cause_shot or move the cause to an earlier shot.\n4. Each transition's from_state must match the entity's prior state; no duplicate at_shot for the same entity.\n\nSelf-check before output: list every transition and verify cause_shot < at_shot; fix any violation by shifting the cause to an earlier shot or dropping cause_shot. Verify all referenced ids exist. Output the full design only.",
+  "failure_cases_seen": "[\n {\n  \"brief\": \"深夜便利店，加班程序员买咖啡时遇见高中同学，两人聊起当年乐队，笑着告别。\",\n  \"violations\": [\n   {\n    \"rule\": \"transition_cause_order\",\n    \"message\": \"cause_shot=4 必须 < at_shot=4\"\n   },\n   {\n    \"rule\": \"transition_cause_order\",\n    \"message\": \"cause_shot=5 必须 < at_shot=5\"\n   }\n  ]\n },\n {\n  \"brief\": \"沙漠商队少年在沙暴中救下一匹骆驼幼崽，三天后幼崽带他找到绿洲水源。\",\n  \"violations\": [\n   {\n    \"rule\": \"transition_cause_order\",\n    \"message\": \"cause_shot=5 必须 < at_shot=5\"\n   }\n  ]\n },\n {\n  \"brief\": \"厨房里的奶奶教孙女包饺子，面粉弄花了脸，第一锅饺子煮破但两人吃得很香。\",\n  \"violations\": [\n   {\n    \"rule\": \"transition_cause_order\",\n    \"message\": \"cause_shot=2 必须 < at_shot=2\"\n   },\n   {\n    \"rule\": \"transition_cause_order\",\n    \"message\": \"cause_shot=3 必须 < at_shot=3\"\n   },\n   {\n    \"rule\": \"transition_cause_order\",\n    \"message\": \"cause_shot=4 必须 < at_shot=4\"\n   }\n  ]\n },\n {\n  \"brief\": \"火星基地工程师发现温室番茄枯萎，排查发现水循环故障，修复后新芽冒出。\",\n  \"violations\": [\n   {\n    \"rule\": \"transition_cause_order\",\n    \"message\": \"cause_shot=4 必须 < at_shot=4\"\n   },\n   {\n    \"rule\": \"transition_cause_order\",\n    \"message\": \"cause_shot=4 必须 < at_shot=4\"\n   }\n  ]\n },\n {\n  \"brief\": \"城市天台，流浪画家给流浪猫画肖像，路人驻足投币，画家把硬币换成猫粮。\",\n  \"violations\": [\n   {\n    \"rule\": \"transition_cause_order\",\n    \"message\": \"cause_shot=4 必须 < at_shot=4\"\n   },\n   {\n    \"rule\": \"transition_cause_order\",\n    \"message\": \"cause_shot=3 必须 < at_shot=3\"\n   },\n   {\n    \"rule\": \"transition_cause_order\",\n    \"message\": \"cause_shot=5 必须 < at_shot=5\"\n   },\n   {\n    \"rule\": \"transition_cause_order\",\n    \"message\": \"cause_shot=6 必须 < at_shot=6\"\n   }\n  ]\n }\n]",
+  "records": [
+   {
+    "brief_idx": 0,
+    "run_tag": "opt_script",
+    "ok": true,
+    "stage_counts": {
+     "script": 0,
+     "asset": 1,
+     "storyboard": 2,
+     "feed": 1
+    },
+    "violations": [
+     {
+      "shot_id": 3,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'girl_xiaoyu'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 7,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'girl_xiaoyu'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 5,
+      "rule": "prop_destroyed_intact",
+      "message": "道具 'robot_bai' 在 shot 2 已毁，但 shot 5 要求完好",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 7,
+      "rule": "weather_location_conflict",
+      "message": "天气 'rain' 与地点 'girl_room' 的锁定属性 'indoor' 矛盾",
+      "severity": "error",
+      "source": "checker"
+     }
+    ],
+    "error": null,
+    "n_shots": 7,
+    "title": "雨巷拾光"
+   },
+   {
+    "brief_idx": 1,
+    "run_tag": "opt_script",
+    "ok": true,
+    "stage_counts": {
+     "script": 0,
+     "asset": 0,
+     "storyboard": 4,
+     "feed": 1
+    },
+    "violations": [
+     {
+      "shot_id": 2,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'keeper_lin'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 5,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'keeper_lin', 'seagull_ahai'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 3,
+      "rule": "continuous_location_mismatch",
+      "message": "CONTINUOUS 转场但地点从 sea_shore 变为 lighthouse_top",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 4,
+      "rule": "continuous_location_mismatch",
+      "message": "CONTINUOUS 转场但地点从 lighthouse_top 变为 lighthouse_porch",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 1,
+      "rule": "weather_location_conflict",
+      "message": "天气 'rain' 与地点 'lighthouse_top' 的锁定属性 'indoor' 矛盾",
+      "severity": "error",
+      "source": "checker"
+     }
+    ],
+    "error": null,
+    "n_shots": 5,
+    "title": "暴风雨中的灯塔"
+   },
+   {
+    "brief_idx": 2,
+    "run_tag": "opt_script",
+    "ok": true,
+    "stage_counts": {
+     "script": 0,
+     "asset": 0,
+     "storyboard": 1,
+     "feed": 0
+    },
+    "violations": [
+     {
+      "shot_id": 7,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'chen'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     }
+    ],
+    "error": null,
+    "n_shots": 7,
+    "title": "深夜便利店的旧和弦"
+   },
+   {
+    "brief_idx": 3,
+    "run_tag": "opt_script",
+    "ok": true,
+    "stage_counts": {
+     "script": 0,
+     "asset": 0,
+     "storyboard": 3,
+     "feed": 0
+    },
+    "violations": [
+     {
+      "shot_id": 4,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'boy_amir', 'camel_calf'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 5,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'boy_amir', 'camel_calf'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 2,
+      "rule": "continuous_location_mismatch",
+      "message": "CONTINUOUS 转场但地点从 dune_camp 变为 sandstorm_ridge",
+      "severity": "error",
+      "source": "checker"
+     }
+    ],
+    "error": null,
+    "n_shots": 6,
+    "title": "沙海引路"
+   },
+   {
+    "brief_idx": 4,
+    "run_tag": "opt_script",
+    "ok": true,
+    "stage_counts": {
+     "script": 0,
+     "asset": 0,
+     "storyboard": 1,
+     "feed": 0
+    },
+    "violations": [
+     {
+      "shot_id": 4,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'grandma', 'girl'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     }
+    ],
+    "error": null,
+    "n_shots": 6,
+    "title": "奶奶的饺子课"
+   },
+   {
+    "brief_idx": 5,
+    "run_tag": "opt_script",
+    "ok": true,
+    "stage_counts": {
+     "script": 0,
+     "asset": 0,
+     "storyboard": 2,
+     "feed": 2
+    },
+    "violations": [
+     {
+      "shot_id": 4,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'climber_zhou', 'captain_lin'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 5,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'climber_zhou'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 1,
+      "rule": "dialogue_speed",
+      "message": "raw dialogue 15 chars > 14 (truncated for parse)",
+      "severity": "error",
+      "source": "schema_relax"
+     },
+     {
+      "shot_id": 5,
+      "rule": "dialogue_speed",
+      "message": "raw dialogue 14 chars > 12 (truncated for parse)",
+      "severity": "error",
+      "source": "schema_relax"
+     }
+    ],
+    "error": null,
+    "n_shots": 6,
+    "title": "雪线之上"
+   },
+   {
+    "brief_idx": 6,
+    "run_tag": "opt_script",
+    "ok": true,
+    "stage_counts": {
+     "script": 0,
+     "asset": 0,
+     "storyboard": 2,
+     "feed": 3
+    },
+    "violations": [
+     {
+      "shot_id": 3,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'laozhou'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 6,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'linwan', 'laozhou'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 6,
+      "rule": "weather_location_conflict",
+      "message": "天气 'rain' 与地点 'cafe' 的锁定属性 'indoor' 矛盾",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 1,
+      "rule": "dialogue_speed",
+      "message": "raw dialogue 15 chars > 14 (truncated for parse)",
+      "severity": "error",
+      "source": "schema_relax"
+     },
+     {
+      "shot_id": 2,
+      "rule": "dialogue_speed",
+      "message": "raw dialogue 19 chars > 14 (truncated for parse)",
+      "severity": "error",
+      "source": "schema_relax"
+     }
+    ],
+    "error": null,
+    "n_shots": 6,
+    "title": "三十年的回信"
+   },
+   {
+    "brief_idx": 7,
+    "run_tag": "opt_script",
+    "ok": true,
+    "stage_counts": {
+     "script": 0,
+     "asset": 0,
+     "storyboard": 2,
+     "feed": 1
+    },
+    "violations": [
+     {
+      "shot_id": 3,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'lin'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 6,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'lin', 'chen'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 1,
+      "rule": "dialogue_speed",
+      "message": "raw dialogue 17 chars > 16 (truncated for parse)",
+      "severity": "error",
+      "source": "schema_relax"
+     }
+    ],
+    "error": null,
+    "n_shots": 6,
+    "title": "火星温室的新芽"
+   },
+   {
+    "brief_idx": 8,
+    "run_tag": "opt_script",
+    "ok": true,
+    "stage_counts": {
+     "script": 0,
+     "asset": 0,
+     "storyboard": 4,
+     "feed": 1
+    },
+    "violations": [
+     {
+      "shot_id": 3,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'boy', 'father'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 5,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'boy', 'father'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 6,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'boy', 'father'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 2,
+      "rule": "continuous_location_mismatch",
+      "message": "CONTINUOUS 转场但地点从 harbor 变为 sea",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 2,
+      "rule": "dialogue_speed",
+      "message": "raw dialogue 17 chars > 16 (truncated for parse)",
+      "severity": "error",
+      "source": "schema_relax"
+     }
+    ],
+    "error": null,
+    "n_shots": 6,
+    "title": "第一次出海"
+   },
+   {
+    "brief_idx": 9,
+    "run_tag": "opt_script",
+    "ok": true,
+    "stage_counts": {
+     "script": 0,
+     "asset": 0,
+     "storyboard": 3,
+     "feed": 0
+    },
+    "violations": [
+     {
+      "shot_id": 3,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'painter', 'cat'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 5,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'painter'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 6,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'painter'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     }
+    ],
+    "error": null,
+    "n_shots": 7,
+    "title": "天台肖像"
+   }
+  ],
+  "aggregate": {
+   "n_ok": 10,
+   "n_fail": 0,
+   "totals": {
+    "script": 0,
+    "asset": 1,
+    "storyboard": 24,
+    "feed": 9
+   },
+   "total": 34
+  },
+  "delta": {
+   "script": -12,
+   "asset": 1,
+   "storyboard": 3,
+   "feed": 5
+  }
+ },
+ "opt_asset": {
+  "prompt": "You are the ASSET stage. Output locked asset descriptions for the whole film.\n\nFor each character:\n- appearance: English, >=5 chars, must include garment + color (e.g. \"red hoodie\", \"blue jeans\").\n- voice: short English descriptor.\n- costume_invariant: true by default; set false only if the brief explicitly requires a costume change.\n\nFor each prop: English description, >=5 chars, include color/material where visible.\n\nFor each location: English description, >=5 chars, and explicitly state indoor or outdoor AND weather (e.g. \"indoor, no weather\"; \"outdoor, rain\").\n\nRules:\n- Every asset must be listed; do not omit characters, props, or locations named in the brief.\n- No empty fields, no placeholders like \"TBD\", no non-English text.\n- Appearance is locked for the entire film; do not vary it across scenes.\n\nSelf-check before output: (1) every character has appearance with color+garment, voice, and costume_invariant; (2) every location states indoor/outdoor and weather; (3) all strings >=5 chars and in English; (4) all brief-named assets present. Fix any miss, then output.",
+  "failure_cases_seen": "(no failures observed)",
+  "records": [
+   {
+    "brief_idx": 0,
+    "run_tag": "opt_asset",
+    "ok": true,
+    "stage_counts": {
+     "script": 0,
+     "asset": 0,
+     "storyboard": 1,
+     "feed": 0
+    },
+    "violations": [
+     {
+      "shot_id": 3,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'girl_lin'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     }
+    ],
+    "error": null,
+    "n_shots": 6,
+    "title": "雨夜的小白机器人"
+   },
+   {
+    "brief_idx": 1,
+    "run_tag": "opt_asset",
+    "ok": true,
+    "stage_counts": {
+     "script": 0,
+     "asset": 0,
+     "storyboard": 4,
+     "feed": 1
+    },
+    "violations": [
+     {
+      "shot_id": 4,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'keeper', 'seagull'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 5,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'keeper', 'seagull'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 2,
+      "rule": "continuous_location_mismatch",
+      "message": "CONTINUOUS 转场但地点从 lighthouse_tower 变为 lighthouse_porch",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 3,
+      "rule": "continuous_location_mismatch",
+      "message": "CONTINUOUS 转场但地点从 lighthouse_porch 变为 lighthouse_tower",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 1,
+      "rule": "weather_location_conflict",
+      "message": "天气 'rain' 与地点 'lighthouse_tower' 的锁定属性 'indoor' 矛盾",
+      "severity": "error",
+      "source": "checker"
+     }
+    ],
+    "error": null,
+    "n_shots": 5,
+    "title": "灯塔守望者与受伤的海鸥"
+   },
+   {
+    "brief_idx": 2,
+    "run_tag": "opt_asset",
+    "ok": true,
+    "stage_counts": {
+     "script": 0,
+     "asset": 3,
+     "storyboard": 0,
+     "feed": 0
+    },
+    "violations": [
+     {
+      "shot_id": 1,
+      "rule": "costume_change",
+      "message": "角色 林宇 服装从 'blue blue' 变为 'navy navy'（costume_invariant=True）",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 2,
+      "rule": "costume_change",
+      "message": "角色 林宇 服装从 'blue blue' 变为 'green green'（costume_invariant=True）",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 3,
+      "rule": "costume_change",
+      "message": "角色 林宇 服装从 'blue blue' 变为 'navy navy'（costume_invariant=True）",
+      "severity": "error",
+      "source": "checker"
+     }
+    ],
+    "error": null,
+    "n_shots": 6,
+    "title": "深夜便利店的旧和弦"
+   },
+   {
+    "brief_idx": 3,
+    "run_tag": "opt_asset",
+    "ok": true,
+    "stage_counts": {
+     "script": 2,
+     "asset": 0,
+     "storyboard": 3,
+     "feed": 0
+    },
+    "violations": [
+     {
+      "shot_id": 3,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'boy_amina', 'camel_calf'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 5,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'boy_amina', 'camel_calf'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 5,
+      "rule": "transition_cause_order",
+      "message": "cause_shot=5 必须 < at_shot=5",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 6,
+      "rule": "transition_cause_order",
+      "message": "cause_shot=6 必须 < at_shot=6",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 2,
+      "rule": "continuous_location_mismatch",
+      "message": "CONTINUOUS 转场但地点从 dune_ridge 变为 sandstorm_hollow",
+      "severity": "error",
+      "source": "checker"
+     }
+    ],
+    "error": null,
+    "n_shots": 6,
+    "title": "沙海引路者"
+   },
+   {
+    "brief_idx": 4,
+    "run_tag": "opt_asset",
+    "ok": true,
+    "stage_counts": {
+     "script": 4,
+     "asset": 0,
+     "storyboard": 2,
+     "feed": 0
+    },
+    "violations": [
+     {
+      "shot_id": 4,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'grandma', 'granddaughter'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 7,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'grandma', 'granddaughter'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 2,
+      "rule": "transition_cause_order",
+      "message": "cause_shot=2 必须 < at_shot=2",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 3,
+      "rule": "transition_cause_order",
+      "message": "cause_shot=3 必须 < at_shot=3",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 3,
+      "rule": "transition_cause_order",
+      "message": "cause_shot=3 必须 < at_shot=3",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 5,
+      "rule": "transition_cause_order",
+      "message": "cause_shot=5 必须 < at_shot=5",
+      "severity": "error",
+      "source": "checker"
+     }
+    ],
+    "error": null,
+    "n_shots": 7,
+    "title": "奶奶的饺子课"
+   },
+   {
+    "brief_idx": 5,
+    "run_tag": "opt_asset",
+    "ok": true,
+    "stage_counts": {
+     "script": 0,
+     "asset": 0,
+     "storyboard": 2,
+     "feed": 0
+    },
+    "violations": [
+     {
+      "shot_id": 4,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'captain_lin', 'climber_chen', 'medic_zhao'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 5,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'climber_chen', 'medic_zhao'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     }
+    ],
+    "error": null,
+    "n_shots": 6,
+    "title": "雪山救援"
+   },
+   {
+    "brief_idx": 6,
+    "run_tag": "opt_asset",
+    "ok": true,
+    "stage_counts": {
+     "script": 1,
+     "asset": 0,
+     "storyboard": 3,
+     "feed": 0
+    },
+    "violations": [
+     {
+      "shot_id": 3,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'owner'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 4,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'owner'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 7,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'owner', 'writer'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 5,
+      "rule": "transition_cause_order",
+      "message": "cause_shot=5 必须 < at_shot=5",
+      "severity": "error",
+      "source": "checker"
+     }
+    ],
+    "error": null,
+    "n_shots": 7,
+    "title": "三十年前的信"
+   },
+   {
+    "brief_idx": 7,
+    "run_tag": "opt_asset",
+    "ok": true,
+    "stage_counts": {
+     "script": 3,
+     "asset": 0,
+     "storyboard": 2,
+     "feed": 1
+    },
+    "violations": [
+     {
+      "shot_id": 3,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'engineer_lin'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 5,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'engineer_lin'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 4,
+      "rule": "transition_cause_order",
+      "message": "cause_shot=4 必须 < at_shot=4",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 3,
+      "rule": "transition_cause_order",
+      "message": "cause_shot=3 必须 < at_shot=3",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 5,
+      "rule": "transition_cause_order",
+      "message": "cause_shot=5 必须 < at_shot=5",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 2,
+      "rule": "dialogue_speed",
+      "message": "raw dialogue 14 chars > 12 (truncated for parse)",
+      "severity": "error",
+      "source": "schema_relax"
+     }
+    ],
+    "error": null,
+    "n_shots": 6,
+    "title": "火星温室的复苏"
+   },
+   {
+    "brief_idx": 8,
+    "run_tag": "opt_asset",
+    "ok": true,
+    "stage_counts": {
+     "script": 1,
+     "asset": 0,
+     "storyboard": 3,
+     "feed": 2
+    },
+    "violations": [
+     {
+      "shot_id": 3,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'boy', 'father'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 6,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'boy', 'father'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 4,
+      "rule": "transition_cause_order",
+      "message": "cause_shot=4 必须 < at_shot=4",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 4,
+      "rule": "continuous_location_mismatch",
+      "message": "CONTINUOUS 转场但地点从 fishing_ground 变为 fishing_boat",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 2,
+      "rule": "dialogue_speed",
+      "message": "raw dialogue 17 chars > 16 (truncated for parse)",
+      "severity": "error",
+      "source": "schema_relax"
+     },
+     {
+      "shot_id": 5,
+      "rule": "dialogue_speed",
+      "message": "raw dialogue 18 chars > 16 (truncated for parse)",
+      "severity": "error",
+      "source": "schema_relax"
+     }
+    ],
+    "error": null,
+    "n_shots": 7,
+    "title": "归航"
+   },
+   {
+    "brief_idx": 9,
+    "run_tag": "opt_asset",
+    "ok": true,
+    "stage_counts": {
+     "script": 5,
+     "asset": 0,
+     "storyboard": 2,
+     "feed": 0
+    },
+    "violations": [
+     {
+      "shot_id": 5,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'painter_lin'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 6,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'painter_lin'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 3,
+      "rule": "transition_cause_order",
+      "message": "cause_shot=3 必须 < at_shot=3",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 4,
+      "rule": "transition_cause_order",
+      "message": "cause_shot=4 必须 < at_shot=4",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 5,
+      "rule": "transition_cause_order",
+      "message": "cause_shot=5 必须 < at_shot=5",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 5,
+      "rule": "transition_cause_order",
+      "message": "cause_shot=5 必须 < at_shot=5",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 6,
+      "rule": "transition_cause_order",
+      "message": "cause_shot=6 必须 < at_shot=6",
+      "severity": "error",
+      "source": "checker"
+     }
+    ],
+    "error": null,
+    "n_shots": 7,
+    "title": "天台画猫记"
+   }
+  ],
+  "aggregate": {
+   "n_ok": 10,
+   "n_fail": 0,
+   "totals": {
+    "script": 16,
+    "asset": 3,
+    "storyboard": 22,
+    "feed": 4
+   },
+   "total": 45
+  },
+  "delta": {
+   "script": 4,
+   "asset": 3,
+   "storyboard": 1,
+   "feed": 0
+  }
+ },
+ "opt_storyboard": {
+  "prompt": "You are the STORYBOARD stage. Output a JSON array of shots; each shot has: id (integers 1..N, sequential, no gaps), scene_id, location_id, characters (array of ids), props (array), action (vivid English), duration (seconds, 2–8), transition ('continuous' | 'hard_cut' | 'dissolve').\n\nHard rules (self-check every shot before output):\n1. Shot 1 transition MUST be 'hard_cut'.\n2. 'continuous' is allowed ONLY if location_id equals the previous shot's location_id AND the character set overlaps the previous shot's. If location changes, use 'hard_cut' or 'dissolve'.\n3. 'hard_cut' MUST NOT share any character id with the immediately preceding shot. If the same character must appear in consecutive shots, set the transition to 'continuous' (same location) or 'dissolve' (location change).\n4. 'dissolve' may share characters and may change location.\n5. Never place two consecutive shots with identical character sets and different locations.\n\nVerification pass before finalizing: for each adjacent pair (i-1, i), confirm (a) if transition=='continuous' then location_id matches and characters overlap; (b) if transition=='hard_cut' then characters are disjoint; (c) shot 1 is 'hard_cut'. Fix any violation by changing the transition or merging/reordering shots. Output only the shot array.",
+  "failure_cases_seen": "[\n {\n  \"brief\": \"雨夜小巷，12岁女孩捡到一台损坏的白色小机器人，带回家修好，机器人睁眼说谢谢。\",\n  \"violations\": [\n   {\n    \"rule\": \"adjacent_same_char\",\n    \"message\": \"与上一镜共享角色 {'lin_xiaoyu'}（HARD_CUT 相邻镜头同角色，注意背景一致性）\"\n   },\n   {\n    \"rule\": \"adjacent_same_char\",\n    \"message\": \"与上一镜共享角色 {'robot_xiaobai', 'lin_xiaoyu'}（HARD_CUT 相邻镜头同角色，注意背景一致性）\"\n   }\n  ]\n },\n {\n  \"brief\": \"老灯塔看守人在暴风雨夜发现一只受伤的海鸥，包扎后放归大海，次日清晨阳光洒满海面。\",\n  \"violations\": [\n   {\n    \"rule\": \"adjacent_same_char\",\n    \"message\": \"与上一镜共享角色 {'keeper'}（HARD_CUT 相邻镜头同角色，注意背景一致性）\"\n   },\n   {\n    \"rule\": \"continuous_location_mismatch\",\n    \"message\": \"CONTINUOUS 转场但地点从 lighthouse_lamp_room 变为 lighthouse_balcony\"\n   },\n   {\n    \"rule\": \"continuous_location_mismatch\",\n    \"message\": \"CONTINUOUS 转场但地点从 lighthouse_balcony 变为 lighthouse_lamp_room\"\n   },\n   {\n    \"rule\": \"continuous_location_mismatch\",\n    \"message\": \"CONTINUOUS 转场但地点从 lighthouse_lamp_room 变为 lighthouse_balcony\"\n   }\n  ]\n },\n {\n  \"brief\": \"深夜便利店，加班程序员买咖啡时遇见高中同学，两人聊起当年乐队，笑着告别。\",\n  \"violations\": [\n   {\n    \"rule\": \"adjacent_same_char\",\n    \"message\": \"与上一镜共享角色 {'su_man', 'lin_wei'}（HARD_CUT 相邻镜头同角色，注意背景一致性）\"\n   }\n  ]\n },\n {\n  \"brief\": \"沙漠商队少年在沙暴中救下一匹骆驼幼崽，三天后幼崽带他找到绿洲水源。\",\n  \"violations\": [\n   {\n    \"rule\": \"adjacent_same_char\",\n    \"message\": \"与上一镜共享角色 {'boy_1'}（HARD_CUT 相邻镜头同角色，注意背景一致性）\"\n   },\n   {\n    \"rule\": \"adjacent_same_char\",\n    \"message\": \"与上一镜共享角色 {'boy_1', 'camel_1'}（HARD_CUT 相邻镜头同角色，注意背景一致性）\"\n   }\n  ]\n },\n {\n  \"brief\": \"雪山救援队找到失联登山者，用直升机吊运下山，医院里登山者向队长敬礼。\",\n  \"violations\": [\n   {\n    \"rule\": \"adjacent_same_char\",\n    \"message\": \"与上一镜共享角色 {'climber_zhou', 'captain_lin'}（HARD_CUT 相邻镜头同角色，注意背景一致性）\"\n   },\n   {\n    \"rule\": \"adjacent_same_char\",\n    \"message\": \"与上一镜共享角色 {'climber_zhou', 'medic_chen'}（HARD_CUT 相邻镜头同角色，注意背景一致性）\"\n   }\n  ]\n },\n {\n  \"brief\": \"旧书店老板收到一封三十年前的信，按地址找到写信人，两人在咖啡馆重逢。\",\n  \"violations\": [\n   {\n    \"rule\": \"adjacent_same_char\",\n    \"message\": \"与上一镜共享角色 {'chen_laoban'}（HARD_CUT 相邻镜头同角色，注意背景一致性）\"\n   },\n   {\n    \"rule\": \"adjacent_same_char\",\n    \"message\": \"与上一镜共享角色 {'chen_laoban', 'lin_wan'}（HARD_CUT 相邻镜头同角色，注意背景一致性）\"\n   }\n  ]\n },\n {\n  \"brief\": \"火星基地工程师发现温室番茄枯萎，排查发现水循环故障，修复后新芽冒出。\",\n  \"violations\": [\n   {\n    \"rule\": \"adjacent_same_char\",\n    \"message\": \"与上一镜共享角色 {'lin'}（HARD_CUT 相邻镜头同角色，注意背景一致性）\"\n   },\n   {\n    \"rule\": \"adjacent_same_char\",\n    \"message\": \"与上一镜共享角色 {'lin'}（HARD_CUT 相邻镜头同角色，注意背景一致性）\"\n   }\n  ]\n },\n {\n  \"brief\": \"渔村少年第一次出海遇大浪，父亲稳住船舵教他辨风向，返航时满载鱼获。\",\n  \"violations\": [\n   {\n    \"rule\": \"adjacent_same_char\",\n    \"message\": \"与上一镜共享角色 {'boy', 'father'}（HARD_CUT 相邻镜头同角色，注意背景一致性）\"\n   },\n   {\n    \"rule\": \"adjacent_same_char\",\n    \"message\": \"与上一镜共享角色 {'boy', 'father'}（HARD_CUT 相邻镜头同角色，注意背景一致性）\"\n   },\n   {\n    \"rule\": \"continuous_location_mismatch\",\n    \"message\": \"CONTINUOUS 转场但地点从 harbor 变为 open_sea\"\n   },\n   {\n    \"rule\": \"continuous_location_mismatch\",\n    \"message\": \"CONTINUOUS 转场但地点从 open_sea 变为 boat_deck\"\n   }\n  ]\n }\n]",
+  "records": [
+   {
+    "brief_idx": 0,
+    "run_tag": "opt_storyboard",
+    "ok": true,
+    "stage_counts": {
+     "script": 0,
+     "asset": 0,
+     "storyboard": 1,
+     "feed": 1
+    },
+    "violations": [
+     {
+      "shot_id": 3,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'girl_mei', 'robot_baitu'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 6,
+      "rule": "weather_location_conflict",
+      "message": "天气 'rain' 与地点 'loc_room' 的锁定属性 'indoor' 矛盾",
+      "severity": "error",
+      "source": "checker"
+     }
+    ],
+    "error": null,
+    "n_shots": 6,
+    "title": "雨夜拾光"
+   },
+   {
+    "brief_idx": 1,
+    "run_tag": "opt_storyboard",
+    "ok": true,
+    "stage_counts": {
+     "script": 0,
+     "asset": 0,
+     "storyboard": 4,
+     "feed": 1
+    },
+    "violations": [
+     {
+      "shot_id": 2,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'keeper'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 3,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'keeper', 'gull'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 4,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'keeper', 'gull'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 5,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'gull'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 1,
+      "rule": "weather_location_conflict",
+      "message": "天气 'rain' 与地点 'lighthouse_stair' 的锁定属性 'indoor' 矛盾",
+      "severity": "error",
+      "source": "checker"
+     }
+    ],
+    "error": null,
+    "n_shots": 6,
+    "title": "灯塔与海鸥"
+   },
+   {
+    "brief_idx": 2,
+    "run_tag": "opt_storyboard",
+    "ok": false,
+    "stage_counts": {
+     "script": 0,
+     "asset": 0,
+     "storyboard": 0,
+     "feed": 0
+    },
+    "violations": [],
+    "error": "ValidationError: 1 validation error for NarrativeCode\nshots.3.dialogue\n  Value error, 对白 24 字超过 5s 的语速上限 20 字 [type=value_error, input_value='苏晴：还记得咱们...，那首《夜航》', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.13/v/value_error"
+   },
+   {
+    "brief_idx": 3,
+    "run_tag": "opt_storyboard",
+    "ok": true,
+    "stage_counts": {
+     "script": 0,
+     "asset": 0,
+     "storyboard": 4,
+     "feed": 1
+    },
+    "violations": [
+     {
+      "shot_id": 2,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'boy'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 4,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'boy', 'camel_calf'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 5,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'camel_calf'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 6,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'camel_calf'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 3,
+      "rule": "weather_location_conflict",
+      "message": "天气 'storm' 与地点 'sandstorm_hollow' 的锁定属性 'indoor' 矛盾",
+      "severity": "error",
+      "source": "checker"
+     }
+    ],
+    "error": null,
+    "n_shots": 6,
+    "title": "沙暴中的约定"
+   },
+   {
+    "brief_idx": 4,
+    "run_tag": "opt_storyboard",
+    "ok": true,
+    "stage_counts": {
+     "script": 1,
+     "asset": 0,
+     "storyboard": 2,
+     "feed": 0
+    },
+    "violations": [
+     {
+      "shot_id": 3,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'granddaughter'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 5,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'granddaughter'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 2,
+      "rule": "transition_cause_order",
+      "message": "cause_shot=2 必须 < at_shot=2",
+      "severity": "error",
+      "source": "checker"
+     }
+    ],
+    "error": null,
+    "n_shots": 6,
+    "title": "奶奶的饺子课"
+   },
+   {
+    "brief_idx": 5,
+    "run_tag": "opt_storyboard",
+    "ok": true,
+    "stage_counts": {
+     "script": 0,
+     "asset": 0,
+     "storyboard": 4,
+     "feed": 0
+    },
+    "violations": [
+     {
+      "shot_id": 3,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'climber'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 4,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'captain', 'climber'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 5,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'climber'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 6,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'climber'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     }
+    ],
+    "error": null,
+    "n_shots": 6,
+    "title": "雪山归途"
+   },
+   {
+    "brief_idx": 6,
+    "run_tag": "opt_storyboard",
+    "ok": true,
+    "stage_counts": {
+     "script": 1,
+     "asset": 0,
+     "storyboard": 0,
+     "feed": 0
+    },
+    "violations": [
+     {
+      "shot_id": 3,
+      "rule": "transition_cause_order",
+      "message": "cause_shot=3 必须 < at_shot=3",
+      "severity": "error",
+      "source": "checker"
+     }
+    ],
+    "error": null,
+    "n_shots": 5,
+    "title": "三十年前的信"
+   },
+   {
+    "brief_idx": 7,
+    "run_tag": "opt_storyboard",
+    "ok": true,
+    "stage_counts": {
+     "script": 0,
+     "asset": 0,
+     "storyboard": 3,
+     "feed": 0
+    },
+    "violations": [
+     {
+      "shot_id": 3,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'eng_chen'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 4,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'eng_chen', 'eng_lin'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 5,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'eng_lin'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     }
+    ],
+    "error": null,
+    "n_shots": 6,
+    "title": "火星温室复苏"
+   },
+   {
+    "brief_idx": 8,
+    "run_tag": "opt_storyboard",
+    "ok": true,
+    "stage_counts": {
+     "script": 1,
+     "asset": 0,
+     "storyboard": 4,
+     "feed": 0
+    },
+    "violations": [
+     {
+      "shot_id": 3,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'boy', 'father'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 5,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'boy', 'father'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 6,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'boy', 'father'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 5,
+      "rule": "transition_cause_order",
+      "message": "cause_shot=5 必须 < at_shot=5",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 2,
+      "rule": "continuous_location_mismatch",
+      "message": "CONTINUOUS 转场但地点从 dock 变为 boat_deck",
+      "severity": "error",
+      "source": "checker"
+     }
+    ],
+    "error": null,
+    "n_shots": 6,
+    "title": "渔村少年初航记"
+   },
+   {
+    "brief_idx": 9,
+    "run_tag": "opt_storyboard",
+    "ok": true,
+    "stage_counts": {
+     "script": 3,
+     "asset": 0,
+     "storyboard": 5,
+     "feed": 0
+    },
+    "violations": [
+     {
+      "shot_id": 2,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'painter', 'cat'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 3,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'painter', 'cat'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 4,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'painter'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 5,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'painter'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 6,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'painter', 'cat'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 4,
+      "rule": "transition_cause_order",
+      "message": "cause_shot=4 必须 < at_shot=4",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 5,
+      "rule": "transition_cause_order",
+      "message": "cause_shot=5 必须 < at_shot=5",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 5,
+      "rule": "transition_cause_order",
+      "message": "cause_shot=5 必须 < at_shot=5",
+      "severity": "error",
+      "source": "checker"
+     }
+    ],
+    "error": null,
+    "n_shots": 6,
+    "title": "天台上的肖像与猫粮"
+   }
+  ],
+  "aggregate": {
+   "n_ok": 9,
+   "n_fail": 1,
+   "totals": {
+    "script": 6,
+    "asset": 0,
+    "storyboard": 27,
+    "feed": 3
+   },
+   "total": 36
+  },
+  "delta": {
+   "script": -6,
+   "asset": 0,
+   "storyboard": 6,
+   "feed": -1
+  }
+ },
+ "opt_feed": {
+  "prompt": "You are the FEED stage. For each shot write dialogue (Chinese, spoken verbatim) and must_preserve (facts that must appear in the frame).\n\nDialogue rules:\n- Chinese only, spoken verbatim, no stage directions or speaker labels inside the text.\n- Length limit: at most 4 Chinese characters per second of shot duration, and never more than 16 characters per shot. Count characters before writing; if over, cut words, do not truncate mid-sentence.\n- Dialogue must not contradict must_preserve or locked facts.\n\nmust_preserve rules:\n- Stay consistent with locked appearances and prior events: destroyed props stay destroyed; identity markers keep their side.\n- Weather must match the location's locked attribute. If a location is locked \"indoor\", never write rain, storm, wind, or other outdoor weather in that shot's must_preserve or dialogue; describe indoor cues instead (window rain visible only if the location allows it, lamp flicker, damp coat). Outdoor weather belongs only to outdoor locations.\n- Do not invent facts that conflict with the brief or earlier shots.\n\nSelf-check each shot before output: (1) dialogue char count <= min(16, 4 x duration seconds); (2) no weather term contradicts any location's locked indoor/outdoor attribute; (3) must_preserve matches prior events and locked appearances. Fix violations before emitting.",
+  "failure_cases_seen": "[\n {\n  \"brief\": \"雨夜小巷，12岁女孩捡到一台损坏的白色小机器人，带回家修好，机器人睁眼说谢谢。\",\n  \"violations\": [\n   {\n    \"rule\": \"weather_location_conflict\",\n    \"message\": \"天气 'rain' 与地点 'xiaoyu_room' 的锁定属性 'indoor' 矛盾\"\n   }\n  ]\n },\n {\n  \"brief\": \"老灯塔看守人在暴风雨夜发现一只受伤的海鸥，包扎后放归大海，次日清晨阳光洒满海面。\",\n  \"violations\": [\n   {\n    \"rule\": \"weather_location_conflict\",\n    \"message\": \"天气 'rain' 与地点 'lighthouse_lamp_room' 的锁定属性 'indoor' 矛盾\"\n   },\n   {\n    \"rule\": \"weather_location_conflict\",\n    \"message\": \"天气 'storm' 与地点 'lighthouse_lamp_room' 的锁定属性 'indoor' 矛盾\"\n   }\n  ]\n },\n {\n  \"brief\": \"旧书店老板收到一封三十年前的信，按地址找到写信人，两人在咖啡馆重逢。\",\n  \"violations\": [\n   {\n    \"rule\": \"dialogue_speed\",\n    \"message\": \"raw dialogue 17 chars > 16 (truncated for parse)\"\n   }\n  ]\n }\n]",
+  "records": [
+   {
+    "brief_idx": 0,
+    "run_tag": "opt_feed",
+    "ok": true,
+    "stage_counts": {
+     "script": 0,
+     "asset": 0,
+     "storyboard": 1,
+     "feed": 0
+    },
+    "violations": [
+     {
+      "shot_id": 3,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'girl_lin'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     }
+    ],
+    "error": null,
+    "n_shots": 6,
+    "title": "雨夜拾光"
+   },
+   {
+    "brief_idx": 1,
+    "run_tag": "opt_feed",
+    "ok": true,
+    "stage_counts": {
+     "script": 0,
+     "asset": 0,
+     "storyboard": 3,
+     "feed": 0
+    },
+    "violations": [
+     {
+      "shot_id": 4,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'keeper', 'gull'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 5,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'keeper'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 3,
+      "rule": "continuous_location_mismatch",
+      "message": "CONTINUOUS 转场但地点从 lighthouse 变为 lighthouse_top",
+      "severity": "error",
+      "source": "checker"
+     }
+    ],
+    "error": null,
+    "n_shots": 5,
+    "title": "灯塔守护者与海鸥"
+   },
+   {
+    "brief_idx": 2,
+    "run_tag": "opt_feed",
+    "ok": true,
+    "stage_counts": {
+     "script": 2,
+     "asset": 3,
+     "storyboard": 1,
+     "feed": 0
+    },
+    "violations": [
+     {
+      "shot_id": 7,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'lin_xia', 'chen_mo'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 3,
+      "rule": "costume_change",
+      "message": "角色 林夏 服装从 'green green' 变为 'blue blue'（costume_invariant=True）",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 3,
+      "rule": "costume_change",
+      "message": "角色 林夏 服装从 'white white' 变为 'blue blue'（costume_invariant=True）",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 1,
+      "rule": "costume_change",
+      "message": "角色 店员 服装从 'white white' 变为 'blue blue'（costume_invariant=True）",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 6,
+      "rule": "transition_cause_order",
+      "message": "cause_shot=6 必须 < at_shot=6",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 7,
+      "rule": "transition_cause_order",
+      "message": "cause_shot=7 必须 < at_shot=7",
+      "severity": "error",
+      "source": "checker"
+     }
+    ],
+    "error": null,
+    "n_shots": 7,
+    "title": "深夜便利店的旧歌"
+   },
+   {
+    "brief_idx": 3,
+    "run_tag": "opt_feed",
+    "ok": true,
+    "stage_counts": {
+     "script": 0,
+     "asset": 0,
+     "storyboard": 2,
+     "feed": 0
+    },
+    "violations": [
+     {
+      "shot_id": 4,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'boy', 'camel_calf'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 6,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'camel_calf'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     }
+    ],
+    "error": null,
+    "n_shots": 6,
+    "title": "沙海归途"
+   },
+   {
+    "brief_idx": 4,
+    "run_tag": "opt_feed",
+    "ok": true,
+    "stage_counts": {
+     "script": 5,
+     "asset": 0,
+     "storyboard": 1,
+     "feed": 0
+    },
+    "violations": [
+     {
+      "shot_id": 4,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'grandma', 'girl'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 2,
+      "rule": "transition_cause_order",
+      "message": "cause_shot=2 必须 < at_shot=2",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 3,
+      "rule": "transition_cause_order",
+      "message": "cause_shot=3 必须 < at_shot=3",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 3,
+      "rule": "transition_cause_order",
+      "message": "cause_shot=3 必须 < at_shot=3",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 4,
+      "rule": "transition_cause_order",
+      "message": "cause_shot=4 必须 < at_shot=4",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 5,
+      "rule": "transition_cause_order",
+      "message": "cause_shot=5 必须 < at_shot=5",
+      "severity": "error",
+      "source": "checker"
+     }
+    ],
+    "error": null,
+    "n_shots": 6,
+    "title": "奶奶的饺子课"
+   },
+   {
+    "brief_idx": 5,
+    "run_tag": "opt_feed",
+    "ok": true,
+    "stage_counts": {
+     "script": 0,
+     "asset": 0,
+     "storyboard": 2,
+     "feed": 0
+    },
+    "violations": [
+     {
+      "shot_id": 4,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'captain', 'climber'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 5,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'captain', 'climber', 'medic'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     }
+    ],
+    "error": null,
+    "n_shots": 6,
+    "title": "雪山救援"
+   },
+   {
+    "brief_idx": 6,
+    "run_tag": "opt_feed",
+    "ok": true,
+    "stage_counts": {
+     "script": 0,
+     "asset": 0,
+     "storyboard": 2,
+     "feed": 0
+    },
+    "violations": [
+     {
+      "shot_id": 3,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'owner_lin'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 4,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'owner_lin'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     }
+    ],
+    "error": null,
+    "n_shots": 6,
+    "title": "三十年前的信"
+   },
+   {
+    "brief_idx": 7,
+    "run_tag": "opt_feed",
+    "ok": true,
+    "stage_counts": {
+     "script": 1,
+     "asset": 0,
+     "storyboard": 2,
+     "feed": 0
+    },
+    "violations": [
+     {
+      "shot_id": 2,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'lin_yue'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 4,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'chen_hao', 'lin_yue'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 3,
+      "rule": "transition_cause_order",
+      "message": "cause_shot=3 必须 < at_shot=3",
+      "severity": "error",
+      "source": "checker"
+     }
+    ],
+    "error": null,
+    "n_shots": 4,
+    "title": "火星温室的新芽"
+   },
+   {
+    "brief_idx": 8,
+    "run_tag": "opt_feed",
+    "ok": true,
+    "stage_counts": {
+     "script": 3,
+     "asset": 0,
+     "storyboard": 5,
+     "feed": 0
+    },
+    "violations": [
+     {
+      "shot_id": 3,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'son', 'father'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 6,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'son', 'father'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 7,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'son', 'father'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 6,
+      "rule": "transition_cause_order",
+      "message": "cause_shot=6 必须 < at_shot=6",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 3,
+      "rule": "transition_cause_order",
+      "message": "cause_shot=3 必须 < at_shot=3",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 6,
+      "rule": "transition_cause_order",
+      "message": "cause_shot=6 必须 < at_shot=6",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 2,
+      "rule": "continuous_location_mismatch",
+      "message": "CONTINUOUS 转场但地点从 dock 变为 boat_deck",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 4,
+      "rule": "continuous_location_mismatch",
+      "message": "CONTINUOUS 转场但地点从 boat_deck 变为 helm_station",
+      "severity": "error",
+      "source": "checker"
+     }
+    ],
+    "error": null,
+    "n_shots": 7,
+    "title": "父子归航"
+   },
+   {
+    "brief_idx": 9,
+    "run_tag": "opt_feed",
+    "ok": true,
+    "stage_counts": {
+     "script": 0,
+     "asset": 2,
+     "storyboard": 2,
+     "feed": 0
+    },
+    "violations": [
+     {
+      "shot_id": 5,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'painter'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 6,
+      "rule": "adjacent_same_char",
+      "message": "与上一镜共享角色 {'painter'}（HARD_CUT 相邻镜头同角色，注意背景一致性）",
+      "severity": "warning",
+      "source": "checker"
+     },
+     {
+      "shot_id": 4,
+      "rule": "costume_change",
+      "message": "角色 林默 服装从 'blue blue' 变为 'navy navy'（costume_invariant=True）",
+      "severity": "error",
+      "source": "checker"
+     },
+     {
+      "shot_id": 7,
+      "rule": "costume_change",
+      "message": "角色 林默 服装从 'blue blue' 变为 'navy navy'（costume_invariant=True）",
+      "severity": "error",
+      "source": "checker"
+     }
+    ],
+    "error": null,
+    "n_shots": 7,
+    "title": "天台上的肖像"
+   }
+  ],
+  "aggregate": {
+   "n_ok": 10,
+   "n_fail": 0,
+   "totals": {
+    "script": 11,
+    "asset": 5,
+    "storyboard": 21,
+    "feed": 0
+   },
+   "total": 37
+  },
+  "delta": {
+   "script": -1,
+   "asset": 5,
+   "storyboard": 0,
+   "feed": -4
+  }
+ },
+ "delta_matrix": {
+  "script": {
+   "script": -12,
+   "asset": 1,
+   "storyboard": 3,
+   "feed": 5
+  },
+  "asset": {
+   "script": 4,
+   "asset": 3,
+   "storyboard": 1,
+   "feed": 0
+  },
+  "storyboard": {
+   "script": -6,
+   "asset": 0,
+   "storyboard": 6,
+   "feed": -1
+  },
+  "feed": {
+   "script": -1,
+   "asset": 5,
+   "storyboard": 0,
+   "feed": -4
+  }
+ },
+ "elapsed_sec": 77.4,
+ "summary": {
+  "off_diag_positive_cells": 6,
+  "off_diag_negative_cells": 3,
+  "off_diag_zero_cells": 3,
+  "diag_improved_cells": 2,
+  "note": "Δ[i][j]>0 means optimizing stage i INCREASED stage j violations (interference). The proposition predicts positive off-diagonal cells (task statement's '负值' sign convention appears inverted; we report raw signed deltas)."
+ },
+ "all_runs_delta_matrices": {
+  "run1_pre_parser_fix": {
+   "note": "relax-parser bug: dialogue limit used clamped duration; 3 runs crashed on malformed constraints",
+   "baseline_totals": {
+    "script": 10,
+    "asset": 16,
+    "storyboard": 23,
+    "feed": 3
+   },
+   "delta": {
+    "script": {
+     "script": -10,
+     "asset": -9,
+     "storyboard": -2,
+     "feed": 10
+    },
+    "asset": {
+     "script": -3,
+     "asset": -15,
+     "storyboard": -4,
+     "feed": 1
+    },
+    "storyboard": {
+     "script": -1,
+     "asset": -11,
+     "storyboard": -9,
+     "feed": 2
+    },
+    "feed": {
+     "script": -1,
+     "asset": -5,
+     "storyboard": -2,
+     "feed": 3
+    }
+   }
+  },
+  "run2_partial_fix": {
+   "note": "constraints fixed; dialogue clamp still missed dur<=0 edge; 2 brief-8 runs failed parse",
+   "baseline_totals": {
+    "script": 10,
+    "asset": 0,
+    "storyboard": 21,
+    "feed": 4
+   },
+   "delta": {
+    "script": {
+     "script": -10,
+     "asset": 2,
+     "storyboard": -5,
+     "feed": 1
+    },
+    "asset": {
+     "script": 0,
+     "asset": 0,
+     "storyboard": 0,
+     "feed": 0
+    },
+    "storyboard": {
+     "script": 1,
+     "asset": 0,
+     "storyboard": -6,
+     "feed": -2
+    },
+    "feed": {
+     "script": -6,
+     "asset": 5,
+     "storyboard": -3,
+     "feed": -2
+    }
+   }
+  },
+  "run3_final": {
+   "note": "authoritative; 49/50 parsed (1 storyboard brief-8 schema rejection counted as fail)",
+   "baseline_totals": {
+    "script": 12,
+    "asset": 0,
+    "storyboard": 21,
+    "feed": 4
+   },
+   "delta": {
+    "script": {
+     "script": -12,
+     "asset": 1,
+     "storyboard": 3,
+     "feed": 5
+    },
+    "asset": {
+     "script": 4,
+     "asset": 3,
+     "storyboard": 1,
+     "feed": 0
+    },
+    "storyboard": {
+     "script": -6,
+     "asset": 0,
+     "storyboard": 6,
+     "feed": -1
+    },
+    "feed": {
+     "script": -1,
+     "asset": 5,
+     "storyboard": 0,
+     "feed": -4
+    }
+   }
+  }
+ }
+}

@@ -1,0 +1,114 @@
+[
+  {
+    "case": "speed+causal",
+    "initial_errors": 3,
+    "initial_score": 0.825,
+    "final_errors": 3,
+    "final_score": 0.825,
+    "no_gate_accepts": 0,
+    "no_gate_regressions": 0,
+    "gate_accepts": 0,
+    "gate_regressions": 0,
+    "rounds": [
+      {
+        "round": 1,
+        "valid": false
+      },
+      {
+        "round": 2,
+        "valid": false
+      },
+      {
+        "round": 3,
+        "valid": false
+      }
+    ]
+  },
+  {
+    "case": "duration+continuity",
+    "initial_errors": 2,
+    "initial_score": 0.9,
+    "final_errors": 0,
+    "final_score": 1.0,
+    "no_gate_accepts": 1,
+    "no_gate_regressions": 0,
+    "gate_accepts": 1,
+    "gate_regressions": 0,
+    "rounds": [
+      {
+        "round": 1,
+        "valid": true,
+        "score_before": 0.9,
+        "score_after": 1.0,
+        "errors_before": 2,
+        "errors_after": 0,
+        "new_rules": [],
+        "da_accept": true,
+        "nc_accept": true,
+        "regression": false
+      }
+    ]
+  },
+  {
+    "case": "costume+prop",
+    "initial_errors": 2,
+    "initial_score": 0.8375,
+    "final_errors": 0,
+    "final_score": 1.0,
+    "no_gate_accepts": 2,
+    "no_gate_regressions": 0,
+    "gate_accepts": 2,
+    "gate_regressions": 0,
+    "rounds": [
+      {
+        "round": 1,
+        "valid": true,
+        "score_before": 0.8375,
+        "score_after": 0.925,
+        "errors_before": 2,
+        "errors_after": 1,
+        "new_rules": [],
+        "da_accept": true,
+        "nc_accept": true,
+        "regression": false
+      },
+      {
+        "round": 2,
+        "valid": true,
+        "score_before": 0.925,
+        "score_after": 1.0,
+        "errors_before": 1,
+        "errors_after": 0,
+        "new_rules": [],
+        "da_accept": true,
+        "nc_accept": true,
+        "regression": false
+      }
+    ]
+  },
+  {
+    "case": "first_continuous+missing_ref",
+    "initial_errors": 2,
+    "initial_score": 0.8625,
+    "final_errors": 2,
+    "final_score": 0.8625,
+    "no_gate_accepts": 0,
+    "no_gate_regressions": 0,
+    "gate_accepts": 0,
+    "gate_regressions": 0,
+    "rounds": [
+      {
+        "round": 1,
+        "valid": false
+      },
+      {
+        "round": 2,
+        "valid": false
+      },
+      {
+        "round": 3,
+        "valid": false
+      }
+    ]
+  }
+]

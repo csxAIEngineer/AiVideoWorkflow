@@ -1,0 +1,32 @@
+[
+  {
+    "name": "robot_repair",
+    "errors": 0,
+    "warnings": 1,
+    "units": 3,
+    "total_duration": 23.0,
+    "check_ms": 0.0,
+    "compile_ms": 0.1,
+    "pass": true
+  },
+  {
+    "name": "key_box",
+    "errors": 0,
+    "warnings": 1,
+    "units": 2,
+    "total_duration": 18.0,
+    "check_ms": 0.0,
+    "compile_ms": 0.0,
+    "pass": true
+  },
+  {
+    "name": "lamp_room",
+    "errors": 0,
+    "warnings": 0,
+    "units": 1,
+    "total_duration": 10.0,
+    "check_ms": 0.0,
+    "compile_ms": 0.0,
+    "pass": true
+  }
+]

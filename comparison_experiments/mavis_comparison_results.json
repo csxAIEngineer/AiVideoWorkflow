@@ -1,0 +1,54 @@
+[
+  {
+    "brief": "A girl finds a broken robot, repairs it, and the r",
+    "parse_ok": true,
+    "llm_pass": false,
+    "llm_fail_count": 27,
+    "nc_errors": 0,
+    "nc_warnings": 0,
+    "nc_rules": [],
+    "shots": 11,
+    "t_gen": 2.9,
+    "t_review": 4.8
+  },
+  {
+    "brief": "A boy finds a key, unlocks a box, and discovers a ",
+    "parse_ok": false
+  },
+  {
+    "brief": "A cat knocks a vase off a table, and the owner cle",
+    "parse_ok": true,
+    "llm_pass": false,
+    "llm_fail_count": 13,
+    "nc_errors": 0,
+    "nc_warnings": 0,
+    "nc_rules": [],
+    "shots": 12,
+    "t_gen": 4.1,
+    "t_review": 5.1
+  },
+  {
+    "brief": "A chef cooks a meal, serves it to a customer, and ",
+    "parse_ok": true,
+    "llm_pass": false,
+    "llm_fail_count": 18,
+    "nc_errors": 0,
+    "nc_warnings": 0,
+    "nc_rules": [],
+    "shots": 10,
+    "t_gen": 4.2,
+    "t_review": 6.0
+  },
+  {
+    "brief": "A child plants a seed, waters it, and a flower gro",
+    "parse_ok": true,
+    "llm_pass": false,
+    "llm_fail_count": 23,
+    "nc_errors": 0,
+    "nc_warnings": 0,
+    "nc_rules": [],
+    "shots": 14,
+    "t_gen": 5.2,
+    "t_review": 4.6
+  }
+]
