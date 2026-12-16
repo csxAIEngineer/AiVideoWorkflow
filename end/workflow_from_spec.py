@@ -1,5 +1,6 @@
 """ComfyUI graphs for the web site: downloadable full graph, plus split cloud jobs."""
 
+import logging
 import math
 import re
 from pathlib import Path
@@ -9,6 +10,8 @@ from end.build_workflows import gemini_node, save_image_node
 from end.packing_gate import OWNER_BOARD, OWNER_FEED
 
 from end.soundtrack import normalize_soundtrack
+
+_LOG = logging.getLogger(__name__)
 
 MIN_SECONDS = 4
 # One H3 call accepts 9 reference images. The previous shot's tail frame uses one slot.
@@ -375,7 +378,11 @@ def _unit_spoken_fields(covered, template, shots_by_id):
     speaker format and dropping bare 「无」 markers. Manuscript rows carry no
     spoken fields, so a row falls back to the stored shot with the same id.
     When the shots cannot be placed on the units (empty slice, or no spoken
-    data at all), the template line is kept as the old fallback.
+    data at all), return empty fields and leave a WARNING: keeping the
+    template line here was the same neighbour borrow in disguise — case
+    4a9655ea0716 handed unit 2 the opening VO of shots[1] and the vendor read
+    it twice. The packed unit's own manuscript is the fact, not the
+    neighbouring storyboard row.
     """
     dialogue, narration = [], []
     has_data = False
@@ -395,10 +402,17 @@ def _unit_spoken_fields(covered, template, shots_by_id):
             if text not in bucket:
                 bucket.append(text)
     if not has_data:
-        return (
-            str((template or {}).get("dialogue") or ""),
-            str((template or {}).get("narration") or ""),
+        # 案例 4a9655ea0716：贪心分组 5 组 ≠ 3 单元 → _shot_slices 交回空切片，
+        # 旧兜底在这里把相邻分镜行（template=shots[index]）的旁白借给单元，
+        # delivery_prompt 追加后厂商二次朗读。覆盖映射不出来时，借台词与借旁白
+        # 同样不可靠：一律返回空并留痕，封装稿单元自身 prompt 已承载内容。
+        _LOG.warning(
+            "封装单元覆盖不到分镜台词数据（covered 为空或行内无台词字段）："
+            "不借相邻分镜行（template=%s）的 dialogue/narration，返回空并留痕"
+            "（case 4a9655ea0716 的重复旁白即旧兜底借出）。",
+            str((template or {}).get("id") or "?"),
         )
+        return "", ""
     return "\n".join(dialogue), "\n".join(narration)
 
 

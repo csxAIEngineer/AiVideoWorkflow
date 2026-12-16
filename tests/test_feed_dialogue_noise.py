@@ -208,7 +208,9 @@ class BindIntegrationTest(unittest.TestCase):
         self.assertEqual(_dialogue_of(out), '女主说："等我。"')
 
     def test_real_sample_962_full_document(self):
-        folder = ROOT / "output" / "real-flow-check" / "962f81776136"
+        # F-C：改用稳定 fixture（真实 962 三单元成稿快照），不再读可变的
+        # output/real-flow-check harness 输出——真实重跑会重写该目录（单元数/内容漂移）导致误失败。
+        folder = ROOT / "tests" / "fixtures" / "962f81776136-feed-dialogue"
         feed = (folder / "feed.md").read_text(encoding="utf-8")
         spec = json.loads((folder / "spec.json").read_text(encoding="utf-8"))
         bound, _groups = bind_feed_document(feed, spec.get("assets") or [])

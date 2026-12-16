@@ -104,12 +104,81 @@ def slot_contract_brief():
     )
 
 
+# ── 首写预切场次-时长骨架（案例 5685c555d477 §13.1，用户裁决 option a）──────────
+# 剧本机检把场次当总时长的精确划分（逐场 sum=锁，隐含连续不重叠），但旧首写提示词
+# 只给格式示例＋总时长，没给场次数/每场时长预算/划分契约——模型即兴分场必然违约
+# （重叠时段/漏出场），而返修「只改点名项/结构只读」又修不动结构。治本：首写且无
+# 已确认场次、有时长锁时，程序先预切一组确定性场次-时段，模型只填内容。
+# 目标每场约 15s：N=max(1, round(总时长/15))。秒数分配复用 storyboard_skeleton
+# 的 _distribute（整数秒、和=total），不自造第二份分配逻辑。
+_PLANNED_SCENE_SECONDS = 15
+
+
+def _planned_duration(locks):
+    """时长锁里的正整数秒；None/空/非正/非整数 → None（不预切）。"""
+    value = (locks or {}).get("duration_seconds")
+    if value in (None, "") or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if number <= 0 or not number.is_integer():
+        return None
+    return int(number)
+
+
+def _planned_scenes(locks):
+    """首写预切场次：时段连续、不重叠、起于 0、止于时长锁、整数秒、逐场 sum=锁。
+
+    场号 EP001-SC01..SCnn。每个场次带 ``planned: True`` 标记——它们是首写提示词
+    的脚手架，**不是用户已确认结构**：
+    - 机检的「锁定场次缺失/被改写」核对跳过它们（sum/出场/cast 判据照常，见
+      script_skeleton_failures）——stage_gates/script_opinion 用 draft:"" 建骨架
+      检现成稿，不能拿预切场号当新锁。
+    - heading 只含场号+时段（无｜地点时分），_locked_heading 判它不够格当锁 →
+      restore_script_locks 不会把占位标题回写进稿、也不会插缺失的占位场。
+    """
+    total = _planned_duration(locks)
+    if total is None:
+        return []
+    # 延迟导入：storyboard_skeleton 模块级 import 本模块的 parse_script_scenes，
+    # 顶层互导会成环。同层 Agents→Agents 不产生 tests/import_edges.py 的跨层边。
+    from Agents.workers.storyboard_skeleton import _distribute
+
+    count = max(1, min(int(round(total / float(_PLANNED_SCENE_SECONDS))), total))
+    scenes = []
+    start = 0
+    for index, duration in enumerate(_distribute(total, count), start=1):
+        end = start + duration
+        scene_id = "EP001-SC%02d" % index
+        scenes.append({
+            "id": scene_id,
+            "heading": "%s（%ds - %ds）" % (scene_id, start, end),
+            "duration": duration,
+            "start": start,
+            "end": end,
+            "body": "",
+            "cast": "",
+            "cast_names": [],
+            "planned": True,
+        })
+        start = end
+    return scenes
+
+
 def script_skeleton(state):
-    """User locks plus already confirmed scene structure. No invented scenes."""
+    """User locks plus already confirmed scene structure. No invented scenes.
+
+    首写（无上一稿）且有时长锁时，scenes 是程序预切的场次-时长骨架
+    （_planned_scenes，带 planned 标记）：场次数与每场起止秒由锁决定，
+    模型只填内容，不得增删场次或改时段。有上一稿时维持 parse_script_scenes
+    原行为；无时长锁时 scenes 仍为空。
+    """
     state = state or {}
     locks = dict(state.get("locks") or {})
     prior = str(state.get("draft") or state.get("prior_draft") or "").strip()
-    scenes = parse_script_scenes(prior) if prior else []
+    scenes = parse_script_scenes(prior) if prior else _planned_scenes(locks)
     return {
         "locks": locks,
         "scenes": scenes,
@@ -129,7 +198,10 @@ def format_script_skeleton(skeleton):
         brief,
     ]
     scenes = list(skeleton.get("scenes") or [])
-    if scenes:
+    planned = bool(scenes) and all(scene.get("planned") for scene in scenes)
+    if planned:
+        lines.extend(_format_planned_scenes(scenes))
+    elif scenes:
         lines.append(struct_note())
         for scene in scenes:
             heading = str(scene.get("heading") or "").strip()
@@ -154,12 +226,52 @@ def format_script_skeleton(skeleton):
         lines.append("还没有已确认的场次结构。不要虚构一场列表再把它当成锁定项。")
         lines.append("每个场次必须有填写槽「出场：角色、道具」，列出该场可见的角色和关键道具。不要由程序代写姓名。")
     # 措辞由 SLOT_CONTRACT 渲染：这里不再另列一遍填写槽清单（原「…还要填出场」是第二真源）。
-    lines.append(
-        "填写槽：%s。写在已确认的场次里；若还没有场次，可在正文里写出结构，"
-        "但场次标题必须用上面的锁定格式，且不得改写上面的用户锁。不要虚构出场姓名。"
-        % "、".join(slot_cells("fill"))
-    )
+    if planned:
+        # 预切骨架下不能再印「若还没有场次，可在正文里写出结构」——那会与
+        # 「场次数/时段已锁定」对撞（§13.1 契约缺口的首写侧措辞）。
+        lines.append(
+            "填写槽：%s。只写在上面预切的场次里；场次数与每场起止秒已锁定，"
+            "不要增删场次、不要改时段，且不得改写上面的用户锁。不要虚构出场姓名。"
+            % "、".join(slot_cells("fill"))
+        )
+    else:
+        lines.append(
+            "填写槽：%s。写在已确认的场次里；若还没有场次，可在正文里写出结构，"
+            "但场次标题必须用上面的锁定格式，且不得改写上面的用户锁。不要虚构出场姓名。"
+            % "、".join(slot_cells("fill"))
+        )
     return "\n".join(line for line in lines if line)
+
+
+def _format_planned_scenes(scenes):
+    """预切场次的渲染：场号+时段锁定，地点/日夜/出场/动作/台词是填写槽。
+
+    渲染刻意不用「- 」列表行、也不把场号写成独立 markdown 标题行：
+    skeleton_fold._locked_script_scenes 会把那两种形状当成「已确认场次」去折叠，
+    预切骨架只是首写脚手架，折叠路径必须维持原样（无已确认场次 → 不折叠）。
+    契约标记与 scenes-空分支同口径（锁定格式示例/EP/SC/秒/出场：角色、道具/
+    不要由程序代写姓名），并与 SLOT_CONTRACT 的「场号/时段只读」一致。
+    """
+    total = sum(int(scene.get("duration") or 0) for scene in scenes)
+    lines = [
+        "首写预切场次骨架（程序按时长锁预切，供填写，不是已确认稿）：共 %d 场，"
+        "场号与每场起止秒已锁定；时段连续、不重叠，起于 0s、止于 %ss，"
+        "逐场时长相加恰=总时长 %s 秒。" % (len(scenes), scenes[-1].get("end"), total),
+        "不要增删场次、不要改场号、不要改每场起止秒、不要让时段重叠；"
+        "也不要在这组场次之外另写场次或虚构一场列表。",
+        "场次标题必须用锁定格式：## EP001-SC01｜内·地点·日（0s - 15s）。用 EP/SC 场号、中文内外与地点时分、秒为单位的时段。不要写 Segment 1，不要写 (00:00 - 00:15) 这种时钟时段。",
+        "每场只填内容：把标题里的【内/外】【地点】【日/夜】填成真实值，场号与括号里的起止秒照抄预切行；正文写情节/动作与对白。",
+        "每个场次必须有填写槽「出场：角色、道具」，列出该场可见的角色和关键道具。不要由程序代写姓名。"
+        "出声说话人必须在该场「出场：」名单里；只以画外音出声的角色写成「角色名（O.S.）」或「角色名（VO）」。",
+    ]
+    for scene in scenes:
+        lines.append(
+            "%s（%ds - %ds）：标题写成 ## %s｜【内/外】·【地点】·【日/夜】（%ds - %ds）；"
+            "出场：【填写】；正文填情节/动作与对白。"
+            % (scene["id"], scene["start"], scene["end"],
+               scene["id"], scene["start"], scene["end"])
+        )
+    return lines
 
 
 _CAST_LINE = re.compile(r"^出场\s*[:：]\s*(.*)$")
@@ -905,6 +1017,12 @@ def script_skeleton_failures(text, skeleton):
     for scene in _canonicalize_skeleton_scenes(skeleton.get("scenes") or []):
         scene_id = scene.get("id")
         if not scene_id:
+            continue
+        if scene.get("planned"):
+            # 预切场次（§13.1 option a 的首写脚手架）不是用户已确认结构：
+            # stage_gates/script_opinion 用 draft:"" 建骨架检现成稿/意见候选，
+            # 不能拿预切场号当「锁定场次缺失/被改写」的新锁。下方 sum/出场/cast
+            # 判据零改动——稿里实际写出的场次照常受检，预切只约束首写提示词。
             continue
         current = written.get(scene_id)
         if current is None:

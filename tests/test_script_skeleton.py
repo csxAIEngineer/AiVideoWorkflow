@@ -46,7 +46,12 @@ class ScriptSkeletonBuildTest(unittest.TestCase):
         self.assertNotIn("痛点爆发", text)
         self.assertNotIn("卧室", text)
         self.assertNotIn("出场：女主", text)
-        self.assertNotIn("出场：【填写】", text)
+        # §13.1 option a（案例 5685c555d477）：首写有时长锁时注入预切场次骨架，
+        # 每场印「出场：【填写】」填写槽。旧断言 assertNotIn("出场：【填写】")
+        # 钉的是「首写不印任何场次结构」的旧行为，属本次预期行为变化，同步为
+        # 正向断言；「不得虚构具体姓名/地点」的旧约束由上面几条继续钉住。
+        self.assertIn("出场：【填写】", text)
+        self.assertIn("首写预切场次骨架", text)
 
 
 

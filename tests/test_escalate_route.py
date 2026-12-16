@@ -48,6 +48,7 @@ from end.stage_runner import (
     escalate_auto_manual_edit,
     escalate_auto_state,
 )
+from tests.test_script_accept import _OfflineTextClient
 
 PID = "a1b2c3d4e511"
 _CREATED = "2026-01-01T00:00:00+08:00"
@@ -145,19 +146,28 @@ class _Fixture(unittest.TestCase):
         self._write = patch("end.ai_client.write", side_effect=self._writer)
         self._model.start()
         self._write.start()
-        from tests.worker_model import install_worker_bridge
+        from tests import offline_guard
 
-        install_worker_bridge()
+        offline_guard.install()
         self._bridge = True
+        # 桥接把 critic 交给真实 complete_text→invoke_text→responses_client（读 .env
+        # 真实 key 建 httpx 客户端触网）。offline_guard 把该边界 fail-closed；这里再按
+        # tests/test_script_accept 先例注入确定性 accept 文本客户端，让自动续跑的审查/
+        # 返修语义链照常走完，而不是走守卫的 revise-note 降级出口。后启动的 patch 优先，
+        # tearDown 先停它再 uninstall（LIFO）。
+        self._critic = patch("AI.qwen_api.graph.responses_client", return_value=_OfflineTextClient())
+        self._critic.start()
         self.folder = self._project()
 
     def tearDown(self):
         from end.server import agent_queue
 
+        if getattr(self, "_critic", None) is not None:
+            self._critic.stop()
         if getattr(self, "_bridge", False):
-            from tests.worker_model import uninstall_worker_bridge
+            from tests import offline_guard
 
-            uninstall_worker_bridge()
+            offline_guard.uninstall()
         agent_queue().stop()
         # ``_GATES`` / ``_STOP_EVENTS`` 是进程级的，而这一文件的每个用例都复用同一个 id：
         # 上一个用例 ``mark_user_pause`` 留下的暂停闸门会把下一个用例的自动续跑判成"已停"。

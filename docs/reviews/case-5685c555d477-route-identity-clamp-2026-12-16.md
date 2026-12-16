@@ -61,9 +61,9 @@
 
 - 先把路线身份补回提交链路再重跑；**没修好之前重发只会被再钳一次**。
 - 待办：
-  - [ ] 核对本发提交实际走的 `collect_steps` 调用点，确认 locks 在哪丢的
-  - [ ] 确认 `happywan-45` 锁值是否登记进 `alias_of`（packing_gate 注释所述路径）
-  - [ ] 修复后重跑，验证 2 秒分镜按 2 秒提交
+  - [x] 核对本发提交实际走的 `collect_steps` 调用点，确认 locks 在哪丢的（§6.1 已结：真因 4s 下界，非丢 locks）
+  - [x] 确认 `happywan-45` 锁值是否登记进 `alias_of`（§6.1：clip_limit==45 直认，无需 alias_of）
+  - [ ] 修复后重跑，验证 2 秒分镜按 2 秒提交（代码已离线验证 run_local_pipeline duration=2；**线上重跑待部署**，用户暂缓 #1）
 - 本记录未对项目做任何写操作；账号/项目状态查询均为只读。
 - 附带观察（与钳位独立的另一个 bug）：见 §7。
 
@@ -132,7 +132,7 @@ ssh -i ~/.ssh/ssh-rsa root@121.43.227.240 \
 | `4e93c8a0a70f` | 12:27:21 | gelaoshi | drilling / lock_wait 0%（排队卡住） |
 | `d223f252c659` | 12:31:20 | shaneson | drilling / lock_wait 0%（排队卡住） |
 
-- 3 个 lock_wait 项在等锁排队，**让锁后会开跑、烧 API 额度**。
+- 3 个 lock_wait 项停在 `lock_wait` 相位。**【#4 profile 纠正】** 此 `lock_wait` 是 drill 向用户提锁问题的相位（`_ask_lock`，server.py:748-764），**等的是用户回答，不是线程锁竞争**；早期「等锁排队、让锁后开跑烧额度」表述不精确。用户作答后才会续跑（届时才耗额度）。
 - gelaoshi 的微信客户端（123.90.9.114）6s 轮询在 12:27:48 后骤停，与 alert 阻塞 JS／页面挂起一致。
 
 ### 7.4 诊断修正（留痕）
@@ -143,9 +143,9 @@ ssh -i ~/.ssh/ssh-rsa root@121.43.227.240 \
 
 - 操作约定：超时后**先刷新列表确认是否已生效**再决定重试，不盲目重发。
 - [x] 边界留痕（验收观察 a）：提交指纹＝draftMaterialRecord{filename,narration}，**不含文件字节**；超时失败后换同名同旁述但内容不同的图重试会复用 nonce 拿回旧项目（旧图）；仅限失败重试窗口，与「同稿」语义一致；加固可选指纹含内容 hash（后续决策）
-- [ ] 清理 3 个 lock_wait 重复项（待用户确认；其中 2 个属 gelaoshi）
-- [ ] 代码修复方向：上传独立通道／按方法放宽超时；create 幂等键；异步回执 + 轮询
-- [ ] profile create/upload 的 >20s 构成（传输 vs 同步段 vs 等锁）
+- [ ] 清理 3 个 lock_wait 重复项（**用户跳过** #2，线上操作暂缓）
+- [x] 代码修复方向：按方法放宽超时（create/set_asset_image 180s）＋create 幂等键 client_nonce（一轮 §7 已修；异步回执+轮询未采用，以 180s+幂等替代）
+- [x] profile create/upload 的 >20s 构成（第三轮 #4 已完成，见 §12.3：主因＝慢上行传输＋每图串行视觉 LLM 读图；等锁非因素）
 
 ### 7.6 截图证据
 
@@ -198,9 +198,9 @@ d223 分镜写 `## S01`、时长 2 —— 命名与命名空间都合规，**不
 
 ### 8.5 待查
 
-- [ ] 5685 分镜门最终过门路径（返修改对标题？还是 KEEP 跳过？）
-- [ ] 剧本 worker 的标题格式约束为何没拦住 H1（提示词 / 机检 `_CONFORMING_HEADING` 是否只在 script 门生效、返修是否回灌）
-- [ ] 与 §7 串联：重复项各自跑流水线，格式漂移概率 ×N；清理重复项可降低复发面
+- [x] 5685 分镜门最终过门路径（第三轮 #6 已结：**STORYBOARD_KEEP「先用这一稿继续」跳过**，证据强指人工点选；非返修/非 restore，见 §12.4）
+- [x] 剧本 worker 的标题格式约束为何没拦住 H1（第三轮 #6 已结：H1 同躲抽取＋格式扫描两张网，剧本门无最少场次底线→vacuous pass；提示词软推荐自带 H1 示例；返修只改点名项无门点名标题，见 §12.4）
+- [ ] 与 §7 串联：重复项各自跑流水线，格式漂移概率 ×N；清理重复项可降低复发面（**用户跳过** #2）
 
 ## 9. 根因：立项锁把 mm:ss 误读成秒（2:55 → 2 秒）（2026-12-16 13:40 补记）
 
@@ -242,12 +242,12 @@ prepare_locks duration_seconds = 2
 
 ### 9.5 待查
 
-- [ ] 盘点同族误读：其它 mm:ss / 「X分Y秒」写法是否也被兜底正则抓错
-- [ ] 填锁路径遇未识别时钟格式是否应回落到提问，而非静默抓数字
-- [ ] （验收新观察）「总时长 2:55:99」→175：非法第三段被时钟分支忽略、按 mm:ss 前缀读取；与「非法时钟拒绝」策略略不一致，罕见畸形输入，纳入同族盘点
+- [x] 盘点同族误读：其它 mm:ss / 「X分Y秒」写法是否也被兜底正则抓错（二轮 §3 已修）
+- [x] 填锁路径遇未识别时钟格式是否应回落到提问，而非静默抓数字（一轮冒号守卫已回落提问）
+- [x] （验收新观察）「总时长 2:55:99」→175：非法第三段被时钟分支忽略、按 mm:ss 前缀读取（二轮 §3 已拒整→None）
 - [x] 边界留痕（验收逐条属实，钉于此）：裸「时长 2:55」→None 回落提问；`parse_duration_answer("2:55")`→None；秒位需两位（「2:5」→None）；「共 3:20」→200；「X分Y秒」丢秒（见上条）
-- [ ] （第二轮 fix-duration-family 新发现，待裁决）混合单位「2分55s」（秒位用 s）→120/裸 None；「总时长 2:55:」尾孤冒号→175（负向前瞻只禁 :数字）；多时长最左优先「90秒 2分55秒」→90（既有约定，非 bug）；「1.5分30秒」→120（正常）。注：第二轮后 `parse_duration_answer("2:55")`→175、X分Y秒→175 已修，上条对应两项作废。
-- [ ] （第二轮验收补充，预存罕见畸形，HEAD 同值，处置待裁决）「总时长 2:55:aa」→175（前瞻只禁 :数字）；「总时长 2:5599」→175（超长秒位前缀读）。另措辞精确化：尾孤冒号/混合单位/最左三条实为**预存行为保留**，非新引入。
+- [x] （第二轮 fix-duration-family 新发现，**第三轮 #5 已裁决修复**）混合单位「2分55s」→175（秒位扩认 s）；「总时长 2:55:」尾孤冒号→None（时钟尾随畸形拒整）；多时长最左优先「90秒 2分55秒」→90（既有约定保留，非 bug）；「1.5分30秒」→120（正常保留）。
+- [x] （第二轮验收补充，预存罕见畸形，**第三轮 #5 已裁决修复**）「总时长 2:55:aa」→None、「总时长 2:5599」→None（时钟 lookahead 收紧 `(?![\d:：])` 拒整）。措辞精确化：尾孤冒号/混合单位/最左三条实为**预存行为**，非新引入。
 
 ### 8.6 口径发现（fix-h1-skeleton 中期报告，2026-12-16 13:5x，lead 已裁决）
 
@@ -336,3 +336,156 @@ lead 对 1b 偏离的追认：一刀切 side_effect 实测误伤 test_agent_layo
 - **1b PASS＋RATIFY**（accept-offline-guard，17:14）：offline_guard +22 纯增；47 消费方独立复核零 diff（仅预存 test_introspect）；**偏离必要性独立复证**：一刀切形→test_agent_layout 3 failed／交付直通形→3 passed；7/7 语义探针（守死/直通可用/桥接端到端/uninstall 恒等恢复/内层自桩优先/load_dotenv+OpenAI 计数 0/install 幂等 LIFO）；964/1/0＋C 组 4 文件 55/0（socket 级阻断防触网取证）。critique() 吞 AssertionError→revise-note 四处属实（确定性离线）。**新发现**：test_escalate_route 16/16 触真实边界（C 组预存缺口最重）→ §10.2 项 7。lead 追认直通守卫（镜像 graph.py:97-98）。
 - **lead 集成动作（第二轮）**：v=99→v=100＋7 钉桩同步（28 passed＋web PASS）；deploy-guide L32-43 同步；全量门禁与提交见下。
 - **第二轮集成验收（lead，17:24）**：`scripts/run_tests.sh` 离线 5 层全 PASS（exit 0）——manifest 44 methods；backend **3157 passed / 12 skipped**（291s；较一轮 +31＝duration_family 23＋heading_copy 6＋nonce_hardening 2）；web 8 checks；mini-static 8 组；mini-e2e 82/0。总 diff 22 跟踪文件 309+/60−＋4 新文件，逐文件归因与 §11 所有权表吻合；预存 3 文件排除于提交。lead 亲复核 hunk：offline_guard 直通守卫镜像 graph.py:97-98、locks 复合/时钟/负向前瞻组号序。集成提交 dev-server（只含二轮修复＋留痕＋v=100），未 push、未部署。
+
+## 12. 第三轮：剩余开放项（2026-12-16 17:3x 启动）
+
+用户决策：除 **#1 线上部署重跑**、**#2 线上重复项目清理**（均暂缓）外，其余开放项全做。lead 分析定位＋子AgentA 修＋子AgentB 验收（研究项单 Agent）。
+
+| 项 | 负责 | 所有权/方式 | 结论 |
+|---|---|---|---|
+| #3 C组触网隔离 | fix-cgroup-isolation ＋ accept-cgroup-isolation | tests/test_escalate_route/repair_rules/storyboard_asset_prompt/stage_loops.py（install_worker_bridge→offline_guard＋canned accept） | **PASS**（17:47） |
+| #5 罕见畸形时长 | fix-malformed-duration ＋ accept-malformed-duration | locks.py＋tests/test_case_malformed_duration.py（2分55s→175；时钟尾随畸形拒整） | **PASS**（17:5x） |
+| #4 >20s profile | research-create-profile | 只读＋离线测量（隔离 tmp，不污染 data/不连服务器） | **已完成**（§12.3） |
+| #6 历史考古 | research-5685-history | 只读（服务器 cat/ls/grep/psql SELECT 零写＋本地代码考古） | **已完成**（§12.4） |
+| #7 main 回灌 | **lead 亲自** | 独立 worktree merge，不 push | **已完成** |
+| 销账陈旧 checkbox | **lead 亲自** | §5/§7.5/§8.5/§9.5 已修项勾 [x]，跳过/进行中注明 | **已完成** |
+
+### 12.1 lead 亲自完成项
+
+- **#7 main 回灌**：main↔dev-server 分歧（main 独有 4 提交含 `c237417 FEED_TO_PRO_UI=false`；dev-server 独有 6）。在独立 worktree `/tmp/aivideo-main-backfill` 检 main、`merge --no-ff dev-server`：冲突仅两个 deploy 脚本（main 旧策略 vs dev-server 新策略），按 branch-policy 取 dev-server 版（`checkout --theirs`）；`front/app.js` 自动合并**同时保住** main 的 `FEED_TO_PRO_UI=false`(:84) 与 dev-server nonce 加固。无残留冲突标记、bash -n OK。merge commit **`9e212c7`**；dev-server 未受扰动仍 `d59a7aa`；worktree 已清理；**未 push**。branch-policy.md 已更新回灌落地。
+- **销账**：§5 调用点/alias_of、§7.5 代码修复方向、§9.5 盘点/填锁回落/2:55:99/两条待裁决 → 勾 [x]；#1/#2 相关与 #4/#6 进行中项保留 [ ] 并注明。
+
+### 12.2 子Agent 验收与集成结果（待回填）
+
+- **#3 PASS**（accept-cgroup-isolation，17:47）：4 文件 +47/−16；offline_guard/worker_model/test_script_accept/业务代码零 diff；probe_guard 21/21（install 超集＋幂等早退＋LIFO 恒等恢复＋depth 配平＋双 uninstall 安全；stage_loops 调用时 import 使 complete_text patch 生效、0 桥接 critic）；**独立零触网取证**：非本地 connect/DNS/OpenAI/httpx 构造全 0、守卫 fail-closed 触发 0、downgrade 0、canned accept 轮=21 全==_CRITIC_ACCEPT，逐文件对账 escalate 16/repair_rules 3/storyboard 2/stage_loops 0 与基线 21 次触网精确吻合；55 passed＋回归 36 passed；**语义保真反证** STUB_IS_LIVE=True（blocking 模 critic 轮 16→20、裁决 6→31 真实传播，证伪死代码；最终门由 mock 机检把守 blocking 不翻门）。非阻塞：回环计数口径差异（修复者自报 6 次，验收实测 2 connect＋2 DNS 全 127.0.0.1:8791，不影响零非本地 egress 结论）。
+- **#5 PASS**（accept-malformed-duration）：locks.py +10/−9 恰 3 hunk 全在时长解析区 L907–996、无 clip_limit 混入；parse_duration_answer fullmatch 未改；end/locks shim 零 diff 四符号同一性实证；新测试 31×4 类；**独立探针 102 案×2 路=204 检查 0 失败**（四裁决＋守卫全列）；**HEAD 对照独立更大语料复证**：3260 输入×2 函数=6520 比较（含 1999 fuzz，大于修复者 807/1614 口径），1110 差异=族A 复合 s/S 182＋族B 时钟尾随拒整 922＋B* 6，**0 未分类 0 第三族**，legal/guard 输入 0 差异；B* 6 条逐条人工复核＝拒整后按既有搜索序回落读文中另一合法时长（属族B机制非第三族）；70 passed＋严格 import 29 文件 565/1（git archive HEAD 隔离树改前基线直接复证同值）＋含新测试 30 文件 582/1；repro 175。非阻塞留痕 5 条：大写 S 不对称预存保留、边界 d 措辞精确化（1:02:55:30/2:55:55:99 HEAD 已拒，本轮新增拒 2:55:55:/1:02:550）、B* 回落交互、计数口径、2分钟55s HEAD=120 非 None。
+- **第三轮集成验收（lead）**：见 §12.5。
+
+### 12.5 第三轮集成验收（lead，17:58）
+
+- **全量门禁** `scripts/run_tests.sh` 离线 5 层全 PASS（exit 0）：manifest 44 methods；backend **3188 passed / 12 skipped**（243s；较二轮 +31＝malformed_duration 31 新测试）；web 8 checks；mini-static 8 组；mini-e2e 82/0。
+- **总 diff 归因**：#3 四测试（escalate_route/repair_rules/stage_loops/storyboard_asset_prompt）＋#5 locks.py/新测试＋lead 文档（branch-policy 回灌更新/案例 §12）；预存 3 文件（hint-contracts/http_transport/test_introspect）排除于提交。lead 亲复核 #5 locks hunk（时钟前瞻 `(?![\d:：])`＋复合秒位 `(?:秒|s)` 三处）与 #3 offline_guard 改造归因。
+- **集成提交** dev-server（只含三轮修复＋留痕）；**未 push、未部署**。main 已在 #7 回灌至 `9e212c7`（含一/二轮），三轮新提交如需同步 main 另行 merge（branch-policy）。
+- **三轮合计**：12 修复/研究子Agent＋8 独立验收子Agent（#3/#5 各 fix+accept，一/二轮 10 修复 10 验收），零越界、零服务器写操作、零 data/ 污染。
+- **仍开放（用户暂缓/待裁决）**：#1 线上部署重跑、#2 线上重复项目清理（暂缓）；可选后续——多图读图并行化（#4）、剧本门「至少一场」底线机检（#6）、上传独立通道/异步回执（§7.5 治本）。
+
+## 13. 全量含真实模型测试（2026-12-16 19:49–20:13，用户要求「文本流程不被机检卡住」）
+
+命令 `scripts/run_tests.sh --real`（job bash-ed025c692cc64139）；preflight 真实连通 OK（qwen3.8-flash 1.5s）。止于 feed，不出图/出片（harness 既定）。
+
+**离线 5 层全 PASS**：manifest 44；backend **3188 passed/12 skipped**（253s）；web 8；mini-static 8 组；mini-e2e 82/0。三轮修复离线全绿。
+
+**真实层：harness exit 0（汇总显示「real PASS/全部通过」具误导）——实际 3 案例文本流程全卡在剧本门，按用户标准未达标。** `real_flow_check.py` 对案例门失败不抛错、照常 exit 0，故「real PASS」仅表示 harness 没崩，不代表文本流程过门。
+
+| 案例 | 剧本门结果 | 根因（真实模型写稿内容错误） |
+|---|---|---|
+| 962f81776136 眼睛先下班(60s) | 停：时长 75≠60 | SC03/SC04 时间段重叠（均 45-60s），逐场相加 75；重写 1 次未改对 |
+| 93874d8761e6 红白喜事(120s) | 停：语义 continuity 阻断 | 时长其实对(120=120)；保镖/律师在出场名单但正文未描写（语义审查非机检） |
+| 2f666ecb4f77 丝路新通(无角色60s) | 停：时长 90≠60＋场次缺出场 | 模型写成多 EP 混乱结构(EP001/002/003/004)、时间段重叠相加 90；EP002/003/004 三场漏写「出场：」行 |
+
+**非三轮修复回归（坐实）**：① 三案例场次标题全 `##`(H2) 非 H1 → §8 H1 修复不涉；② 时长锁显式 60/120，不走 §9/§3/§5 brief 解析；③ `git diff 88b0adc^..HEAD -- script_skeleton.py` 仅 H1 正则＋:937 文案，**时长合计门:951/出场门:966 零改动**。
+
+**「卡死」辨析**：未发生 max_chain=40 无限空转——harness 每案例剧本门限 1 次额外重写、2 步即有界停止（非死循环）；但文本流程**被门卡住没过**（blocked，非 spinning）。用户标准「不被机检卡住」按 blocked 解读＝未达标。
+
+**定性**：真实模型内容质量问题（重叠时段/漏出场/出场-正文不一致）＋剧本门 1 次重写预算不足以纠正——**预存问题，与本案三轮修复无关**。是否 pursuit（提示词约束模型别写重叠时段/漏出场、或加重写预算、或重跑看非确定性）待用户决策；本轮仅跑测＋定位，未改码。
+
+### 13.1 根本原因（用户洞察「三个是同一个问题」，lead 定位坐实）
+
+**一句话：剧本「首写提示词」与「剧本机检」之间存在场次结构契约缺口——机检把场次当成总时长的一个精确划分来卡，但首写从没把这个划分契约告诉模型；模型即兴写场次必然违约，而返修又被「只改点名项/结构只读」锁死无法重排场次，于是任何首写结构错误都变成永久卡门。**
+
+**机检侧要求的结构不变量**（`Agents/workers/script_skeleton.py:940-966`，三轮未改）：
+- ① 时长合计：`total = sum(每场 duration)`，`total != 锁` 即报「场次时段合计 X 锁定 Y」——**sum-based，隐含「场次是时间轴的连续、不重叠划分」**。
+- ② 每场出场：`characterless = 全片无真实出场 且 无角色对白` 才豁免；否则每场必须有「出场：」。
+- ③ 出声说话人 ⊆ 出场名单（`scene_speaker_cast_issues` blocking）。
+
+**首写侧给的契约**（`format_script_skeleton` scenes-空分支，首写骨架无已确认场次）：只给「场次标题锁定格式示例 `## EP001-SC01（0s-15s）`＋DURATION_TARGET＋每场要有出场」，**没有场次数、没有每场时长预算、没有「起止秒连续不重叠、逐场相加=总时长」**。提示词甚至明说「还没有已确认的场次结构…可在正文里写出结构」→ 模型自由发挥场次划分。
+
+**三案例＝同一契约缺口的三种违约**：
+- 962：SC03/SC04 时段重叠（均 45-60s）→ 逐场 sum=75≠60（违约①；时间轴其实 0-60 是对的，但多写了一场重叠）。
+- 2f666：多 EP 混乱＋时段重叠 sum=90≠60（违约①）；且部分场把景物列成「出场」使 `any_real_cast=True`→`characterless=False`，触发**全场**出场要求，而 EP002/003/004 漏写「出场：」（违约②）——无角色豁免因「有的场写了出场」而失效。
+- 93874：时长对（120=120），但出场名单含正文未描写的保镖/律师（违约③，语义 continuity）。
+
+**为何卡住修不掉**：返修简报「机检没过。只改点名的失败项，没有点名的段落原样保留」（`Agents/worker.py:429`），与「结构只读不得增删」互斥（:431 注释明示 F1 机制）——**无法合并重叠场、无法跨场补出场、无法重排 cast**，故结构错误在 1 次重写预算内必然修不掉 → 停在剧本门。
+
+**非三轮修复回归**：`git diff 88b0adc^..HEAD -- script_skeleton.py` 仅 H1 正则＋:937 文案；时长合计门/出场门/format_script_skeleton scenes-空分支/worker.py 返修约束**零改动**。契约缺口预存。
+
+**修复方向（待裁决，未改码）**：a) 首写注入**确定性场次-时长骨架**（按锁时长/段缝预切场次、给每场起止秒预算，模型只填内容）——治本，消除即兴划分；b) 首写提示词**补划分契约**（场次数/每场时长/连续不重叠/sum=总时长/每场出场/cast⊆正文）——轻量；c) 返修**放开结构重排**（允许合并/增删场）——解「修不掉」，但与「结构只读」纪律冲突需权衡；d) 机检时长改**时间轴跨度**而非逐场 sum（容忍重叠）——放宽口径，慎用。推荐 a 或 b。
+
+### 13.2 option a 首版修复＝生产死代码（accept-scene-skeleton 抓出，lead 核实，FAIL）
+
+fix-scene-skeleton 首版离线全绿（3215 passed、判据零改、planned 隔离、27 新测试），但**预切骨架在真实生产首写根本没发给模型**——死代码。三方证据（验收）＋lead 亲核：
+- **接线断点**：`Agents/workers/generator.py:188 opening_or_fallback(state, fallback)` opening 非空即返回 opening、**丢弃 fallback**；生产 `end/stage_runner.py:_produce_script`→`_script_suite_brief`（恒非空）作 opening 传入 `run_script_loop` → 唯一首写注入点 `_first_write_user`（含 `_with_skeleton`/预切）**永不执行**。`_script_suite_brief` 只有场次格式文案、无预切骨架。
+- **证据**：真实重跑 962 trace 0002（首写）user 消息无「当前剧本骨架/首写预切场次骨架」任何文本；离线 probe_wiring 复现（opening 非空=生产形状→首写无骨架；opening 空=回退形状→含预切）；`generator_messages`（27 测试钉的 API）生产零调用、仅测试消费。
+- **含义**：962 本次真实重写过剧本门是**模型非确定性＋既有路线卡引导**，非预切功劳。首版 27 测试钉单元函数＋测试专用 API，**没钉生产接线**——「离线绿≠生产生效」的典型教训。
+- **处置**：叫停真实重跑止损；返工把预切接进 `stage_runner._script_suite_brief` fresh 首写（注入点 lead 已定位），再重新验收（含真实重跑）。
+- **验收终报确认**（accept-scene-skeleton）：离线各项 PASS（判据逐字零改 42 函数、planned 隔离 54 检查＋1136 次 HEAD 行为比对 0 差异、3215/12/0）；生产接线 FAIL 三方证据坐实。962 部分重跑止于 storyboard 入口、无 max_chain 空转、过门归因非预切（模型自发 2 场×30s 跟路线卡）。非阻塞 F-A/F-B（restore whitespace/EP 归一窄边，门 verdict 0 差异）、F-C（test_feed_dialogue_noise 硬依赖可变 harness 输出无 skip 守卫）、F-D（锁值无上限理论）。
+- **重验收陷阱（务必）**：`stage_runner:2913 prior_draft=_read(剧本.md)`——真实重跑前**必须先移出 3 案例旧文件夹**（output/real-flow-check/<pid>），否则旧稿成 prior、首写预切注入失效→误判返工无效。改前基线存档 /tmp/accept_scene_skeleton/before/。移出后 test_feed_dialogue_noise 会因缺 962 feed.md 而 fail（F-C），离线全量前需恢复或单独排除。
+
+### 13.3 返工接线＋重新验收（fix-scene-wiring / accept-scene-wiring，PASS）
+
+**返工**：`end/stage_runner.py _script_suite_brief` +20/−1，fresh=not(revise/repair/rewriting/script_from) 且正整数时长锁→追加 `format_script_skeleton(script_skeleton({locks,draft:""}))`（判定委托 _planned_duration 单一真源）；repair/精修/script_from 不注入；`_script_brief` 核实为零调用死代码未注入。新接线测试 17（钉生产接线非单元）。离线全量 **3232 passed/12 skipped**（3215+17）。
+
+**真实重跑逐案例（重跑前已移出旧文件夹避 prior_draft 陷阱；qwen3.8-flash，text.complete 59 次）**：
+
+| 案例 | 首写trace含预切 | 模型按预切 | 剧本机检 | 语义门 | 到达阶段 |
+|---|---|---|---|---|---|
+| 962 (60s) | ✅ | specialist 4×15，**director 合并改 2×30**（sum=60 不重叠） | ✅过 | suspect 接受 | **script→asset→storyboard→feed 全过** |
+| 93874 (120s) | ✅ | **终稿精确 8×15**（sum=120、8 场全有出场） | ✅过 | ❌照片道具连续性 | 停剧本门（语义） |
+| 2f666 (无角色60s) | ✅ | specialist 4×15，director 合并 2×30（sum=60、2 场全有出场） | ✅过 | ❌玉米种子幽灵道具/转场 | 停剧本门（语义） |
+
+**结论（区分机检 vs 语义）**：改前三案例全卡剧本门（sum75≠60／律师语义／sum90≠60+缺出场）。本次**结构性机检违约（sum≠锁/重叠/缺出场）全部消除**——§13.1  targeted 根因已修；962 文本流程全通至 feed。**93874/2f666 机检全过、余语义审查阻断**（预切不治语义，与 §13.1 残留预判一致）。按用户「不被机检卡住」口径＝机检根因已达标；若口径是「全流程到 feed」则 2/3 仍停语义门（另一层问题）。无 max_chain 空转。
+
+**F-W1（重要，供裁决）**：预切是**软契约**——specialist 层遵循，但 **director 合并层可重划分**（962/2f666 被合并 2×30）；director user 只附节点正文未附预切简报；机检不查「与预切划分一致」（planned 非锁 by design）→过门归因=sum 合规而非预切强制。是否 pursuit（合并层附预切／机检加 planned 划分一致性／接受合并自由）待裁决。F-W2 路线卡「60s→2段」与预切 4×15 并存未冲突；F-W3 对白节点 EP 编号终稿归一未影响门。
+
+**验收证据**：接线探针 43/43（生产形状 opening 反转证实预切送达 specialist）；判据函数级比对 failures diff 恰为 planned-skip 6 行、去除后逐字==HEAD，时长/出场/说话人判据零改；残留 3 条（返修轮 opening 张力/fresh pipeline 级/lock_brief 两次）属实非阻塞。纪律：零仓库代码改动、零 DB 副作用、未碰服务器/.env。
+
+### 13.4 全量＋真实模型回测（2026-12-17 00:1x，用户要求「避免门控卡死」）
+
+离线 5 层全 PASS（backend 3246/12 skip）。真实回测 fresh 首写（先移出 3 案例旧文件夹避 prior_draft 陷阱；58a8/823e 保留因有测试依赖）：
+
+| 案例 | script | asset | storyboard | feed | 结局 |
+|---|---|---|---|---|---|
+| 962 | ✅ | ✅ | ✅ | ✅ | 全通至 feed（460s） |
+| 93874 | ✅ | ✅ | ✅ | ✅ | 全通至 feed（718s） |
+| 2f666 无角色 | ✅ | ✅(1次规则修补) | ✅ | ❌ | feed 门有界停：[Shot 1] 没有正文（559s） |
+
+**判定：无门控卡死**——三案例均无 max_chain=40 空转；**改前的结构机检死锁（sum75≠60/sum90≠60/缺出场）全消除**（预切生效，首写 trace 含预切）；剧本门语义阻断均 1 次重写内修好（step0 fail→step1 pass）。2f666 停 feed 门镜号正文检查（模型留空 [Shot 1]）＝另一道门的模型内容问题、有界停非死锁，与结构死锁不同源。
+
+**插曲**：首轮 962 attempt2 模型调用网络层挂起 13min（网关 198.18.0.107 连接停滞、trace pending，非代码死锁）→叫停清理→preflight 连通恢复（1.8s）→重试全程顺畅。真实层「PASS」仅表示 harness 未崩，逐案例结局以上表为准。
+
+### 12.3 #4 profile 结论（research-create-profile，只读＋离线测量）
+
+**一句话**：>20s 主因＝①慢上行传输大 base64 body ＋ ②**create 同步段里每张图一次串行视觉 LLM 读图**（案例未点明的隐藏大头）；③等锁**不是**因素。本地 decode/落盘/写锁/写库全 ms 级（20MB payload 全链仅 74ms）。180s 是合理宽裕上界但非硬保证。
+
+- **隐藏热点**：`store_materials`（asset_io.py:257-259）对每张图同步调 `read_upload`→`await_job("vision.read")`（每 2s 轮询）→视觉 LLM（qwen3.8-flash，单次 timeout=180s）；读图结果写进 intake_note 开场消息，create 返回前必须拿到。即 create 同步段＝N 张图×串行视觉往返。`start_drill` 确异步投递（不等 drill LLM）。
+- **离线分段实测**（隔离 tmp、socket 阻断、vision 桩=0）：create 除 LLM 外全同步段 1×5MB=21ms、3×6.67MB(≈20MB/body28MB)=**74ms**（decode 58ms 占大头）；5MB JPEG=387ms（ffmpeg 转 PNG 362ms）；nonce 包装开销≈0。set_asset_image asset 模式无 LLM（5MB=19ms），reference 模式另加 1 次读图。
+- **等锁**：project_lock＝按项目懒创建 RLock；create 全新 uuid 零竞争；抽查 worker 全部临界区（render_loop 11/server 19/stage_runner 2）**无锁内 LLM/网络**，持锁 ms 级；reference 长读图在锁外。同键 follower 等 Event≤120s 是幂等设计等待非锁竞争。**等锁对 >20s 无实质贡献**。
+- **传输估算（非实测）**：案例同型 2×4MiB≈11.2MB body，0.5Mbps→179s／1Mbps→90s／5Mbps→18s；微信上行典型 0.5–5Mbps → 传输单独吃满 20s 成立。
+- **案例时间戳推算（非实测）**：d223 第二次提交 fetch 起点≈12:31:10、created 12:31:20→传输≈10s；nginx 200 于 12:31:49→服务器同步段≈29s，差额≈28s 主为 2 次串行读图（每次≈10–14s）＋OSS/PG。第一次 alert 无服务器完成记录＝body 未收全即 abort（纯传输失败）。**两种失败模式并存**。
+- **180s 结论**：合理宽裕上界（>nonce follower 120s、<nginx 600s），但非测量值非硬保证——最大 92.8MB 需 ≥~4.1Mbps 才进 180s；8 图串行读图理论最坏 8×180s≫180s。**治本仍是上传独立通道/异步回执+轮询**。
+- **优化选项（待用户裁决，本轮未改码）**：a) 多图读图并行化（无语义变化，N 倍收益）；b) 读图挪异步 drill（create 先返回，但 intake_note 把 reading 写进开场消息＝语义变化需裁决）；c) 上传独立通道+异步回执（§7.5 已列）。本地 decode/ffmpeg 亚秒级不值得为时延优化。
+- **合规**：探针/临时产物全在 /tmp 已清理；data/web_projects 前后均 388 条、零触网（socket 级阻断验证）；零仓库改动。局限：视觉 LLM 往返与慢上行无法离线实测，用案例时间戳推算＋量级估算补足并标注；SQLite/local store 为 PG/OSS 离线代理。
+
+### 12.4 #6 历史考古结论（research-5685-history，全程只读）
+
+行号口径：「修复前」=88b0adc^（与服务器 Dec 11 部署版逐行核对一致）；「现 HEAD」=两轮修复后。
+
+**问 1：5685 怎么过的分镜门 → STORYBOARD_KEEP「先用这一稿继续」跳过，证据强指人工点选（gelaoshi），非返修/非 restore。**
+- PG messages_json 逐字：#15/17/19/21 四张分镜门卡均「已自动改了3次…无法从剧本抽出场次骨架」；#16/18/20 三次「根据建议修改」；**#22=user「先用这一稿继续」**；#23 提示词就绪；#24 技术校验（钳位）。KEEP 是过门动作直接记录。
+- events 47 条：7 次「分镜门」=4 机检停点（03:03:37/03:05:24/03:07:47/03:09:53）＋3 返修入队（入队也记当前 stage 名，server.py:1604→_enqueue_stage:955）；03:10:12「下一段」=KEEP 置 passed 后 accept_pipeline 入队（server.py:1582-1595 强制 passed=True）。
+- trace 0006-0009 四轮全「无法抽出骨架」；返修底稿 ## S01 轮间不变；「场次标题」在四份分镜 trace 出现 **0 次**；剧本以「锁定参考整段保留」＋「只改点名项」锁进返修简报——分镜返修看不见标题根因也无权改剧本。
+- 剧本.md mtime 02:55（早于分镜阶段，磨门期间从未被写），标题至今 H1 → 排除返修改对标题。restore 遇空 shots 原样返回（storyboard_skeleton.py:717-719）→ 排除 restore 过门。
+- 人工 vs 自动（推断，证据强）：mode=fast 但 **events 无 policy 事件、progress.pipeline.policy=NULL**（部署版 gate_policy 每次命中必写）；首停点即 repairs=3=REPAIR_LIMIT＋worker_exhausted → fast-storyboard-keep 本应第一停点直接 KEEP，与「先返修3轮再 KEEP」矛盾；立项答 R3 偏离 fast 默认 R1；部署 web 不布防自动作答、小程序 autopilot 全版本走 decide。→ 作答者人工：先点 3 次「根据建议修改」（共 4×3=12 次模型尝试）再点 KEEP。mode=fast 只是标签。
+- 旁证：剧本门当初是 accept_as_is「按原稿接受」过的（按稿继续幂等.json 03:01「原来的审稿结论还在，没有改成通过」），语义阻断项未解决就放行 → H1 剧本进入下游。
+- 不确定：KEEP 动作确定；「谁点的」无专门字段，人工由无 decide 痕迹＋行为与 fast 表矛盾＋R3 偏离共同推出，部署代码不存在不留 decide 痕迹的自动作答路径。
+
+**问 2：H1 为何没被拦 → 判据是「解析器门控」的，H1 是盲区而非违规。**
+- _nonconforming_scene_headings 逐行先要求 _SCENE_HEAD 匹配（修复前 ^#{2,6}），不匹配即 continue → H1 根本进不了扫描；同一正则也管抽取（parse_script_scenes→_scene_blocks）→ H1 不被当场次 → 0 场次。
+- script_skeleton_failures **无「至少一场」底线检查**：0 场次时锁定场次缺失/格式/时段合计/出场说话人全空转；5685 又无 DURATION_TARGET/ASPECT/STYLE 头部行 → 锁检查也空 → errors=[] → **剧本门机检 vacuous pass**。「场次标题不是锁定格式」只能打 H2-H6 形状坏的标题，永远打不到 H1。
+- 生效门：只 script 侧（checks.py:58 check_script_draft＋stage_gates.py:344-347＋script_opinion.py:485/492）；**分镜门不跑 script_skeleton_failures**，只报下游「无法抽出骨架」从不报标题格式。
+- 提示词软约束且示例自相矛盾：format_script_skeleton 说「必须 ##」但无一句明禁单 #；formal-script.md:34 场头 ## 示例、**:27 同时给 # 第001集 H1 文档标题示例**、「机器格式纪律」节对标题层级零约束。trace 0004 证实这些都在真实提示词中 → 模型把唯一一场写 H1 与「文档标题=H1」习惯混淆一致（推断）。
+- 返修不以失败项回灌标题：机检返修「只改点名项」条目只来自 critic/machine 报告，剧本机检从没报标题 → 从未被点名；语义返修点名内容非层级；分镜返修剧本「锁定参考整段保留」失败文案不点名标题 → 根因在分镜侧不可见不可修；最后 accept_as_is 放行语义阻断，标题更无人过问。
+- **一句话**：H1 同躲抽取＋格式扫描两张网（同一把 ^#{2,6}），剧本门无最少场次底线→机检空白放行；提示词软推荐自带 H1 示例；返修只改点名项而无门点名标题 → H1 直达分镜门以「骨架抽空」爆炸，该门返修碰不到锁定剧本 → 12 次尝试空转 → 人工 KEEP 跳过。与 §8.6 自洽（真锁失败是另一层，H1 是解析盲区）。
+
+**修复现状备注**：一轮已放宽 #{1,6}、二轮已对齐 :937 文案；**服务器仍跑旧码（修复未部署，§10.2 项6），线上同类 brief 仍会复现**。
+**潜在后续（非本轮，供裁决）**：剧本门「0 场次 vacuous pass」缺口——即便 H1 已认，其它不可解析剧本仍可能 0 场次空白放行；可加「至少一场」底线机检。本轮未改码。

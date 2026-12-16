@@ -19,18 +19,28 @@ from end.product_names import MISSING_UNITS
 from end.stage_runner import feed_from_result, render_feed_text, store_stage
 from tests.test_auto_gates import _ready_locks
 from tests.test_director_pipeline import make_project
+from tests.test_script_accept import _OfflineTextClient
+
+_CRITIC_PATCH = None
 
 
 def setUpModule():
-    from tests.worker_model import install_worker_bridge
+    from tests import offline_guard
 
-    install_worker_bridge()
+    offline_guard.install()
+    # 桥接的 critic 走真实 complete_text→responses_client；按 tests/test_script_accept
+    # 先例注入确定性 accept 客户端，规则返修流程的审查语义链照常走完（后启动优先）。
+    global _CRITIC_PATCH
+    _CRITIC_PATCH = patch("AI.qwen_api.graph.responses_client", return_value=_OfflineTextClient())
+    _CRITIC_PATCH.start()
 
 
 def tearDownModule():
-    from tests.worker_model import uninstall_worker_bridge
+    from tests import offline_guard
 
-    uninstall_worker_bridge()
+    if _CRITIC_PATCH is not None:
+        _CRITIC_PATCH.stop()
+    offline_guard.uninstall()
 
 _MISSING = MISSING_UNITS
 _STILL = _MISSING + "\n[-] FAIL: 缺【画幅风格】"

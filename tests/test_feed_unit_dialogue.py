@@ -129,18 +129,23 @@ class UnitDialogueTest(unittest.TestCase):
         self.assertEqual(shots[2]["dialogue"], LINES[10])
         self.assertEqual(shots[2]["narration"], "找回你的光。")
 
-    def test_unplaceable_shots_keep_the_template_line_without_crashing(self):
+    def test_unplaceable_shots_return_empty_without_crashing(self):
         # Two shots, three units, no usable durations: _shot_slices returns
-        # empty groups, so the old template fallback stays and nothing raises.
+        # empty groups. The old fallback borrowed templates[index]'s line —
+        # rebuilt[2] speaking S02's line was the same neighbour borrow that
+        # made case 4a9655ea0716 read the opening VO twice. Empty slices now
+        # yield empty spoken fields (dialogue AND narration) plus a WARNING,
+        # and nothing raises.
         shots = [
             {"id": "S01", "prompt": "p1", "dialogue": LINES[2], "narration": "无"},
             {"id": "S02", "prompt": "p2", "dialogue": LINES[4], "narration": "无"},
         ]
-        _assets, rebuilt = collect_steps({"shots": shots, "feed": _feed()})
+        with self.assertLogs("end.workflow_from_spec", level="WARNING"):
+            _assets, rebuilt = collect_steps({"shots": shots, "feed": _feed()})
         self.assertEqual(len(rebuilt), 3)
-        self.assertEqual(rebuilt[0]["dialogue"], LINES[2])
-        self.assertEqual(rebuilt[1]["dialogue"], LINES[4])
-        self.assertEqual(rebuilt[2]["dialogue"], LINES[4])
+        for unit in rebuilt:
+            self.assertEqual(unit["dialogue"], "")
+            self.assertEqual(unit["narration"], "")
 
 
 if __name__ == "__main__":

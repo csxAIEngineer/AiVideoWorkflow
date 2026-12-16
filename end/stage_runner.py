@@ -3123,6 +3123,9 @@ def _script_suite_brief(project, folder, locks, only, pipeline):
     revise = str(pipeline.get("revise_note") or "").strip()
     repair = str(pipeline.get("repair") or "").strip()
     rewriting = str(pipeline.get("action") or "") == "rewrite"
+    # fresh 首写判据与本函数「用户原文 vs 要改的底稿」分支同源（也比 _produce_script
+    # 的 worker fresh 多排除 revise：精修走旧写手，同样不预切）。
+    fresh = not (revise or repair or rewriting or pipeline.get("script_from"))
     lines = [
         mount_header("script", locks, "", only),
         "任务：剧本",
@@ -3145,7 +3148,7 @@ def _script_suite_brief(project, folder, locks, only, pipeline):
         # 不接这行，返修简报就还在靠措辞猜哪一格能改。
         lines.append(_slot_contract_brief())
         lines.append(repair)
-    if not (revise or repair or rewriting or pipeline.get("script_from")):
+    if fresh:
         story = str((project or {}).get("brief") or "").strip()
         if story:
             lines.extend(["", "用户原文", story])
@@ -3163,6 +3166,22 @@ def _script_suite_brief(project, folder, locks, only, pipeline):
     block = writer_upload_block(load_intake(folder))
     if block:
         lines.extend(["", block])
+    # §13.1/§13.2（案例 5685c555d477）：生产首写的 opening 就是本简报——
+    # generator.opening_or_fallback 见 opening 非空即返回、丢弃 fallback，
+    # script._first_write_user 里的骨架注入在生产永不执行（上一版死代码的断点）。
+    # 预切必须在这里随简报发出：fresh 首写且有时长锁时，script_skeleton 预切一组
+    # 确定性场次-时段（场号+起止秒锁定，模型只填内容），消除即兴分场违约。
+    # 只在 fresh 注入——返修/精修/续写/重写用 prior 稿骨架，预切会污染它们；
+    # 无正整数时长锁时 script_skeleton 不预切（scenes 空），简报原样。
+    # 与开头「场次标题只能写…」互补不冲突：那是形状约束（全轮次通用），这里是
+    # 具体场次划分（场号与起止秒照抄预切行），两处同为锁定格式口径。
+    if fresh:
+        from Agents.workers.script_skeleton import format_script_skeleton, script_skeleton
+
+        skeleton = script_skeleton({"locks": locks or {}, "draft": ""})
+        scenes = list(skeleton.get("scenes") or [])
+        if scenes and all(scene.get("planned") for scene in scenes):
+            lines.extend(["", format_script_skeleton(skeleton)])
     # F2 的 P1 落点（现网走的是这一份，`_script_brief` 是同形的逐步版）：返修轮本函数也服务
     # （上面的 repair 分支），卡一律挂在**末尾的固定锚点小节**，在「只改点名的条目」与失败项
     # 清单之后 —— 两段各说各的，谁也不覆盖谁。
