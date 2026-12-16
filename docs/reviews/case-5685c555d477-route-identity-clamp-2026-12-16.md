@@ -439,6 +439,20 @@ fix-scene-skeleton 首版离线全绿（3215 passed、判据零改、planned 隔
 
 **验收证据**：接线探针 43/43（生产形状 opening 反转证实预切送达 specialist）；判据函数级比对 failures diff 恰为 planned-skip 6 行、去除后逐字==HEAD，时长/出场/说话人判据零改；残留 3 条（返修轮 opening 张力/fresh pipeline 级/lock_brief 两次）属实非阻塞。纪律：零仓库代码改动、零 DB 副作用、未碰服务器/.env。
 
+### 13.4 全量＋真实模型回测（2026-12-17 00:1x，用户要求「避免门控卡死」）
+
+离线 5 层全 PASS（backend 3246/12 skip）。真实回测 fresh 首写（先移出 3 案例旧文件夹避 prior_draft 陷阱；58a8/823e 保留因有测试依赖）：
+
+| 案例 | script | asset | storyboard | feed | 结局 |
+|---|---|---|---|---|---|
+| 962 | ✅ | ✅ | ✅ | ✅ | 全通至 feed（460s） |
+| 93874 | ✅ | ✅ | ✅ | ✅ | 全通至 feed（718s） |
+| 2f666 无角色 | ✅ | ✅(1次规则修补) | ✅ | ❌ | feed 门有界停：[Shot 1] 没有正文（559s） |
+
+**判定：无门控卡死**——三案例均无 max_chain=40 空转；**改前的结构机检死锁（sum75≠60/sum90≠60/缺出场）全消除**（预切生效，首写 trace 含预切）；剧本门语义阻断均 1 次重写内修好（step0 fail→step1 pass）。2f666 停 feed 门镜号正文检查（模型留空 [Shot 1]）＝另一道门的模型内容问题、有界停非死锁，与结构死锁不同源。
+
+**插曲**：首轮 962 attempt2 模型调用网络层挂起 13min（网关 198.18.0.107 连接停滞、trace pending，非代码死锁）→叫停清理→preflight 连通恢复（1.8s）→重试全程顺畅。真实层「PASS」仅表示 harness 未崩，逐案例结局以上表为准。
+
 ### 12.3 #4 profile 结论（research-create-profile，只读＋离线测量）
 
 **一句话**：>20s 主因＝①慢上行传输大 base64 body ＋ ②**create 同步段里每张图一次串行视觉 LLM 读图**（案例未点明的隐藏大头）；③等锁**不是**因素。本地 decode/落盘/写锁/写库全 ms 级（20MB payload 全链仅 74ms）。180s 是合理宽裕上界但非硬保证。
