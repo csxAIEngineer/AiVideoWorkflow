@@ -805,7 +805,7 @@ class Handler(BaseHTTPRequestHandler):
         if user is None:
             self._send(401, {"error": "会话无效或已过期"})
             return
-        self._send(200, {"user_id": user["id"], "username": user["username"], "expires_at": user.get("expires_at")})
+        self._send(200, {"user_id": user["id"], "username": user["username"], "role": user.get("role", "user"), "expires_at": user.get("expires_at")})
 
     def do_GET(self):
         from end import server

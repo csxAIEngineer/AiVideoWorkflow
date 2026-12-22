@@ -17,7 +17,7 @@ from unittest.mock import patch
 import pytest
 
 SECRET = "test-introspect-secret"
-USER = {"id": 7, "username": "alice", "expires_at": "2026-12-15T00:00:00+00:00"}
+USER = {"id": 7, "username": "alice", "role": "user", "expires_at": "2026-12-15T00:00:00+00:00"}
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -92,7 +92,7 @@ class IntrospectRouteTest(unittest.TestCase):
         with patch("end.auth.session_user", return_value=dict(USER)) as resolve:
             status, body = self._get(cookie="aivideo_user=tok")
         self.assertEqual(status, 200)
-        self.assertEqual(body, {"user_id": 7, "username": "alice", "expires_at": USER["expires_at"]})
+        self.assertEqual(body, {"user_id": 7, "username": "alice", "role": "user", "expires_at": USER["expires_at"]})
         resolve.assert_called_once_with("tok", "user")
 
     def test_logout_then_401(self):
