@@ -18,3 +18,9 @@
 - **部署验证**：aivideo/aivideo-ai healthy，**aivideo-db-1 未重启（Up 2 weeks，数据保留）**；公网 8787 200（0.13s）；修复代码已上线（预切/接线/旁白兜底 grep 命中）；FEED_TO_PRO_UI=false。
 - 部署取已提交代码，预存 3 处未提交修改（hint-contracts/http_transport/test_introspect）未带上。
 +- **已 push 远端（2026-12-17）**：dev-server `c512679..e149cb2` 快进推送；main 推送前 fetch 发现 origin/main 有用户 12-15 的 2 个实验提交（`129fa1b`/`9f06563`，experiments/narrative_code/comparison_experiments 纯新增），先 merge origin/main 进本地 main（`a15efb2`，无冲突、实验完整保留）再推 `9f06563..a15efb2`。两分支与远端完全同步。
+
+## 2026-12-23 开启 Pro UI 并合并部署（用户指令）
+
+- **开启 `FEED_TO_PRO_UI`**：main 由 `false` 改为 `true`（dev-server 原本即 `true`），线上开放「精修 / 导出投喂稿包」；同时把 `front/app.js` 的缓存版本从 `v=100` 升到 `v=101`，刷新客户端缓存。
+- **dev-server 合并进 main**：带入测试修正 `74e0797`（内省非本机来源测试改用真正的公网地址）。
+- **推送与部署**：push `dev-server`、`main`；服务器按 `main` 部署，验证 `FEED_TO_PRO_UI=true` 且 `aivideo` / `aivideo-ai` healthy。
