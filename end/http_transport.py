@@ -92,8 +92,17 @@ class _GzipBodyCache:
 
 
 
+def _pro_origin_allowed(url):
+    """允许回跳配置的 Pro 公网来源（同机不同端口，登录后回 Pro 画布）。"""
+    for key in ("AIVIDEO_PRO_URL", "AIVIDEO_PRO_ORIGIN"):
+        base = urlparse(os.environ.get(key) or "")
+        if base.scheme == url.scheme and base.netloc == url.netloc:
+            return True
+    return False
+
+
 def _safe_next(raw):
-    """登录/登出回跳地址：仅允许回环 http(s)，防开放重定向与响应头注入；其余回首页。"""
+    """登录/登出回跳地址：仅允许回环或配置的 Pro 来源 http(s)，防开放重定向与响应头注入；其余回首页。"""
     text = str(raw or "")
     if any(ch in text for ch in "\r\n\t\0"):
         return "/"
@@ -101,7 +110,7 @@ def _safe_next(raw):
         url = urlparse(text)
     except ValueError:
         return "/"
-    if url.scheme in ("http", "https") and url.hostname in ("127.0.0.1", "localhost", "::1"):
+    if url.scheme in ("http", "https") and (url.hostname in ("127.0.0.1", "localhost", "::1") or _pro_origin_allowed(url)):
         return urlunparse((url.scheme, url.netloc, url.path or "/", url.params, url.query, url.fragment))
     return "/"
 
@@ -587,7 +596,7 @@ class Handler(BaseHTTPRequestHandler):
                    header_pairs={"Location": location})
 
     def _introspect_allowed(self):
-        """服务端到服务端的信任边界（docs/pro-shared-auth.md §0）：仅回环来源 + 共享密钥。
+        """服务端到服务端的信任边界（docs/pro-shared-auth.md §0）：回环或本机容器私网来源 + 共享密钥。
 
         密钥未配置时一律拒绝：不开无鉴权路由。
         """
@@ -596,10 +605,11 @@ class Handler(BaseHTTPRequestHandler):
         secret = os.environ.get("AIVIDEO_INTROSPECT_TOKEN") or ""
         ip = self.client_address[0] if self.client_address else ""
         try:
-            loopback = ipaddress.ip_address(ip).is_loopback
+            address = ipaddress.ip_address(ip)
+            local_source = address.is_loopback or address.is_private
         except ValueError:
-            loopback = False
-        return bool(secret) and loopback and self.headers.get("X-Introspect-Token") == secret
+            local_source = False
+        return bool(secret) and local_source and self.headers.get("X-Introspect-Token") == secret
 
     def _pro_owner_allowed(self, project_id, user_id):
         """归属判定（docs/pro-result-return.md §1）：沿用现有机制 pg_store.project_owner。
@@ -795,7 +805,7 @@ class Handler(BaseHTTPRequestHandler):
         if user is None:
             self._send(401, {"error": "会话无效或已过期"})
             return
-        self._send(200, {"user_id": user["id"], "username": user["username"], "expires_at": user.get("expires_at")})
+        self._send(200, {"user_id": user["id"], "username": user["username"], "role": user.get("role", "user"), "expires_at": user.get("expires_at")})
 
     def do_GET(self):
         from end import server
