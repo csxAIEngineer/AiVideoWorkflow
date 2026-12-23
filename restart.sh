@@ -14,6 +14,7 @@ cd "$ROOT"
 
 AI_PORT=8791
 PAGE_PORT=8787
+PG_CONTAINER="${AIVIDEO_PG_CONTAINER:-aivideo-dev-pg}"
 LOG_DIR="$ROOT/logs"
 mkdir -p "$LOG_DIR"
 
@@ -37,6 +38,64 @@ if grep -qE '^[[:space:]]*AIVIDEO_PG_DSN=' "$ROOT/.env" 2>/dev/null; then
     exit 1
   fi
 fi
+
+# --- 本地 PG 预检/拉起 -----------------------------------------------------
+# .env 配了 AIVIDEO_PG_DSN 且指向本机时，确保 PG 端口可连；目标是本地容器
+# aivideo-dev-pg（见 .env 注释）。PG 没起来时不先停旧服务，避免旧服务被误停。
+pg_dsn() {
+  grep -E '^[[:space:]]*AIVIDEO_PG_DSN=' "$ROOT/.env" 2>/dev/null \
+    | tail -n 1 | cut -d= -f2- | sed -e 's/^["'\'']//' -e 's/["'\'']$//'
+}
+
+pg_target() {
+  "$PYTHON" - "$1" <<'PY'
+import sys
+from urllib.parse import urlparse
+
+u = urlparse(sys.argv[1])
+print(u.hostname or "", u.port or 5432)
+PY
+}
+
+port_listening() {
+  lsof -nP -iTCP:"$1" -sTCP:LISTEN -t 2>/dev/null | grep -q .
+}
+
+ensure_pg() {
+  local dsn host port
+  dsn="$(pg_dsn)"
+  [[ -n "$dsn" ]] || return 0
+  read -r host port <<< "$(pg_target "$dsn")"
+  if [[ "$host" != "127.0.0.1" && "$host" != "localhost" ]]; then
+    return 0
+  fi
+  if port_listening "$port"; then
+    echo "PG: 127.0.0.1:$port 已就绪"
+    return 0
+  fi
+  echo "PG: 127.0.0.1:$port 未监听，尝试启动本地容器 $PG_CONTAINER"
+  if ! docker info >/dev/null 2>&1; then
+    echo "错误: 本地 PG 未启动，且 Docker daemon 不可用。请先启动 Docker Desktop（open -a Docker）后再运行 $0。"
+    return 1
+  fi
+  if ! docker ps -a --format '{{.Names}}' | grep -qx "$PG_CONTAINER"; then
+    echo "错误: 找不到容器 $PG_CONTAINER；请先创建本地 PG 容器，或注释 .env 里的 AIVIDEO_PG_DSN 回退 SQLite。"
+    return 1
+  fi
+  if ! docker start "$PG_CONTAINER" >/dev/null; then
+    echo "错误: docker start $PG_CONTAINER 失败"
+    return 1
+  fi
+  for i in {1..30}; do
+    if port_listening "$port"; then
+      echo "PG: 容器 $PG_CONTAINER 已启动，127.0.0.1:$port 就绪"
+      return 0
+    fi
+    sleep 0.5
+  done
+  echo "错误: 容器 $PG_CONTAINER 已启动，但 127.0.0.1:$port 在 15 秒内未就绪"
+  return 1
+}
 
 listeners() {
   lsof -nP -iTCP:$PAGE_PORT -iTCP:$AI_PORT -sTCP:LISTEN -t 2>/dev/null | sort -u
@@ -82,7 +141,9 @@ start_services() {
 
 health_check() {
   local page ai
-  for i in {1..40}; do
+  # End 启动时若 PG 不可用会等 30s 才抛 PoolTimeout；等待时间要盖过它，
+  # 否则脚本先报 page:fail，日志里却还没有真正原因。
+  for i in {1..100}; do
     page=$(curl -s -o /dev/null -w "%{http_code}" --max-time 2 "http://127.0.0.1:$PAGE_PORT/" || echo fail)
     ai=$(curl -s -o /dev/null -w "%{http_code}" --max-time 2 -X POST "http://127.0.0.1:$AI_PORT/rpc" \
       -H 'Content-Type: application/json' \
@@ -111,6 +172,7 @@ case "${1:-restart}" in
     health_check
     ;;
   restart)
+    ensure_pg || exit 1
     stop_services
     start_services
     health_check || exit 1
