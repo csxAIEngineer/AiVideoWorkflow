@@ -113,7 +113,8 @@ class IntrospectRouteTest(unittest.TestCase):
         from end.server import Handler
 
         handler = Handler.__new__(Handler)
-        handler.client_address = ("203.0.113.7", 40000)
+        # 真正的公网地址（203.0.113.0/24 会被 ipaddress 判为私网，不再适用）。
+        handler.client_address = ("8.8.8.8", 40000)
         handler.headers = {"X-Introspect-Token": SECRET, "Cookie": "aivideo_user=tok"}
         with patch.object(handler, "_send") as send, patch("end.auth.session_user") as resolve:
             handler._introspect()
